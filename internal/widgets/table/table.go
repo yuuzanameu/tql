@@ -23,6 +23,7 @@ type (
 		height  int
 		yOffset int
 
+		// of the columns
 		widths  []int
 		heights []int
 
