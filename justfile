@@ -1,3 +1,5 @@
+set default-list := true
+
 run:
   go run ./cmd
 
