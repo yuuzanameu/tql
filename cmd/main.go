@@ -1,91 +1,65 @@
 package main
 
 import (
+	"encoding/csv"
 	"fmt"
+	"log"
 	"os"
 
-	tea "charm.land/bubbletea/v2"
-	lipgloss "charm.land/lipgloss/v2"
-	table "charm.land/lipgloss/v2/table"
+	"charm.land/lipgloss/v2"
+	"charm.land/lipgloss/v2/table"
+	"github.com/charmbracelet/x/ansi"
 )
 
-var style = lipgloss.NewStyle().
-	Bold(true).
-	Foreground(lipgloss.Color("#FAFAFA")).
-	Background(lipgloss.Color("#7D56F4"))
+const colWidth = 18
 
-type model struct{}
+var (
+	rowEven  = lipgloss.Color("#042E38")
+	rowOdd   = lipgloss.Color("#002B36")
+	highlite = lipgloss.Color("#0C353E") // selected row (unused in static render)
+	fg       = lipgloss.Color("#E6EDF0")
+)
 
-func initialModel() model {
-	return model{}
-}
+func main() {
+	file, err := os.Open("clubs.csv")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer file.Close()
 
-func (m model) Init() tea.Cmd {
-	return nil
-}
+	records, err := csv.NewReader(file).ReadAll()
+	if err != nil {
+		log.Fatal(err)
+	}
+	headers, data := records[0], records[1:]
 
-func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch msg := msg.(type) {
-	case tea.KeyPressMsg:
-
-		switch msg.String() {
-		case "ctrl+c", "q":
-			return m, tea.Quit
+	// Truncate every cell to a single line with an ellipsis.
+	for _, rec := range data {
+		for i, v := range rec {
+			rec[i] = ansi.Truncate(v, colWidth, "…")
 		}
 	}
 
-	return m, nil
-}
-
-func (m model) View() tea.View {
-	rows := [][]string{
-		{"Chinese", "您好", "你好"},
-		{"Japanese", "こんにちは", "やあ"},
-		{"Arabic", "أهلين", "أهلا"},
-		{"Russian", "Здравствуйте", "Привет"},
-		{"Spanish", "Hola", "¿Qué tal?"},
-	}
-
-	var (
-		purple    = lipgloss.Color("99")
-		gray      = lipgloss.Color("245")
-		lightGray = lipgloss.Color("241")
-
-		headerStyle  = lipgloss.NewStyle().Foreground(purple).Bold(true).Align(lipgloss.Center)
-		cellStyle    = lipgloss.NewStyle().Padding(0, 1).Width(14)
-		oddRowStyle  = cellStyle.Foreground(gray)
-		evenRowStyle = cellStyle.Foreground(lightGray)
-	)
-
 	t := table.New().
-		Border(lipgloss.NormalBorder()).
-		BorderStyle(lipgloss.NewStyle().Foreground(purple)).
-		BorderRow(false).
+		Headers(headers...).
+		Rows(data...).
+		Border(lipgloss.HiddenBorder()).
+		BorderColumn(false).
+		BorderHeader(false).
 		StyleFunc(func(row, col int) lipgloss.Style {
-			switch {
-			case row == table.HeaderRow:
-				return headerStyle
-			case row%2 == 0:
-				return evenRowStyle
-			default:
-				return oddRowStyle
+			base := lipgloss.NewStyle().
+				Foreground(fg).
+				Padding(0, 1).
+				Width(colWidth + 2).
+				MaxWidth(colWidth + 2)
+			if row == table.HeaderRow {
+				return base.Bold(true).Background(highlite)
 			}
-		}).
-		Headers("LANGUAGE", "FORMAL", "INFORMAL").
-		Rows(rows...)
+			if row%2 == 0 {
+				return base.Background(rowEven)
+			}
+			return base.Background(rowOdd)
+		})
 
-	// You can also add tables row-by-row
-	t.Row("English", "You look absolutely fabulous.", "How's it going?")
-
-	view := tea.NewView(t.String())
-	view.AltScreen = true
-	return view
-}
-
-func main() {
-	p := tea.NewProgram(initialModel())
-	if _, err := p.Run(); err != nil {
-		fmt.Printf("Alas, there's been an error: %v", err)
-		os.Exit(1)
-	}
+	fmt.Println(t)
 }
