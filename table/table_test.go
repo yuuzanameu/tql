@@ -78,29 +78,34 @@ func TestMouse(t *testing.T) {
 	if _, ok := m.cellAt(6, 3); ok {
 		t.Error("header should not be a cell")
 	}
+	// The gutter isn't a cell.
+	if _, ok := m.cellAt(5, 4); ok {
+		t.Error("gutter should not be a cell")
+	}
+	g := m.gutterW
 	// First body line, first column.
-	c, ok := m.cellAt(6, 4)
+	c, ok := m.cellAt(5+g+1, 4)
 	if !ok || c != (Cell{0, 0}) {
 		t.Fatalf("got %v %v", c, ok)
 	}
 
 	// Hover is independent of the active cell.
-	m, _ = m.Update(tea.MouseMotionMsg{X: 6, Y: 5})
+	m, _ = m.Update(tea.MouseMotionMsg{X: 5 + g + 1, Y: 5})
 	if !m.hasHover || m.hover != (Cell{1, 0}) || m.active != (Cell{0, 0}) {
 		t.Fatalf("hover %v active %v", m.hover, m.active)
 	}
 	// Click sets the active cell.
-	m, _ = m.Update(tea.MouseClickMsg{X: 6, Y: 6, Button: tea.MouseLeft})
+	m, _ = m.Update(tea.MouseClickMsg{X: 5 + g + 1, Y: 6, Button: tea.MouseLeft})
 	if m.active != (Cell{2, 0}) {
 		t.Fatalf("active %v", m.active)
 	}
 
 	// Wheel: vertical, then shift = horizontal; hover follows the content.
-	m, _ = m.Update(tea.MouseWheelMsg{X: 6, Y: 5, Button: tea.MouseWheelDown})
+	m, _ = m.Update(tea.MouseWheelMsg{X: 5 + g + 1, Y: 5, Button: tea.MouseWheelDown})
 	if m.yOff != wheelRows || m.hover.Row != 1+wheelRows {
 		t.Fatalf("yOff %d hover %v", m.yOff, m.hover)
 	}
-	m, _ = m.Update(tea.MouseWheelMsg{X: 6, Y: 5, Button: tea.MouseWheelDown, Mod: tea.ModShift})
+	m, _ = m.Update(tea.MouseWheelMsg{X: 5 + g + 1, Y: 5, Button: tea.MouseWheelDown, Mod: tea.ModShift})
 	if m.xOff != wheelCols {
 		t.Fatalf("xOff %d", m.xOff)
 	}
@@ -142,7 +147,7 @@ func TestDragScrollbars(t *testing.T) {
 	}
 
 	// Vertical bar lives right of the viewport; grab the thumb at the top.
-	bx, by := 5+m.viewW, 3+1
+	bx, by := 5+m.gutterW+m.viewW, 3+1
 	if a, pos, ok := m.barAt(bx, by); !ok || a != axisV || pos != 0 {
 		t.Fatalf("barAt %v %v %v", a, pos, ok)
 	}
@@ -165,7 +170,7 @@ func TestDragScrollbars(t *testing.T) {
 
 	// Horizontal bar: click empty track at the far right -> thumb centres there.
 	hy := 3 + 1 + m.bodyH
-	m, _ = m.Update(tea.MouseClickMsg{X: 5 + m.viewW - 1, Y: hy, Button: tea.MouseLeft})
+	m, _ = m.Update(tea.MouseClickMsg{X: 5 + m.gutterW + m.viewW - 1, Y: hy, Button: tea.MouseLeft})
 	if m.xOff+m.viewW != m.totalW {
 		t.Fatalf("xOff %d", m.xOff)
 	}
@@ -205,7 +210,7 @@ func TestColumnSelection(t *testing.T) {
 	before := m.active
 
 	// Click the header of column 1 (header is the first line).
-	hx := 2 + m.colStart[1] + 3
+	hx := 2 + m.gutterW + m.colStart[1] + 3
 	m, _ = m.Update(tea.MouseClickMsg{X: hx, Y: 1, Button: tea.MouseLeft})
 	if col, ok := m.SelectedColumn(); !ok || col != 1 {
 		t.Fatalf("selected %v %v", col, ok)
@@ -251,5 +256,76 @@ func TestColumnSelection(t *testing.T) {
 	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	if _, ok := m.SelectedColumn(); ok {
 		t.Error("esc should clear")
+	}
+}
+
+func TestJumpByHalfScreen(t *testing.T) {
+	m := sample(100, 3)
+	m.SetSize(80, 11) // 10 body lines (no horizontal bar)
+	if m.bodyH != 10 || m.jump() != 5 {
+		t.Fatalf("bodyH %d jump %d", m.bodyH, m.jump())
+	}
+	down := tea.KeyPressMsg{Code: tea.KeyDown, Mod: tea.ModShift}
+	up := tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModShift}
+	m, _ = m.Update(down)
+	if m.active.Row != 5 || m.yOff != 0 { // still on screen: no scroll
+		t.Fatalf("row %d yOff %d", m.active.Row, m.yOff)
+	}
+	m, _ = m.Update(down)
+	if m.active.Row != 10 || m.yOff != 1 { // lands on the bottom line
+		t.Fatalf("row %d yOff %d", m.active.Row, m.yOff)
+	}
+	m, _ = m.Update(up)
+	m, _ = m.Update(up)
+	m, _ = m.Update(up) // clamps at the top
+	if m.active.Row != 0 || m.yOff != 0 {
+		t.Fatalf("row %d yOff %d", m.active.Row, m.yOff)
+	}
+	m.moveTo(97, 0)
+	m, _ = m.Update(down) // clamps at the bottom
+	if m.active.Row != 99 {
+		t.Fatalf("row %d", m.active.Row)
+	}
+}
+
+func TestGutter(t *testing.T) {
+	m := sample(120, 10)
+	m.SetSize(60, 12)
+	if m.gutterW != 3+2*cellPad {
+		t.Fatalf("gutterW %d", m.gutterW)
+	}
+	lines := strings.Split(m.View(), "\n")
+	for _, c := range []struct {
+		line int
+		want string
+	}{{1, "  1"}, {2, "  2"}} {
+		if got := ansi.Strip(lines[c.line])[:m.gutterW]; strings.TrimSpace(got) != strings.TrimSpace(c.want) || !strings.HasSuffix(got, c.want+" ") {
+			t.Errorf("line %d gutter %q", c.line, got)
+		}
+	}
+	// Header gutter is blank; the gutter doesn't scroll horizontally.
+	if strings.TrimSpace(ansi.Strip(lines[0])[:m.gutterW]) != "" {
+		t.Error("header gutter should be blank")
+	}
+	m.scrollX(20)
+	m.scrollY(3)
+	l := strings.Split(m.View(), "\n")[1]
+	if got := strings.TrimSpace(ansi.Strip(l)[:m.gutterW]); got != "4" {
+		t.Errorf("after scroll, first visible row number %q want 4", got)
+	}
+}
+
+func TestBottomLeftCornerIsFilled(t *testing.T) {
+	m := sample(50, 10)
+	m.SetSize(40, 10)
+	if !m.hbar {
+		t.Fatal("want a horizontal bar")
+	}
+	lines := strings.Split(m.View(), "\n")
+	last := lines[len(lines)-1]
+	// The gutter-width stretch is a half-height strip in the gutter colour,
+	// like the bar next to it: coloured foreground, never bare spaces.
+	if !strings.Contains(last[:40], hBarChar) {
+		t.Errorf("bottom-left corner unstyled: %q", last[:20])
 	}
 }

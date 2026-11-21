@@ -48,7 +48,7 @@ type drag struct {
 // barAt reports whether a screen position is on a scrollbar track, and its
 // distance along that track.
 func (m Model) barAt(sx, sy int) (a axis, pos int, ok bool) {
-	x, y := sx-m.originX, sy-m.originY-1 // y: 0 = first body line
+	x, y := sx-m.originX-m.gutterW, sy-m.originY-1 // y: 0 = first body line
 	switch {
 	case m.vbar && x == m.viewW && y >= 0 && y < m.bodyH:
 		return axisV, y, true

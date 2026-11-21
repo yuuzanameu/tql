@@ -6,6 +6,7 @@ package table
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 
 	"charm.land/bubbles/v2/help"
@@ -48,6 +49,7 @@ type Model struct {
 
 	// Computed by layout().
 	viewW, bodyH int
+	gutterW      int // width of the frozen line-number column
 	vbar, hbar   bool
 
 	xOff, yOff int
@@ -168,7 +170,7 @@ func (m Model) Width() int {
 	if m.viewW <= 0 {
 		return 0
 	}
-	return m.viewW + b2i(m.vbar)
+	return m.gutterW + m.viewW + b2i(m.vbar)
 }
 func (m Model) Height() int {
 	if m.viewW <= 0 {
@@ -197,10 +199,12 @@ func (m Model) SelectedRow() []string {
 func (m *Model) layout() {
 	n := len(m.rows)
 	bodyMax := max(m.maxH-1, 0) // header takes one line
+	m.gutterW = len(strconv.Itoa(n)) + 2*cellPad
+	availW := max(m.maxW-m.gutterW, 0) // width left for the scrolling columns
 
 	hbar, vbar := false, false
 	for range 3 {
-		w := m.maxW - b2i(vbar)
+		w := availW - b2i(vbar)
 		h := bodyMax - b2i(hbar)
 		nh, nv := m.totalW > w, n > h
 		if nh == hbar && nv == vbar {
@@ -211,7 +215,7 @@ func (m *Model) layout() {
 	// A horizontal bar needs at least one body line to be worth its row.
 	hbar = hbar && bodyMax >= 2
 	m.hbar, m.vbar = hbar, vbar
-	m.viewW = max(min(m.totalW, m.maxW-b2i(vbar)), 0)
+	m.viewW = max(min(m.totalW, availW-b2i(vbar)), 0)
 	m.bodyH = max(min(n, bodyMax-b2i(hbar)), 0)
 	m.clampOffsets()
 }
@@ -245,6 +249,9 @@ func (m *Model) ensureVisible() {
 	m.clampOffsets()
 }
 
+// jump is how far shift+up/down move: half a screen of rows.
+func (m Model) jump() int { return max(m.bodyH/2, 1) }
+
 func (m *Model) moveTo(row, col int) {
 	if len(m.rows) == 0 || len(m.cols) == 0 {
 		return
@@ -263,7 +270,7 @@ func (m Model) inBounds(sx, sy int) bool {
 // cellAt maps a screen position to a data cell (header, scrollbars and empty
 // space map to nothing).
 func (m Model) cellAt(sx, sy int) (Cell, bool) {
-	x, y := sx-m.originX, sy-m.originY-1
+	x, y := sx-m.originX-m.gutterW, sy-m.originY-1
 	if x < 0 || y < 0 || x >= m.viewW || y >= m.bodyH {
 		return Cell{}, false
 	}
@@ -282,7 +289,7 @@ func (m Model) colAt(x int) int {
 
 // headerAt returns the column whose header is at a screen position.
 func (m Model) headerAt(sx, sy int) (int, bool) {
-	x, y := sx-m.originX, sy-m.originY
+	x, y := sx-m.originX-m.gutterW, sy-m.originY
 	if y != 0 || x < 0 || x >= m.viewW || len(m.cols) == 0 {
 		return 0, false
 	}
@@ -311,10 +318,10 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			m.moveTo(a.Row, a.Col-1)
 		case key.Matches(msg, m.KeyMap.Right):
 			m.moveTo(a.Row, a.Col+1)
-		case key.Matches(msg, m.KeyMap.PageUp):
-			m.moveTo(a.Row-max(m.bodyH, 1), a.Col)
-		case key.Matches(msg, m.KeyMap.PageDown):
-			m.moveTo(a.Row+max(m.bodyH, 1), a.Col)
+		case key.Matches(msg, m.KeyMap.JumpUp):
+			m.moveTo(a.Row-m.jump(), a.Col)
+		case key.Matches(msg, m.KeyMap.JumpDown):
+			m.moveTo(a.Row+m.jump(), a.Col)
 		case key.Matches(msg, m.KeyMap.Top):
 			m.moveTo(0, a.Col)
 		case key.Matches(msg, m.KeyMap.Bottom):
@@ -339,7 +346,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		case m.drag.axis == axisV:
 			m.dragTo(msg.Y - m.originY - 1)
 		default:
-			m.dragTo(msg.X - m.originX)
+			m.dragTo(msg.X - m.originX - m.gutterW)
 		}
 		m.refreshHover()
 
@@ -401,7 +408,7 @@ func (m Model) View() string {
 	}
 	lines := make([]string, 0, m.Height())
 
-	header := m.renderLine(-1)
+	header := m.gutter(-1) + m.renderLine(-1)
 	if m.vbar {
 		header += m.styles.Header.Render(" ")
 	}
@@ -411,7 +418,7 @@ func (m Model) View() string {
 	vs, vl := vsb.thumb(m.yOff)
 	vThumb := m.thumbStyle(axisV)
 	for i := 0; i < m.bodyH; i++ {
-		line := m.renderLine(m.yOff + i)
+		line := m.gutter(m.yOff+i) + m.renderLine(m.yOff+i)
 		if m.vbar {
 			if i >= vs && i < vs+vl {
 				line += vThumb.Render(scrollChar)
@@ -428,7 +435,8 @@ func (m Model) View() string {
 		hsb, _ := m.bar(axisH)
 		hs, hl := hsb.thumb(m.xOff)
 		track, thumb := thinStyle(m.styles.ScrollTrack), thinStyle(m.thumbStyle(axisH))
-		bar := track.Render(strings.Repeat(hBarChar, hs)) +
+		bar := thinStyle(m.styles.Gutter).Render(strings.Repeat(hBarChar, m.gutterW)) + // the gutter doesn't scroll
+			track.Render(strings.Repeat(hBarChar, hs)) +
 			thumb.Render(strings.Repeat(hBarChar, hl)) +
 			track.Render(strings.Repeat(hBarChar, m.viewW-hs-hl))
 		if m.vbar {
@@ -437,6 +445,20 @@ func (m Model) View() string {
 		lines = append(lines, bar)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// gutter renders the frozen line-number cell for row r (-1 = header, blank).
+func (m Model) gutter(r int) string {
+	if r < 0 {
+		return m.styles.Header.Render(strings.Repeat(" ", m.gutterW))
+	}
+	style := m.styles.Gutter
+	if r == m.active.Row {
+		style = m.styles.GutterActive
+	}
+	num := strconv.Itoa(r + 1)
+	pad := strings.Repeat(" ", cellPad)
+	return style.Render(pad + strings.Repeat(" ", m.gutterW-2*cellPad-len(num)) + num + pad)
 }
 
 // renderLine renders row r (-1 = header) cropped horizontally to the

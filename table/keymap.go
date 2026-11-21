@@ -6,7 +6,7 @@ import "charm.land/bubbles/v2/key"
 // bubbles help component renders it directly.
 type KeyMap struct {
 	Up, Down, Left, Right key.Binding
-	PageUp, PageDown      key.Binding
+	JumpUp, JumpDown      key.Binding
 	RowStart, RowEnd      key.Binding
 	Top, Bottom           key.Binding
 	ToggleHelp            key.Binding
@@ -23,8 +23,8 @@ func DefaultKeyMap() KeyMap {
 		Down:       key.NewBinding(key.WithKeys("down", "j"), key.WithHelp("↓/j", "down")),
 		Left:       key.NewBinding(key.WithKeys("left", "h"), key.WithHelp("←/h", "left")),
 		Right:      key.NewBinding(key.WithKeys("right", "l"), key.WithHelp("→/l", "right")),
-		PageUp:     key.NewBinding(key.WithKeys("pgup"), key.WithHelp("pgup", "page up")),
-		PageDown:   key.NewBinding(key.WithKeys("pgdown"), key.WithHelp("pgdn", "page down")),
+		JumpUp:     key.NewBinding(key.WithKeys("shift+up", "K"), key.WithHelp("shift+↑/K", "half page up")),
+		JumpDown:   key.NewBinding(key.WithKeys("shift+down", "J"), key.WithHelp("shift+↓/J", "half page down")),
 		RowStart:   key.NewBinding(key.WithKeys("home"), key.WithHelp("home", "first column")),
 		RowEnd:     key.NewBinding(key.WithKeys("end"), key.WithHelp("end", "last column")),
 		Top:        key.NewBinding(key.WithKeys("g", "ctrl+home"), key.WithHelp("g", "first row")),
@@ -47,7 +47,7 @@ func (k KeyMap) ShortHelp() []key.Binding {
 func (k KeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.Left, k.Right},
-		{k.PageUp, k.PageDown, k.Top, k.Bottom},
+		{k.JumpUp, k.JumpDown, k.Top, k.Bottom},
 		{k.RowStart, k.RowEnd, k.wheelHint, k.shiftWheelHint},
 		{k.headerHint, k.ClearColumn, k.ToggleHelp},
 	}

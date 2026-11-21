@@ -16,6 +16,10 @@ type Styles struct {
 	Hover  lipgloss.Style // cell under the mouse pointer
 	Active lipgloss.Style // the keyboard/click "active cell"
 
+	// Gutter is the frozen line-number column; GutterActive marks the active row.
+	Gutter       lipgloss.Style
+	GutterActive lipgloss.Style
+
 	// ActiveEdge, if set, is a one-cell glyph drawn in the active cell's left
 	// padding (an accent bar) in EdgeColor.
 	ActiveEdge string
@@ -61,6 +65,9 @@ func DefaultStyles() Styles {
 		Row:    cell(colText, colRow),
 		AltRow: cell(colText, colAltRow),
 		Hover:  cell(colText, colHover),
+
+		Gutter:       cell("#5F8791", "#00262F"),
+		GutterActive: cell("#FFD479", "#00262F").Bold(true),
 
 		// Brighter teal fill + amber accent bar on the left.
 		Active:     cell("#FFE08A", "#0F4A5A").Bold(true),
