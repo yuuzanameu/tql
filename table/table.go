@@ -172,6 +172,7 @@ func (m Model) Width() int {
 	}
 	return m.gutterW + m.viewW + b2i(m.vbar)
 }
+
 func (m Model) Height() int {
 	if m.viewW <= 0 {
 		return 0

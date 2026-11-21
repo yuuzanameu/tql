@@ -43,7 +43,7 @@ const (
 	colText   = "#D7E3E6"
 	colRow    = "#042E38"
 	colAltRow = "#002B36"
-	colHover  = "#08323D"
+	colHover  = "#0F4A5A"
 )
 
 func cell(fg, bg string) lipgloss.Style {
