@@ -22,6 +22,7 @@ const (
 	minThumb   = 1
 	ellipsis   = "…"
 	scrollChar = " "
+	hBarChar   = "▀" // upper half block: hugs the table, spare half goes below
 )
 
 type Column struct {
@@ -56,6 +57,8 @@ type Model struct {
 	// hover is tracked independently: it follows the mouse pointer only.
 	hover    Cell
 	hasHover bool
+
+	drag drag // scrollbar thumb being dragged, if any
 
 	originX, originY int // screen position of the table's top-left corner
 	mouseX, mouseY   int
@@ -269,7 +272,7 @@ func (m Model) cellAt(sx, sy int) (Cell, bool) {
 
 func (m *Model) refreshHover() {
 	m.hasHover = false
-	if m.hasMouse {
+	if m.hasMouse && m.drag.axis == axisNone {
 		m.hover, m.hasHover = m.cellAt(m.mouseX, m.mouseY)
 	}
 }
@@ -308,12 +311,27 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 
 	case tea.MouseMotionMsg:
 		m.mouseX, m.mouseY, m.hasMouse = msg.X, msg.Y, true
+		switch {
+		case m.drag.axis == axisNone:
+		case msg.Button != tea.MouseLeft:
+			m.drag = drag{} // button released outside the window
+		case m.drag.axis == axisV:
+			m.dragTo(msg.Y - m.originY - 1)
+		default:
+			m.dragTo(msg.X - m.originX)
+		}
+		m.refreshHover()
+
+	case tea.MouseReleaseMsg:
+		m.drag = drag{}
 		m.refreshHover()
 
 	case tea.MouseClickMsg:
 		m.mouseX, m.mouseY, m.hasMouse = msg.X, msg.Y, true
 		if msg.Button == tea.MouseLeft {
-			if c, ok := m.cellAt(msg.X, msg.Y); ok {
+			if a, pos, ok := m.barAt(msg.X, msg.Y); ok {
+				m.beginDrag(a, pos)
+			} else if c, ok := m.cellAt(msg.X, msg.Y); ok {
 				m.moveTo(c.Row, c.Col)
 			}
 		}
@@ -363,12 +381,14 @@ func (m Model) View() string {
 	}
 	lines = append(lines, header)
 
-	vs, vl := thumb(len(m.rows), m.bodyH, m.yOff, m.bodyH)
+	vsb, _ := m.bar(axisV)
+	vs, vl := vsb.thumb(m.yOff)
+	vThumb := m.thumbStyle(axisV)
 	for i := 0; i < m.bodyH; i++ {
 		line := m.renderLine(m.yOff + i)
 		if m.vbar {
 			if i >= vs && i < vs+vl {
-				line += m.styles.ScrollThumb.Render(scrollChar)
+				line += vThumb.Render(scrollChar)
 			} else {
 				line += m.styles.ScrollTrack.Render(scrollChar)
 			}
@@ -377,12 +397,16 @@ func (m Model) View() string {
 	}
 
 	if m.hbar {
-		hs, hl := thumb(m.totalW, m.viewW, m.xOff, m.viewW)
-		bar := m.styles.ScrollTrack.Render(strings.Repeat(scrollChar, hs)) +
-			m.styles.ScrollThumb.Render(strings.Repeat(scrollChar, hl)) +
-			m.styles.ScrollTrack.Render(strings.Repeat(scrollChar, m.viewW-hs-hl))
+		// A terminal cell is about twice as tall as it is wide, so a full-height
+		// bar looks twice as thick as the vertical one. Half blocks match it.
+		hsb, _ := m.bar(axisH)
+		hs, hl := hsb.thumb(m.xOff)
+		track, thumb := thinStyle(m.styles.ScrollTrack), thinStyle(m.thumbStyle(axisH))
+		bar := track.Render(strings.Repeat(hBarChar, hs)) +
+			thumb.Render(strings.Repeat(hBarChar, hl)) +
+			track.Render(strings.Repeat(hBarChar, m.viewW-hs-hl))
 		if m.vbar {
-			bar += m.styles.ScrollTrack.Render(scrollChar)
+			bar += track.Render(hBarChar)
 		}
 		lines = append(lines, bar)
 	}
@@ -442,16 +466,11 @@ func (m Model) renderCell(r, c int) string {
 	return style.Render(text)
 }
 
-// thumb returns the start and length of a scrollbar thumb inside a track.
-func thumb(total, view, off, track int) (start, length int) {
-	if total <= view || track <= 0 {
-		return 0, track
+func (m Model) thumbStyle(a axis) lipgloss.Style {
+	if m.drag.axis == a {
+		return m.styles.ScrollThumbActive
 	}
-	length = max(minThumb, track*view/total)
-	length = min(length, track)
-	span := total - view
-	start = (off*(track-length) + span/2) / span
-	return clamp(start, 0, track-length), length
+	return m.styles.ScrollThumb
 }
 
 func clamp(v, lo, hi int) int { return min(max(v, lo), hi) }

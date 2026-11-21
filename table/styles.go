@@ -16,6 +16,8 @@ type Styles struct {
 
 	ScrollTrack lipgloss.Style
 	ScrollThumb lipgloss.Style
+	// ScrollThumbActive is the thumb while it is being dragged.
+	ScrollThumbActive lipgloss.Style
 
 	Help help.Styles
 }
@@ -47,8 +49,9 @@ func DefaultStyles() Styles {
 		Active: lipgloss.NewStyle().Inline(true).Bold(true).
 			Foreground(lipgloss.Color("#FFD479")).Background(activBG),
 
-		ScrollTrack: lipgloss.NewStyle().Inline(true).Background(lipgloss.Color("#04242C")),
-		ScrollThumb: lipgloss.NewStyle().Inline(true).Background(lipgloss.Color("#2F6F7E")),
+		ScrollTrack:       lipgloss.NewStyle().Inline(true).Background(lipgloss.Color("#04242C")),
+		ScrollThumb:       lipgloss.NewStyle().Inline(true).Background(lipgloss.Color("#2F6F7E")),
+		ScrollThumbActive: lipgloss.NewStyle().Inline(true).Background(lipgloss.Color("#4F93A3")),
 
 		Help: h,
 	}

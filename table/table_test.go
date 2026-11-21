@@ -116,10 +116,61 @@ func TestMouse(t *testing.T) {
 }
 
 func TestThumb(t *testing.T) {
-	if s, l := thumb(100, 10, 0, 10); s != 0 || l != 1 {
+	sb := scrollbar{total: 100, view: 10, track: 10}
+	if s, l := sb.thumb(0); s != 0 || l != 1 {
 		t.Errorf("top: %d %d", s, l)
 	}
-	if s, l := thumb(100, 10, 90, 10); s+l != 10 {
+	if s, l := sb.thumb(90); s+l != 10 {
 		t.Errorf("bottom: %d %d", s, l)
+	}
+	// offsetAt inverts thumb: the thumb stays under the pointer.
+	for off := 0; off <= 90; off += 7 {
+		s, l := sb.thumb(off)
+		if s2, _ := sb.thumb(sb.offsetAt(s, l)); s2 != s {
+			t.Errorf("off %d: thumb %d -> %d", off, s, s2)
+		}
+	}
+}
+
+func TestDragScrollbars(t *testing.T) {
+	m := sample(50, 10)
+	m.SetSize(40, 10)
+	m.SetOrigin(5, 3)
+	if !m.vbar || !m.hbar {
+		t.Fatal("want both bars")
+	}
+
+	// Vertical bar lives right of the viewport; grab the thumb at the top.
+	bx, by := 5+m.viewW, 3+1
+	if a, pos, ok := m.barAt(bx, by); !ok || a != axisV || pos != 0 {
+		t.Fatalf("barAt %v %v %v", a, pos, ok)
+	}
+	m, _ = m.Update(tea.MouseClickMsg{X: bx, Y: by, Button: tea.MouseLeft})
+	if m.drag.axis != axisV || m.active != (Cell{}) {
+		t.Fatalf("drag %+v active %v", m.drag, m.active)
+	}
+	// Drag to the bottom of the track, even past it.
+	m, _ = m.Update(tea.MouseMotionMsg{X: bx + 9, Y: 100, Button: tea.MouseLeft})
+	if m.yOff+m.bodyH != len(m.rows) {
+		t.Fatalf("yOff %d", m.yOff)
+	}
+	if m.hasHover {
+		t.Error("no hover while dragging")
+	}
+	m, _ = m.Update(tea.MouseReleaseMsg{X: bx, Y: 9, Button: tea.MouseLeft})
+	if m.drag.axis != axisNone {
+		t.Fatal("drag should end")
+	}
+
+	// Horizontal bar: click empty track at the far right -> thumb centres there.
+	hy := 3 + 1 + m.bodyH
+	m, _ = m.Update(tea.MouseClickMsg{X: 5 + m.viewW - 1, Y: hy, Button: tea.MouseLeft})
+	if m.xOff+m.viewW != m.totalW {
+		t.Fatalf("xOff %d", m.xOff)
+	}
+	// Lost release: motion with no button ends the drag.
+	m, _ = m.Update(tea.MouseMotionMsg{X: 5, Y: hy})
+	if m.drag.axis != axisNone {
+		t.Fatal("drag should end on buttonless motion")
 	}
 }
