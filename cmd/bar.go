@@ -49,7 +49,11 @@ func (m model) label() (text string, style lipgloss.Style) {
 		count, _ := m.slice.Len()
 		return fmt.Sprintf("rows %s–%s of %s%s", commas(start+1), commas(start+count), approx, commas(n)), dim
 	}
-	return fmt.Sprintf("%s%s rows", approx, commas(n)), dim
+	noun := "rows"
+	if n == 1 && exact {
+		noun = "row"
+	}
+	return fmt.Sprintf("%s%s %s", approx, commas(n), noun), dim
 }
 
 func helpButton(full bool) (string, int) {

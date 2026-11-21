@@ -217,8 +217,11 @@ func (w *Window) Update(msg tea.Msg) tea.Cmd {
 }
 
 // SetQuery changes the query (for now only sorting): it cancels outstanding
-// requests, drops the cache and reloads from the top. Replies still in flight
-// are ignored by generation.
+// requests, drops the cached rows and reloads from the top. Replies still in
+// flight are ignored by generation.
+//
+// The row count is kept: sorting does not change it, and keeping it means the
+// table shows placeholders while the new order loads instead of collapsing.
 func (w *Window) SetQuery(q source.Query) tea.Cmd {
 	w.cancel()
 	w.ctx, w.cancel = context.WithCancel(context.Background())
@@ -227,7 +230,7 @@ func (w *Window) SetQuery(q source.Query) tea.Cmd {
 	w.pages = map[int]*page{}
 	w.inflight = map[int]struct{}{}
 	w.failed = map[int]error{}
-	w.err, w.loaded, w.total = nil, false, source.Total{}
+	w.err = nil // loaded and total are kept, see above
 	w.wantSeq++
 	w.wantSince = time.Time{}
 	return w.request([]int{0})
@@ -366,6 +369,9 @@ func (w *Window) evict() {
 }
 
 // ---- status ---------------------------------------------------------------
+
+// Caps returns the source's capabilities.
+func (w *Window) Caps() source.Caps { return w.src.Caps() }
 
 // Ready reports that the schema and the first page are available.
 func (w *Window) Ready() bool { return w.hasSchema && w.loaded }

@@ -75,9 +75,6 @@ func TestErrors(t *testing.T) {
 		t.Error("empty input should fail")
 	}
 	s := load(t, "a\n1\n")
-	if _, err := s.Fetch(context.Background(), source.Query{Sort: []source.SortKey{{Column: "a"}}}); err == nil {
-		t.Error("sorting should be rejected until supported")
-	}
 	if _, err := s.Fetch(context.Background(), source.Query{Offset: -1}); err == nil {
 		t.Error("negative offset should fail")
 	}

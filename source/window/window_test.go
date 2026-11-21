@@ -134,20 +134,39 @@ func TestStaleGenerationIsDropped(t *testing.T) {
 	tick := w.Want(1000, 1030)
 	oldFetch := w.Update(tick()) // requests for generation 0, not yet answered
 
-	newFirst := w.SetQuery(source.Query{}) // generation 1: cache dropped
-	if w.Ready() {
-		t.Fatal("cache should be empty after SetQuery")
+	newFirst := w.SetQuery(source.Query{}) // generation 1: cached rows dropped
+	if _, ok := w.Row(0); ok {
+		t.Fatal("cached rows should be gone after SetQuery")
 	}
 	drive(w, oldFetch) // late replies from generation 0
 	if _, ok := w.Row(1000); ok {
 		t.Error("stale reply leaked into the new generation")
 	}
-	if w.Ready() {
-		t.Error("stale reply must not mark the new generation as loaded")
-	}
 	drive(w, newFirst)
-	if !w.Ready() {
+	if _, ok := w.Row(0); !ok {
 		t.Error("new generation should load")
+	}
+}
+
+func TestSetQueryKeepsTheRowCount(t *testing.T) {
+	w, src := loaded(t, 5000)
+	cmd := w.SetQuery(source.Query{Sort: []source.SortKey{{Column: "id", Desc: true}}})
+	if n, exact := w.Len(); n != 5000 || !exact {
+		t.Fatalf("count dropped while reloading: %d %v", n, exact)
+	}
+	if !w.Ready() {
+		t.Error("the table must keep drawing (with placeholders) while the new order loads")
+	}
+	drive(w, cmd)
+	if c, ok := w.Row(0); !ok || c[0].Text != "5000" {
+		t.Errorf("row 0 of the descending order: %v %v", c, ok)
+	}
+	calls := src.Calls()
+	if last := calls[len(calls)-1]; len(last.Sort) != 1 || !last.Sort[0].Desc || last.Offset != 0 {
+		t.Errorf("last query %+v", last)
+	}
+	if w.Caps().MaxSortKeys != 1 {
+		t.Error("Caps should come from the source")
 	}
 }
 

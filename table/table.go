@@ -30,6 +30,12 @@ const (
 type Column struct {
 	Title string
 	Width int // content width, excluding padding
+
+	// Optional metadata, shown in the header and used for alignment.
+	Label    string  // type label, e.g. "uuid" or "string[]"
+	Key      KeyKind // primary/foreign key glyph
+	Sortable bool    // shows a sort arrow (also needs SetMaxSortKeys > 0)
+	Align    Align   // AlignRight for numbers
 }
 
 // Pos addresses one cell of the data grid (row and column index).
@@ -60,6 +66,13 @@ type Model struct {
 	// hover is tracked independently: it follows the mouse pointer only.
 	hover    Pos
 	hasHover bool
+
+	sort    []SortKey // what the data is currently sorted by (display only)
+	maxSort int       // how many columns may be sorted at once; 0 = sorting off
+
+	// hdrHover is the header under the pointer (it reveals the idle sort arrow).
+	hdrHover bool
+	hdrCol   int
 
 	// colSel is a column selected by clicking its header. It is independent
 	// of the active cell: selecting a column never moves the active cell.
@@ -96,24 +109,27 @@ func New(opts ...Option) Model {
 
 var oneLine = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
 
-// FitColumns sizes columns to their content, clamped to [minW, maxW].
-func FitColumns(headers []string, rows [][]string, minW, maxW int) []Column {
-	cols := make([]Column, len(headers))
-	for i, h := range headers {
-		cols[i] = Column{Title: h, Width: max(minW, ansi.StringWidth(h))}
+// FitColumns sizes columns to fit their header (glyph, name, type label and
+// arrow) and the sample rows, clamped to [minW, maxW]. Other column fields are
+// kept as given.
+func FitColumns(cols []Column, rows [][]string, minW, maxW int) []Column {
+	out := make([]Column, len(cols))
+	copy(out, cols)
+	for i := range out {
+		out[i].Width = max(minW, headerNaturalWidth(out[i]))
 	}
 	for _, r := range rows {
 		for i, v := range r {
-			if i >= len(cols) || cols[i].Width >= maxW {
+			if i >= len(out) || out[i].Width >= maxW {
 				continue
 			}
-			cols[i].Width = max(cols[i].Width, ansi.StringWidth(oneLine.Replace(v)))
+			out[i].Width = max(out[i].Width, ansi.StringWidth(oneLine.Replace(v)))
 		}
 	}
-	for i := range cols {
-		cols[i].Width = min(cols[i].Width, maxW)
+	for i := range out {
+		out[i].Width = min(out[i].Width, maxW)
 	}
-	return cols
+	return out
 }
 
 func (m *Model) SetColumns(c []Column) {
@@ -330,25 +346,18 @@ func (m Model) colAt(x int) int {
 	return max(sort.Search(len(m.colStart), func(i int) bool { return m.colStart[i] > vx })-1, 0)
 }
 
-// headerAt returns the column whose header is at a screen position.
-func (m Model) headerAt(sx, sy int) (int, bool) {
-	x, y := sx-m.originX-m.gutterW, sy-m.originY
-	if y != 0 || x < 0 || x >= m.viewW || len(m.cols) == 0 {
-		return 0, false
-	}
-	return m.colAt(x), true
-}
-
 func (m *Model) refreshHover() {
-	m.hasHover = false
+	m.hasHover, m.hdrHover = false, false
 	if m.hasMouse && m.drag.axis == axisNone {
 		m.hover, m.hasHover = m.cellAt(m.mouseX, m.mouseY)
+		m.hdrCol, _, m.hdrHover = m.headerZone(m.mouseX, m.mouseY)
 	}
 }
 
 // ---- update --------------------------------------------------------------
 
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
+	var cmd tea.Cmd
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		a := m.active
@@ -400,10 +409,18 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		if msg.Button == tea.MouseLeft {
 			if a, pos, ok := m.barAt(msg.X, msg.Y); ok {
 				m.beginDrag(a, pos)
-			} else if col, ok := m.headerAt(msg.X, msg.Y); ok {
-				// Toggle whole-column selection; the active cell is untouched.
-				m.colSel = !(m.colSel && m.colSelIdx == col)
-				m.colSelIdx = col
+			} else if col, arrow, ok := m.headerZone(msg.X, msg.Y); ok {
+				if arrow {
+					// The arrow sorts. Shift or alt edits a multi-column sort.
+					add := msg.Mod&(tea.ModShift|tea.ModAlt) != 0
+					if keys, changed := nextSort(m.sort, col, add, m.maxSort); changed {
+						cmd = func() tea.Msg { return SortMsg{Keys: keys} }
+					}
+				} else {
+					// Anywhere else toggles whole-column selection; the active cell is untouched.
+					m.colSel = !(m.colSel && m.colSelIdx == col)
+					m.colSelIdx = col
+				}
 			} else if c, ok := m.cellAt(msg.X, msg.Y); ok {
 				m.moveTo(c.Row, c.Col)
 				m.colSel = false
@@ -438,7 +455,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		m.refreshHover()
 	}
-	return m, nil
+	return m, cmd
 }
 
 // ---- view ----------------------------------------------------------------
@@ -546,42 +563,48 @@ func (m Model) renderCell(r, c int) string {
 // renderCellIn renders cell (r, c) given its already-fetched row. Row -1 is
 // the header; rows that are not loaded yet draw a placeholder.
 func (m Model) renderCellIn(cells []Cell, loaded bool, r, c int) string {
+	if r < 0 {
+		return m.renderHeaderCell(c)
+	}
 	w := m.cols[c].Width
 	var text string
-	var style lipgloss.Style
-	active := r >= 0 && m.active == (Pos{r, c})
-	colSel := m.colSel && m.colSelIdx == c
+	null := false
 	switch {
-	case r < 0:
-		text, style = m.cols[c].Title, m.styles.Header
-		if colSel {
-			style = m.styles.ColHeader
-		}
+	case !loaded:
+		text = placeholder
+	case c < len(cells) && cells[c].Null:
+		text, null = nullText, true
+	case c < len(cells):
+		text = cells[c].Text
+	}
+
+	var style lipgloss.Style
+	active := m.active == (Pos{r, c})
+	switch {
+	case active:
+		style = m.styles.Active
+	case m.hasHover && m.hover == (Pos{r, c}):
+		style = m.styles.Hover
+	case m.colSel && m.colSelIdx == c:
+		style = m.styles.ColSelected
+	case r%2 == 0:
+		style = m.styles.Row
 	default:
-		switch {
-		case !loaded:
-			text = placeholder
-		case c < len(cells):
-			text = cells[c].Text
-		}
-		switch {
-		case active:
-			style = m.styles.Active
-		case m.hasHover && m.hover == (Pos{r, c}):
-			style = m.styles.Hover
-		case colSel:
-			style = m.styles.ColSelected
-		case r%2 == 0:
-			style = m.styles.Row
-		default:
-			style = m.styles.AltRow
-		}
+		style = m.styles.AltRow
 	}
-	if r >= 0 && !loaded {
+	switch {
+	case !loaded:
 		style = style.Foreground(m.styles.PlaceholderFG)
+	case null && !active:
+		style = style.Foreground(m.styles.NullFG)
 	}
+
 	text = ansi.Truncate(oneLine.Replace(text), w, ellipsis)
-	body := text + strings.Repeat(" ", w-ansi.StringWidth(text))
+	gap := strings.Repeat(" ", w-ansi.StringWidth(text))
+	body := text + gap
+	if m.cols[c].Align == AlignRight && loaded && !null {
+		body = gap + text
+	}
 	pad := strings.Repeat(" ", cellPad)
 
 	// Accent bar: replaces the first padding cell of the active cell.

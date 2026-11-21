@@ -39,7 +39,18 @@ func (s *Source) Calls() []source.Query {
 	return append([]source.Query(nil), s.calls...)
 }
 
-var baseColumns = []string{"id", "name", "email", "city", "amount", "notes", "active", "created"}
+// baseColumns carry the metadata a real source would: key flags, type labels,
+// nullability, so headers and NULL styling can be exercised.
+var baseColumns = []source.Column{
+	{Name: "id", Label: "int64", Kind: source.KindNumber, Flags: source.PrimaryKey | source.Sortable},
+	{Name: "name", Label: "string", Kind: source.KindText},
+	{Name: "email", Label: "string", Kind: source.KindText},
+	{Name: "city", Label: "string", Kind: source.KindText, Flags: source.Reference, Ref: "cities.name"},
+	{Name: "amount", Label: "float", Kind: source.KindNumber},
+	{Name: "notes", Label: "string", Kind: source.KindText, Flags: source.Nullable},
+	{Name: "active", Label: "bool", Kind: source.KindBool},
+	{Name: "created", Label: "date", Kind: source.KindTime},
+}
 
 func (s *Source) numCols() int {
 	if s.Cols > 0 {
@@ -51,16 +62,18 @@ func (s *Source) numCols() int {
 func (s *Source) Schema(context.Context) (source.Schema, error) {
 	cols := make([]source.Column, s.numCols())
 	for i := range cols {
-		name := fmt.Sprintf("field_%d", i+1)
 		if i < len(baseColumns) {
-			name = baseColumns[i]
+			cols[i] = baseColumns[i]
+		} else {
+			cols[i] = source.Column{Name: fmt.Sprintf("field_%d", i+1), Label: "string", Kind: source.KindText}
 		}
-		cols[i] = source.Column{Name: name, Kind: source.KindText}
 	}
 	return source.Schema{Columns: cols, KeyCol: 0}, nil
 }
 
-func (s *Source) Caps() source.Caps { return source.Caps{MaxLimit: MaxLimit} }
+// Caps: it can sort by id only (the one column whose order is cheap to
+// generate for millions of rows), one key at a time.
+func (s *Source) Caps() source.Caps { return source.Caps{MaxLimit: MaxLimit, MaxSortKeys: 1} }
 
 func (s *Source) Fetch(ctx context.Context, q source.Query) (source.Page, error) {
 	s.mu.Lock()
@@ -73,8 +86,12 @@ func (s *Source) Fetch(ctx context.Context, q source.Query) (source.Page, error)
 	if q.Offset < 0 {
 		return source.Page{}, fmt.Errorf("fake source: negative offset %d", q.Offset)
 	}
+	desc := false
 	if len(q.Sort) > 0 {
-		return source.Page{}, fmt.Errorf("fake source: sorting not supported")
+		if len(q.Sort) > 1 || q.Sort[0].Column != "id" {
+			return source.Page{}, fmt.Errorf("fake source: can only sort by id, got %v", q.Sort)
+		}
+		desc = q.Sort[0].Desc
 	}
 	if s.Fail != nil {
 		if err := s.Fail(q); err != nil {
@@ -93,7 +110,11 @@ func (s *Source) Fetch(ctx context.Context, q source.Query) (source.Page, error)
 	hi := min(lo+q.Limit, s.Rows)
 	rows := make([][]source.Value, 0, hi-lo)
 	for i := lo; i < hi; i++ {
-		rows = append(rows, row(i, s.numCols()))
+		idx := i
+		if desc {
+			idx = s.Rows - 1 - i // sorting by id descending just reverses the generated order
+		}
+		rows = append(rows, row(idx, s.numCols()))
 	}
 	return source.Page{Rows: rows, Offset: lo, Total: source.Total{N: s.Rows, Exact: true, Known: true}}, nil
 }
@@ -120,6 +141,11 @@ func row(i, ncols int) []source.Value {
 		base.AddDate(0, 0, i%3650).Format("2006-01-02"),
 	}
 	out := make([]source.Value, ncols)
+	defer func() {
+		if ncols > 5 && i%7 == 0 {
+			out[5] = source.Value{Null: true} // every 7th note is NULL
+		}
+	}()
 	for j := range out {
 		switch {
 		case j < len(vals):

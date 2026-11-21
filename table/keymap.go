@@ -13,7 +13,7 @@ type KeyMap struct {
 
 	// Display-only entries: they exist so mouse gestures show up in help.
 	// Their key names never match a real key press.
-	moveHint, wheelHint, shiftWheelHint, headerHint, clickHint, dragHint key.Binding
+	moveHint, wheelHint, shiftWheelHint, headerHint, clickHint, dragHint, sortHint, multiSortHint key.Binding
 }
 
 func DefaultKeyMap() KeyMap {
@@ -33,7 +33,9 @@ func DefaultKeyMap() KeyMap {
 
 		clickHint:      key.NewBinding(key.WithKeys("·click"), key.WithHelp("click", "select cell")),
 		dragHint:       key.NewBinding(key.WithKeys("·drag"), key.WithHelp("drag bar", "scroll")),
-		headerHint:     key.NewBinding(key.WithKeys("·header"), key.WithHelp("click header", "select column")),
+		sortHint:       key.NewBinding(key.WithKeys("·sort"), key.WithHelp("click ▲▼", "sort")),
+		multiSortHint:  key.NewBinding(key.WithKeys("·msort"), key.WithHelp("shift+click", "add sort key")),
+		headerHint:     key.NewBinding(key.WithKeys("·header"), key.WithHelp("click header", "pick column")),
 		moveHint:       key.NewBinding(key.WithKeys("·move"), key.WithHelp("←↑↓→", "move")),
 		wheelHint:      key.NewBinding(key.WithKeys("·wheel"), key.WithHelp("wheel", "scroll ↕")),
 		shiftWheelHint: key.NewBinding(key.WithKeys("·shift+wheel"), key.WithHelp("shift+wheel", "scroll ↔")),
@@ -49,6 +51,6 @@ func (k KeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.Left, k.Right},
 		{k.JumpUp, k.JumpDown, k.Top, k.Bottom, k.RowStart, k.RowEnd},
-		{k.clickHint, k.headerHint, k.wheelHint, k.shiftWheelHint, k.dragHint, k.ClearColumn},
+		{k.clickHint, k.headerHint, k.sortHint, k.multiSortHint, k.wheelHint, k.shiftWheelHint, k.dragHint, k.ClearColumn},
 	}
 }

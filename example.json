@@ -1,0 +1,7 @@
+[
+  {"id": 1, "name": "Asha Iyer",  "city": "Bengaluru", "score": 91.5, "active": true,  "tags": ["admin", "beta"], "address": {"zip": "560001", "country": "IN"}},
+  {"id": 2, "name": "Ben Jones",  "city": "Chennai",   "score": 78,   "active": false, "tags": [],                "address": null},
+  {"id": 3, "name": "Chen Wei",   "city": null,        "score": null, "active": true,  "notes": "Joined via referral"},
+  {"id": 10, "name": "Dara Khan", "city": "Delhi",     "score": 64.25,"active": true,  "tags": ["beta"],          "address": {"zip": "110001", "country": "IN"}, "notes": "Prefers email"},
+  {"id": 9, "name": "eli okafor", "city": "Mumbai",    "score": 88,   "active": false, "address": {"zip": "400001", "country": "IN"}}
+]

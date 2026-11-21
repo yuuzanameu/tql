@@ -23,6 +23,15 @@ type Styles struct {
 	// PlaceholderFG colours the "…" shown in rows that have not loaded yet.
 	PlaceholderFG color.Color
 
+	// Header decorations and value styles.
+	HeaderLabel color.Color // the type label after a column name
+	KeyPK       color.Color // primary-key glyph
+	KeyFK       color.Color // foreign-key glyph
+	SortActive  color.Color // the arrow of a sorted column
+	SortIdle    color.Color // the faint ↕ on sortable headers, and the multi-sort digit
+	SortHover   color.Color // that ↕ while the pointer is over the header
+	NullFG      color.Color // "(NULL)"
+
 	// ActiveEdge, if set, is a one-cell glyph drawn in the active cell's left
 	// padding (an accent bar) in EdgeColor.
 	ActiveEdge string
@@ -70,6 +79,14 @@ func DefaultStyles() Styles {
 		Hover:  cell(colText, colHover),
 
 		PlaceholderFG: lipgloss.Color("#2F5560"),
+
+		HeaderLabel: lipgloss.Color("#4F7480"),
+		KeyPK:       lipgloss.Color("#5FA8D3"), // blue-teal
+		KeyFK:       lipgloss.Color("#FFB454"), // amber
+		SortActive:  lipgloss.Color("#FFD479"),
+		SortIdle:    lipgloss.Color("#3F6671"),
+		SortHover:   lipgloss.Color("#7FA6B0"),
+		NullFG:      lipgloss.Color("#3F6671"),
 
 		Gutter:       cell("#5F8791", "#00262F"),
 		GutterActive: cell("#FFD479", "#00262F").Bold(true),

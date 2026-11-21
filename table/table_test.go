@@ -11,9 +11,9 @@ import (
 )
 
 func sample(nrows, ncols int) Model {
-	headers := make([]string, ncols)
+	headers := make([]Column, ncols)
 	for i := range headers {
-		headers[i] = fmt.Sprintf("col%d", i)
+		headers[i] = Column{Title: fmt.Sprintf("col%d", i)}
 	}
 	rows := make([][]string, nrows)
 	for r := range rows {

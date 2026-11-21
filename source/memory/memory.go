@@ -9,14 +9,25 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 
 	"tql/source"
 )
 
+// MaxSortKeys is how many columns a query may sort by.
+const MaxSortKeys = 3
+
 // Source serves rows held in memory.
 type Source struct {
-	schema source.Schema
-	rows   [][]source.Value
+	schema  source.Schema
+	rows    [][]source.Value
+	numeric []bool // per column: sort numerically (see numericColumns)
+
+	// The last sorted order, so paging through one sort sorts once. Fetch
+	// runs in goroutines (a stale request can overlap a new one), hence the lock.
+	mu      sync.Mutex
+	sortKey string
+	sorted  [][]source.Value
 }
 
 var _ source.Source = (*Source)(nil)
@@ -38,10 +49,11 @@ func FromCSV(r io.Reader) (*Source, error) {
 	}
 	header[0] = strings.TrimPrefix(header[0], "\xef\xbb\xbf") // UTF-8 BOM
 
-	s := &Source{schema: source.Schema{Columns: make([]source.Column, len(header)), KeyCol: -1}}
+	schema := source.Schema{Columns: make([]source.Column, len(header)), KeyCol: -1}
 	for i, name := range header {
-		s.schema.Columns[i] = source.Column{Name: name, Kind: source.KindText}
+		schema.Columns[i] = source.Column{Name: name, Kind: source.KindText, Flags: source.Sortable}
 	}
+	var rows [][]source.Value
 
 	for {
 		rec, err := cr.Read()
@@ -57,31 +69,42 @@ func FromCSV(r io.Reader) (*Source, error) {
 				row[i] = source.Value{Text: rec[i]}
 			}
 		}
-		s.rows = append(s.rows, row)
+		rows = append(rows, row)
 	}
-	return s, nil
+	return New(schema, rows), nil
+}
+
+// New serves rows that are already in memory. Rows must have one value per
+// schema column.
+func New(schema source.Schema, rows [][]source.Value) *Source {
+	s := &Source{schema: schema, rows: rows}
+	s.numeric = numericColumns(schema, rows)
+	return s
 }
 
 func (s *Source) Schema(context.Context) (source.Schema, error) { return s.schema, nil }
 
-// Caps: no sorting yet and no page limit; the data is already in memory.
-func (s *Source) Caps() source.Caps { return source.Caps{Local: true} }
+// Caps: no page limit (the data is already in memory) and multi-column sorting.
+func (s *Source) Caps() source.Caps {
+	return source.Caps{Local: true, MaxSortKeys: MaxSortKeys}
+}
 
 func (s *Source) Fetch(_ context.Context, q source.Query) (source.Page, error) {
-	if len(q.Sort) > 0 {
-		return source.Page{}, errors.New("memory source: sorting is not supported yet")
-	}
 	if q.Offset < 0 {
 		return source.Page{}, fmt.Errorf("memory source: negative offset %d", q.Offset)
 	}
-	lo := min(q.Offset, len(s.rows))
-	hi := len(s.rows)
+	rows, err := s.ordered(q.Sort)
+	if err != nil {
+		return source.Page{}, err
+	}
+	lo := min(q.Offset, len(rows))
+	hi := len(rows)
 	if q.Limit > 0 {
 		hi = min(lo+q.Limit, hi)
 	}
 	return source.Page{
-		Rows:   s.rows[lo:hi],
+		Rows:   rows[lo:hi],
 		Offset: lo,
-		Total:  source.Total{N: len(s.rows), Exact: true, Known: true},
+		Total:  source.Total{N: len(rows), Exact: true, Known: true},
 	}, nil
 }

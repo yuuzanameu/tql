@@ -3,8 +3,8 @@ package main
 import (
 	"flag"
 	"fmt"
-	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -37,8 +37,9 @@ type model struct {
 	slice *table.Slice
 	pager pager.Model
 
-	modal    bool // the keys & mouse help box is open
-	haveCols bool // columns are sized once the first page has arrived
+	schema   source.Schema // the source's columns, to turn sort clicks back into names
+	modal    bool          // the keys & mouse help box is open
+	haveCols bool          // columns are sized once the first page has arrived
 	w, h     int
 
 	// Screen positions computed in relayout().
@@ -59,6 +60,50 @@ func (m *model) syncPager() {
 	m.slice.SetRange(m.pager.Start(), m.pager.PerPage)
 }
 
+// tableColumns maps a source's schema onto the table's columns: key glyphs,
+// type labels, sort arrows and number alignment all come from the metadata, and
+// all of it is optional.
+func tableColumns(schema source.Schema, caps source.Caps) []table.Column {
+	cols := make([]table.Column, len(schema.Columns))
+	for i, c := range schema.Columns {
+		tc := table.Column{Title: c.Name, Label: c.Label}
+		switch {
+		case c.Flags&source.PrimaryKey != 0:
+			tc.Key = table.KeyPrimary
+		case c.Flags&source.Reference != 0:
+			tc.Key = table.KeyForeign
+		}
+		tc.Sortable = c.Flags&source.Sortable != 0 && caps.MaxSortKeys > 0
+		if c.Kind == source.KindNumber {
+			tc.Align = table.AlignRight
+		}
+		cols[i] = tc
+	}
+	return cols
+}
+
+// applySort makes the source re-query in the new order. The table never
+// reorders anything itself; it asked, and here the answer is fetched. A new
+// sort starts again from the top of page 1.
+func (m model) applySort(keys []table.SortKey) (tea.Model, tea.Cmd) {
+	sort := make([]source.SortKey, 0, len(keys))
+	for _, k := range keys {
+		if k.Col >= 0 && k.Col < len(m.schema.Columns) {
+			sort = append(sort, source.SortKey{Column: m.schema.Columns[k.Col].Name, Desc: k.Desc})
+		}
+	}
+	cmds := []tea.Cmd{m.win.SetQuery(source.Query{Sort: sort})}
+	m.table.SetSort(keys)
+	if m.slice != nil {
+		m.pager.SetPage(0)
+		m.slice.SetRange(0, m.pager.PerPage)
+	}
+	m.table.ToTop()
+	m.relayout()
+	cmds = append(cmds, m.table.Prefetch())
+	return m, tea.Batch(cmds...)
+}
+
 func (m model) onHelpButton(x, y int) bool {
 	l := m.barLayout(m.barW)
 	return l.helpX0 >= 0 && y == m.barY && x >= m.barX+l.helpX0 && x < m.barX+l.helpX1
@@ -67,6 +112,8 @@ func (m model) onHelpButton(x, y int) bool {
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 	switch msg := msg.(type) {
+	case table.SortMsg:
+		return m.applySort(msg.Keys)
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
 	case tea.KeyPressMsg:
@@ -103,12 +150,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	cmds = append(cmds, m.win.Update(msg)) // data first, so the rest sees fresh counts
 	if !m.haveCols && m.win.Ready() {
-		schema, _ := m.win.Schema()
-		headers := make([]string, len(schema.Columns))
-		for i, c := range schema.Columns {
-			headers[i] = c.Name
-		}
-		m.table.SetColumns(table.FitColumns(headers, m.win.Sample(), 6, maxColWidth))
+		m.schema, _ = m.win.Schema()
+		caps := m.win.Caps()
+		m.table.SetMaxSortKeys(caps.MaxSortKeys)
+		m.table.SetColumns(table.FitColumns(tableColumns(m.schema, caps), m.win.Sample(), 6, maxColWidth))
 		m.haveCols = true
 	}
 
@@ -206,28 +251,70 @@ func newApp(src source.Source, pageSize int) model {
 	return m
 }
 
-func openSource(path string, fakeRows, fakeCols int, latency time.Duration) (source.Source, error) {
-	if fakeRows > 0 {
-		s := fake.New(fakeRows)
-		s.Cols = fakeCols
-		s.Latency = latency
-		return s, nil
+// loadFile reads a data file into memory. The format comes from the extension
+// unless it is given explicitly ("json" or "csv").
+func loadFile(path, format string) (source.Source, error) {
+	format = strings.ToLower(format)
+	if format != "" && format != "json" && format != "csv" {
+		return nil, fmt.Errorf("unknown format %q: use json or csv", format)
 	}
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	return memory.FromCSV(file)
+
+	if format == "" {
+		switch ext := strings.ToLower(filepath.Ext(path)); ext {
+		case ".json":
+			format = "json"
+		case ".csv":
+			format = "csv"
+		case ".jsonl", ".ndjson":
+			return nil, fmt.Errorf("%s: JSON Lines is not supported yet (expected a JSON array of objects)", path)
+		default:
+			return nil, fmt.Errorf("%s: cannot tell the format from the extension; use -format json or -format csv", path)
+		}
+	}
+
+	var src *memory.Source
+	if format == "json" {
+		src, err = memory.FromJSON(file)
+	} else {
+		src, err = memory.FromCSV(file)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return src, nil
+}
+
+func openSource(path, format string, fakeRows, fakeCols int, latency time.Duration) (source.Source, error) {
+	if fakeRows > 0 {
+		s := fake.New(fakeRows)
+		s.Cols = fakeCols
+		s.Latency = latency
+		return s, nil
+	}
+	return loadFile(path, format)
+}
+
+// fatal reports an error the way command-line tools do: one line, no timestamp.
+func fatal(err error) {
+	fmt.Fprintf(os.Stderr, "tql: %v\n", err)
+	os.Exit(1)
 }
 
 func main() {
+	format := flag.String("format", "", "file format: json or csv (default: from the file extension)")
 	fakeRows := flag.Int("fake", 0, "browse N generated rows instead of a file (for development)")
 	fakeCols := flag.Int("cols", 0, "number of columns for -fake (default 8); try 30 to scroll sideways")
 	pageSize := flag.Int("page-size", defaultPageSize, "rows per page for non-local sources (10-500)")
 	latency := flag.Duration("latency", 0, "artificial per-request latency for -fake, e.g. 150ms")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: %s [flags] [file.csv]\n\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "usage: %s [flags] [file.json | file.csv]\n\n", os.Args[0])
+		fmt.Fprintln(os.Stderr, "A .json file must hold an array of objects; a .csv file needs a header row.")
+		fmt.Fprintln(os.Stderr)
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -236,13 +323,13 @@ func main() {
 	if flag.NArg() > 0 {
 		path = flag.Arg(0)
 	}
-	src, err := openSource(path, *fakeRows, *fakeCols, *latency)
+	src, err := openSource(path, *format, *fakeRows, *fakeCols, *latency)
 	if err != nil {
-		log.Fatal(err)
+		fatal(err)
 	}
 
 	m := newApp(src, *pageSize)
 	if _, err := tea.NewProgram(m).Run(); err != nil {
-		log.Fatal(err)
+		fatal(err)
 	}
 }
