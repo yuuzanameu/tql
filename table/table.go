@@ -58,6 +58,11 @@ type Model struct {
 	hover    Cell
 	hasHover bool
 
+	// colSel is a column selected by clicking its header. It is independent
+	// of the active cell: selecting a column never moves the active cell.
+	colSel    bool
+	colSelIdx int
+
 	drag drag // scrollbar thumb being dragged, if any
 
 	originX, originY int // screen position of the table's top-left corner
@@ -122,6 +127,7 @@ func FitColumns(headers []string, rows [][]string, minW, maxW int) []Column {
 func (m *Model) SetColumns(c []Column) {
 	m.cols = c
 	m.colStart = make([]int, len(c))
+	m.colSel = false
 	x := 0
 	for i, col := range c {
 		m.colStart[i] = x
@@ -175,6 +181,9 @@ func (m Model) HelpView() string { return m.Help.View(m.KeyMap) }
 
 // Active returns the active cell and whether there is one.
 func (m Model) Active() (Cell, bool) { return m.active, len(m.rows) > 0 && len(m.cols) > 0 }
+
+// SelectedColumn returns the column selected by clicking its header, if any.
+func (m Model) SelectedColumn() (int, bool) { return m.colSelIdx, m.colSel }
 
 func (m Model) SelectedRow() []string {
 	if c, ok := m.Active(); ok {
@@ -262,12 +271,22 @@ func (m Model) cellAt(sx, sy int) (Cell, bool) {
 	if row >= len(m.rows) {
 		return Cell{}, false
 	}
+	return Cell{row, m.colAt(x)}, true
+}
+
+// colAt returns the column under viewport x.
+func (m Model) colAt(x int) int {
 	vx := x + m.xOff
-	col := sort.Search(len(m.colStart), func(i int) bool { return m.colStart[i] > vx }) - 1
-	if col < 0 {
-		return Cell{}, false
+	return max(sort.Search(len(m.colStart), func(i int) bool { return m.colStart[i] > vx })-1, 0)
+}
+
+// headerAt returns the column whose header is at a screen position.
+func (m Model) headerAt(sx, sy int) (int, bool) {
+	x, y := sx-m.originX, sy-m.originY
+	if y != 0 || x < 0 || x >= m.viewW || len(m.cols) == 0 {
+		return 0, false
 	}
-	return Cell{row, col}, true
+	return m.colAt(x), true
 }
 
 func (m *Model) refreshHover() {
@@ -304,6 +323,8 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			m.moveTo(a.Row, 0)
 		case key.Matches(msg, m.KeyMap.RowEnd):
 			m.moveTo(a.Row, len(m.cols)-1)
+		case key.Matches(msg, m.KeyMap.ClearColumn):
+			m.colSel = false
 		case key.Matches(msg, m.KeyMap.ToggleHelp):
 			m.Help.ShowAll = !m.Help.ShowAll
 		}
@@ -331,8 +352,13 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		if msg.Button == tea.MouseLeft {
 			if a, pos, ok := m.barAt(msg.X, msg.Y); ok {
 				m.beginDrag(a, pos)
+			} else if col, ok := m.headerAt(msg.X, msg.Y); ok {
+				// Toggle whole-column selection; the active cell is untouched.
+				m.colSel = !(m.colSel && m.colSelIdx == col)
+				m.colSelIdx = col
 			} else if c, ok := m.cellAt(msg.X, msg.Y); ok {
 				m.moveTo(c.Row, c.Col)
+				m.colSel = false
 			}
 		}
 		m.refreshHover()
@@ -443,9 +469,13 @@ func (m Model) renderCell(r, c int) string {
 	var text string
 	var style lipgloss.Style
 	active := r >= 0 && m.active == (Cell{r, c})
+	colSel := m.colSel && m.colSelIdx == c
 	switch {
 	case r < 0:
 		text, style = m.cols[c].Title, m.styles.Header
+		if colSel {
+			style = m.styles.ColHeader
+		}
 	default:
 		if c < len(m.rows[r]) {
 			text = m.rows[r][c]
@@ -455,6 +485,8 @@ func (m Model) renderCell(r, c int) string {
 			style = m.styles.Active
 		case m.hasHover && m.hover == (Cell{r, c}):
 			style = m.styles.Hover
+		case colSel:
+			style = m.styles.ColSelected
 		case r%2 == 0:
 			style = m.styles.Row
 		default:
@@ -465,21 +497,10 @@ func (m Model) renderCell(r, c int) string {
 	body := text + strings.Repeat(" ", w-ansi.StringWidth(text))
 	pad := strings.Repeat(" ", cellPad)
 
-	oc := m.styles.OutlineColor
-	if oc == nil {
-		return style.Render(pad + body + pad)
-	}
-
-	underline := func(s lipgloss.Style) lipgloss.Style {
-		return s.Underline(true).UnderlineSpaces(true).UnderlineColor(oc)
-	}
-	switch {
-	case active:
-		// Bottom edge: an underline. (The top edge is drawn by the cell above.)
-		style = underline(style)
-	case m.active.Col == c && m.active.Row == r+1:
-		// The underline of the cell above acts as the active cell's top edge.
-		style = underline(style)
+	// Accent bar: replaces the first padding cell of the active cell.
+	if active && m.styles.ActiveEdge != "" {
+		edge := style.Foreground(m.styles.EdgeColor).Render(m.styles.ActiveEdge)
+		return edge + style.Render(pad[1:]+body+pad)
 	}
 	return style.Render(pad + body + pad)
 }

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -175,31 +176,80 @@ func TestDragScrollbars(t *testing.T) {
 	}
 }
 
-func TestActiveCellOutline(t *testing.T) {
+func TestAccentBar(t *testing.T) {
 	m := sample(5, 3)
 	m.SetSize(80, 20)
 	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
-
-	lines := strings.Split(m.View(), "\n")
-	for i, l := range lines {
+	for i, l := range strings.Split(m.View(), "\n") {
+		if has, want := strings.Contains(l, "▎"), i == 1+m.active.Row; has != want {
+			t.Errorf("line %d: bar=%v want %v", i, has, want)
+		}
 		if w := ansi.StringWidth(l); w != m.Width() {
 			t.Errorf("line %d width %d want %d", i, w, m.Width())
 		}
-		// Underline colour (SGR 58) appears on the active row (bottom edge)
-		// and the row above it (top edge), and nowhere else.
-		got := strings.Contains(l, "58;")
-		want := i == m.active.Row || i == m.active.Row+1
-		if got != want {
-			t.Errorf("line %d: underline colour=%v want %v", i, got, want)
+	}
+}
+
+func prefixOf(s lipgloss.Style) string {
+	r := s.Render("x")
+	return r[:strings.Index(r, "x")]
+}
+
+func TestColumnSelection(t *testing.T) {
+	m := sample(6, 3)
+	m.SetSize(80, 20)
+	m.SetOrigin(2, 1)
+	st := m.styles
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown}) // active = (1,0)
+	before := m.active
+
+	// Click the header of column 1 (header is the first line).
+	hx := 2 + m.colStart[1] + 3
+	m, _ = m.Update(tea.MouseClickMsg{X: hx, Y: 1, Button: tea.MouseLeft})
+	if col, ok := m.SelectedColumn(); !ok || col != 1 {
+		t.Fatalf("selected %v %v", col, ok)
+	}
+	if m.active != before {
+		t.Fatalf("active cell moved: %v -> %v", before, m.active)
+	}
+	if !strings.HasPrefix(m.renderCell(-1, 1), prefixOf(st.ColHeader)) {
+		t.Error("header not highlighted")
+	}
+	for r := 0; r < 6; r++ {
+		if r == m.active.Row {
+			continue
+		}
+		if !strings.HasPrefix(m.renderCell(r, 1), prefixOf(st.ColSelected)) {
+			t.Errorf("row %d of selected column not tinted", r)
+		}
+		if strings.HasPrefix(m.renderCell(r, 2), prefixOf(st.ColSelected)) {
+			t.Errorf("row %d of other column tinted", r)
 		}
 	}
+	if strings.HasPrefix(m.renderCell(-1, 2), prefixOf(st.ColHeader)) {
+		t.Error("other header highlighted")
+	}
 
-	// Disabled: no outline artefacts.
-	st := DefaultStyles()
-	st.OutlineColor = nil
-	m.SetStyles(st)
-	if strings.Contains(m.View(), "58;") {
-		t.Error("outline should be off")
+	// Arrow keys don't clear it; clicking the header again toggles it off.
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	if _, ok := m.SelectedColumn(); !ok {
+		t.Error("arrow key cleared column selection")
+	}
+	m, _ = m.Update(tea.MouseClickMsg{X: hx, Y: 1, Button: tea.MouseLeft})
+	if _, ok := m.SelectedColumn(); ok {
+		t.Error("second click should deselect")
+	}
+
+	// Clicking a body cell and Esc also clear it.
+	m, _ = m.Update(tea.MouseClickMsg{X: hx, Y: 1, Button: tea.MouseLeft})
+	m, _ = m.Update(tea.MouseClickMsg{X: hx, Y: 3, Button: tea.MouseLeft})
+	if _, ok := m.SelectedColumn(); ok || m.active != (Cell{1, 1}) {
+		t.Errorf("cell click: sel cleared=%v active=%v", !ok, m.active)
+	}
+	m, _ = m.Update(tea.MouseClickMsg{X: hx, Y: 1, Button: tea.MouseLeft})
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if _, ok := m.SelectedColumn(); ok {
+		t.Error("esc should clear")
 	}
 }

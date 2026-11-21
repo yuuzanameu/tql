@@ -16,28 +16,38 @@ type Styles struct {
 	Hover  lipgloss.Style // cell under the mouse pointer
 	Active lipgloss.Style // the keyboard/click "active cell"
 
-	// OutlineColor draws top and bottom edges on the active cell using
-	// coloured underlines. Set it to nil to disable the outline.
-	OutlineColor color.Color
+	// ActiveEdge, if set, is a one-cell glyph drawn in the active cell's left
+	// padding (an accent bar) in EdgeColor.
+	ActiveEdge string
+	EdgeColor  color.Color
+
+	// A column selected by clicking its header: the header gets ColHeader and
+	// every cell in the column gets ColSelected.
+	ColHeader   lipgloss.Style
+	ColSelected lipgloss.Style
 
 	ScrollTrack lipgloss.Style
-	ScrollThumb lipgloss.Style
 	// ScrollThumbActive is the thumb while it is being dragged.
+	ScrollThumb       lipgloss.Style
 	ScrollThumbActive lipgloss.Style
 
 	Help help.Styles
 }
 
-// DefaultStyles is a Beekeeper-flavoured dark teal theme.
-func DefaultStyles() Styles {
-	var (
-		fg      = lipgloss.Color("#D7E3E6")
-		rowBG   = lipgloss.Color("#042E38")
-		altBG   = lipgloss.Color("#002B36")
-		hoverBG = lipgloss.Color("#08323D")
-		activBG = lipgloss.Color("#0C353E")
-	)
+// Beekeeper-flavoured dark teal palette.
+const (
+	colText   = "#D7E3E6"
+	colRow    = "#042E38"
+	colAltRow = "#002B36"
+	colHover  = "#08323D"
+)
 
+func cell(fg, bg string) lipgloss.Style {
+	return lipgloss.NewStyle().Inline(true).Foreground(lipgloss.Color(fg)).Background(lipgloss.Color(bg))
+}
+
+// DefaultStyles is the Beekeeper-flavoured dark teal theme.
+func DefaultStyles() Styles {
 	h := help.DefaultDarkStyles()
 	key := lipgloss.NewStyle().Foreground(lipgloss.Color("#5C8D99"))
 	desc := lipgloss.NewStyle().Foreground(lipgloss.Color("#3F6671"))
@@ -47,15 +57,19 @@ func DefaultStyles() Styles {
 	h.ShortSeparator, h.FullSeparator, h.Ellipsis = sep, sep, sep
 
 	return Styles{
-		Header: lipgloss.NewStyle().Inline(true).Bold(true).
-			Foreground(lipgloss.Color("#7FA6B0")).Background(lipgloss.Color("#00212A")),
-		Row:    lipgloss.NewStyle().Inline(true).Foreground(fg).Background(rowBG),
-		AltRow: lipgloss.NewStyle().Inline(true).Foreground(fg).Background(altBG),
-		Hover:  lipgloss.NewStyle().Inline(true).Foreground(fg).Background(hoverBG),
-		Active: lipgloss.NewStyle().Inline(true).Bold(true).
-			Foreground(lipgloss.Color("#FFD479")).Background(activBG),
+		Header: cell("#7FA6B0", "#00212A").Bold(true),
+		Row:    cell(colText, colRow),
+		AltRow: cell(colText, colAltRow),
+		Hover:  cell(colText, colHover),
 
-		OutlineColor: lipgloss.Color("#B58A2B"),
+		// Brighter teal fill + amber accent bar on the left.
+		Active:     cell("#FFE08A", "#0F4A5A").Bold(true),
+		ActiveEdge: "▎",
+		EdgeColor:  lipgloss.Color("#FFB454"),
+
+		// Faint column tint + amber header.
+		ColHeader:   cell("#FFD479", "#00323E").Bold(true),
+		ColSelected: cell(colText, "#073A46"),
 
 		ScrollTrack:       lipgloss.NewStyle().Inline(true).Background(lipgloss.Color("#04242C")),
 		ScrollThumb:       lipgloss.NewStyle().Inline(true).Background(lipgloss.Color("#2F6F7E")),

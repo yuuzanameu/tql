@@ -10,10 +10,11 @@ type KeyMap struct {
 	RowStart, RowEnd      key.Binding
 	Top, Bottom           key.Binding
 	ToggleHelp            key.Binding
+	ClearColumn           key.Binding
 
 	// Display-only entries: they exist so mouse gestures show up in help.
 	// Their key names never match a real key press.
-	moveHint, wheelHint, shiftWheelHint key.Binding
+	moveHint, wheelHint, shiftWheelHint, headerHint key.Binding
 }
 
 func DefaultKeyMap() KeyMap {
@@ -30,6 +31,9 @@ func DefaultKeyMap() KeyMap {
 		Bottom:     key.NewBinding(key.WithKeys("G", "ctrl+end"), key.WithHelp("G", "last row")),
 		ToggleHelp: key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "more")),
 
+		ClearColumn: key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "deselect column")),
+
+		headerHint:     key.NewBinding(key.WithKeys("·header"), key.WithHelp("click header", "select column")),
 		moveHint:       key.NewBinding(key.WithKeys("·move"), key.WithHelp("←↑↓→", "move")),
 		wheelHint:      key.NewBinding(key.WithKeys("·wheel"), key.WithHelp("wheel", "scroll ↕")),
 		shiftWheelHint: key.NewBinding(key.WithKeys("·shift+wheel"), key.WithHelp("shift+wheel", "scroll ↔")),
@@ -45,6 +49,6 @@ func (k KeyMap) FullHelp() [][]key.Binding {
 		{k.Up, k.Down, k.Left, k.Right},
 		{k.PageUp, k.PageDown, k.Top, k.Bottom},
 		{k.RowStart, k.RowEnd, k.wheelHint, k.shiftWheelHint},
-		{k.ToggleHelp},
+		{k.headerHint, k.ClearColumn, k.ToggleHelp},
 	}
 }
