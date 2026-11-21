@@ -49,7 +49,8 @@ func TestRenderedLinesMatchSize(t *testing.T) {
 func TestShrinksToContent(t *testing.T) {
 	m := sample(3, 2)
 	m.SetSize(200, 50)
-	if m.Height() != 4 || m.vbar || m.hbar {
+	// header + 3 rows + the always-present footer strip
+	if m.Height() != 5 || m.vbar || !m.hbar {
 		t.Fatalf("height %d vbar %v hbar %v", m.Height(), m.vbar, m.hbar)
 	}
 }
@@ -157,7 +158,7 @@ func TestDragScrollbars(t *testing.T) {
 	}
 	// Drag to the bottom of the track, even past it.
 	m, _ = m.Update(tea.MouseMotionMsg{X: bx + 9, Y: 100, Button: tea.MouseLeft})
-	if m.yOff+m.bodyH != len(m.rows) {
+	if m.yOff+m.bodyH != m.rowCount() {
 		t.Fatalf("yOff %d", m.yOff)
 	}
 	if m.hasHover {
@@ -261,7 +262,7 @@ func TestColumnSelection(t *testing.T) {
 
 func TestJumpByHalfScreen(t *testing.T) {
 	m := sample(100, 3)
-	m.SetSize(80, 11) // 10 body lines (no horizontal bar)
+	m.SetSize(80, 12) // header + 10 body lines + footer strip
 	if m.bodyH != 10 || m.jump() != 5 {
 		t.Fatalf("bodyH %d jump %d", m.bodyH, m.jump())
 	}
@@ -327,5 +328,239 @@ func TestBottomLeftCornerIsFilled(t *testing.T) {
 	// like the bar next to it: coloured foreground, never bare spaces.
 	if !strings.Contains(last[:40], hBarChar) {
 		t.Errorf("bottom-left corner unstyled: %q", last[:20])
+	}
+}
+
+// lazy is a Data whose rows can be "not loaded yet" and whose size can change,
+// like a remote source behind a window.
+type lazy struct {
+	n      int
+	exact  bool
+	loaded func(i int) bool
+	wants  [][2]int
+}
+
+func (d *lazy) Len() (int, bool) { return d.n, d.exact }
+func (d *lazy) Row(i int) ([]Cell, bool) {
+	if i < 0 || i >= d.n || (d.loaded != nil && !d.loaded(i)) {
+		return nil, false
+	}
+	return []Cell{{Text: fmt.Sprintf("a%d", i)}, {Text: fmt.Sprintf("b%d", i)}}, true
+}
+func (d *lazy) Want(lo, hi int) tea.Cmd { d.wants = append(d.wants, [2]int{lo, hi}); return nil }
+
+func lazyModel(d Data, w, h int) Model {
+	m := New(WithColumns([]Column{{Title: "a", Width: 6}, {Title: "b", Width: 6}}), WithData(d))
+	m.SetSize(w, h)
+	return m
+}
+
+func TestPlaceholderRows(t *testing.T) {
+	d := &lazy{n: 100, exact: true, loaded: func(i int) bool { return i < 3 }}
+	m := lazyModel(d, 60, 8)
+	lines := strings.Split(m.View(), "\n")
+	for i, l := range lines {
+		if w := ansi.StringWidth(l); w != m.Width() {
+			t.Errorf("line %d width %d want %d", i, w, m.Width())
+		}
+	}
+	plain := func(i int) string { return ansi.Strip(lines[i]) }
+	if !strings.Contains(plain(1), "a0") || !strings.Contains(plain(3), "a2") {
+		t.Errorf("loaded rows missing:\n%s", ansi.Strip(m.View()))
+	}
+	if strings.Contains(plain(4), "a3") || strings.Count(plain(4), placeholder) != 2 {
+		t.Errorf("row 3 should be a placeholder: %q", plain(4))
+	}
+	if !strings.Contains(plain(4), " 4 ") {
+		t.Errorf("line numbers are known even for unloaded rows: %q", plain(4))
+	}
+}
+
+func TestPrefetchFollowsTheViewport(t *testing.T) {
+	d := &lazy{n: 10_000, exact: true}
+	m := lazyModel(d, 60, 12) // header + 10 body lines + footer strip
+	m.Prefetch()
+	m, _ = m.Update(tea.MouseWheelMsg{X: 0, Y: 0, Button: tea.MouseWheelDown})
+	m.SetOrigin(0, 0)
+	m, _ = m.Update(tea.MouseWheelMsg{X: 5, Y: 3, Button: tea.MouseWheelDown})
+	m.Prefetch()
+	last := d.wants[len(d.wants)-1]
+	if last != [2]int{m.yOff, m.yOff + m.bodyH} || m.yOff == 0 {
+		t.Fatalf("wanted %v, viewport at %d+%d", last, m.yOff, m.bodyH)
+	}
+	if first := d.wants[0]; first != [2]int{0, 10} {
+		t.Errorf("first want %v", first)
+	}
+}
+
+func TestRowCountChangingUnderTheWidget(t *testing.T) {
+	d := &lazy{n: 0, exact: false}
+	m := lazyModel(d, 60, 8)
+	if m.rowCount() != 0 || m.bodyH != 0 || m.Height() != 2 {
+		t.Fatalf("no rows yet: want a header and the footer only, got height %d", m.Height())
+	}
+	d.n, d.exact = 5, false // the first page arrives
+	m.SetSize(60, 8)        // the host re-lays out after every message
+	if m.rowCount() != 5 || m.bodyH != 5 || m.gutterW != 1+2*cellPad {
+		t.Fatalf("rows %d bodyH %d gutter %d", m.rowCount(), m.bodyH, m.gutterW)
+	}
+	d.n = 123_456 // the total turns out to be large
+	m.SetSize(60, 8)
+	if m.gutterW != 6+2*cellPad || !m.vbar {
+		t.Fatalf("gutter %d vbar %v", m.gutterW, m.vbar)
+	}
+	if n, exact := m.RowCount(); n != 123_456 || exact {
+		t.Fatalf("count %d %v", n, exact)
+	}
+	// Shrinking (e.g. a new query) must not leave the viewport past the end.
+	m.moveTo(123_000, 0)
+	d.n = 10
+	m.SetSize(60, 8)
+	if m.yOff+m.bodyH > 10 {
+		t.Fatalf("yOff %d bodyH %d past 10 rows", m.yOff, m.bodyH)
+	}
+}
+
+func TestHugeTable(t *testing.T) {
+	d := &lazy{n: 5_000_000, exact: true}
+	m := lazyModel(d, 80, 20)
+	m.SetOrigin(0, 0)
+
+	// Drag the vertical thumb to the very bottom.
+	bx := m.gutterW + m.viewW
+	m, _ = m.Update(tea.MouseClickMsg{X: bx, Y: 1, Button: tea.MouseLeft})
+	m, _ = m.Update(tea.MouseMotionMsg{X: bx, Y: 1000, Button: tea.MouseLeft})
+	m, _ = m.Update(tea.MouseReleaseMsg{X: bx, Y: 1000, Button: tea.MouseLeft})
+	if m.yOff+m.bodyH != 5_000_000 {
+		t.Fatalf("yOff %d", m.yOff)
+	}
+	m.Prefetch()
+	if w := d.wants[len(d.wants)-1]; w[1] != 5_000_000 {
+		t.Errorf("want %v", w)
+	}
+	if lines := strings.Split(m.View(), "\n"); len(lines) != m.Height() || !strings.Contains(ansi.Strip(lines[len(lines)-1]), "▀") && m.hbar {
+		t.Errorf("view has %d lines, height %d", len(lines), m.Height())
+	}
+	// G jumps to the last row, whatever its index.
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'g', Text: "g"})
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'G', Text: "G"})
+	if m.active.Row != 4_999_999 || m.yOff+m.bodyH != 5_000_000 {
+		t.Fatalf("active %v yOff %d", m.active, m.yOff)
+	}
+}
+
+func BenchmarkViewHugeTable(b *testing.B) {
+	m := lazyModel(&lazy{n: 5_000_000, exact: true}, 200, 50)
+	m.SetOrigin(0, 0)
+	m.moveTo(2_500_000, 1)
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = m.View()
+	}
+}
+
+func TestFooterStripAlwaysPresent(t *testing.T) {
+	// Content narrower than the terminal: nothing scrolls, the strip is still there.
+	m := sample(3, 2)
+	m.SetSize(200, 40)
+	if m.vbar || !m.hbar {
+		t.Fatalf("vbar %v hbar %v", m.vbar, m.hbar)
+	}
+	lines := strings.Split(m.View(), "\n")
+	last := lines[len(lines)-1]
+	if got := strings.Count(ansi.Strip(last), hBarChar); got != m.viewW+b2i(m.vbar)+m.gutterW {
+		t.Errorf("footer has %d strip cells, want the full table width %d", got, m.Width())
+	}
+	// With nothing to scroll it is all track: no thumb colour is used.
+	if strings.Contains(last, prefixOf(thinStyle(m.styles.ScrollThumb))) {
+		t.Error("an empty footer must not draw a thumb")
+	}
+	// And it scrolls once content overflows.
+	wide := sample(3, 20)
+	wide.SetSize(60, 40)
+	if !strings.Contains(strings.Split(wide.View(), "\n")[wide.Height()-1], prefixOf(thinStyle(wide.styles.ScrollThumb))) {
+		t.Error("an overflowing table should draw a thumb")
+	}
+	// No room for it in a tiny terminal: it is dropped rather than overflowing.
+	tiny := sample(3, 2)
+	tiny.SetSize(80, 2)
+	if tiny.hbar || tiny.Height() > 2 {
+		t.Errorf("tiny: hbar %v height %d", tiny.hbar, tiny.Height())
+	}
+}
+
+func TestSliceShowsOnePageOfTheData(t *testing.T) {
+	d := &lazy{n: 250, exact: true}
+	s := NewSlice(d, 100)
+	s.SetRange(200, 100) // the last page holds only 50 rows
+	if n, exact := s.Len(); n != 50 || !exact {
+		t.Fatalf("len %d %v", n, exact)
+	}
+	if c, ok := s.Row(0); !ok || c[0].Text != "a200" {
+		t.Errorf("row 0: %v %v", c, ok)
+	}
+	if _, ok := s.Row(50); ok {
+		t.Error("row 50 is past the end of the page")
+	}
+	if _, ok := s.Row(-1); ok {
+		t.Error("negative rows do not exist")
+	}
+	if s.RowBase() != 200 {
+		t.Errorf("base %d", s.RowBase())
+	}
+	s.Want(10, 40)
+	if got := d.wants[len(d.wants)-1]; got != [2]int{210, 240} {
+		t.Errorf("want %v", got)
+	}
+	s.Want(0, 500) // never asks beyond its own page
+	if got := d.wants[len(d.wants)-1]; got != [2]int{200, 300} {
+		t.Errorf("want %v", got)
+	}
+	// A full page of an inexact total is still exactly as long as the page.
+	d.exact = false
+	s.SetRange(0, 100)
+	if n, exact := s.Len(); n != 100 || !exact {
+		t.Errorf("full page of inexact data: %d %v", n, exact)
+	}
+	s.SetRange(200, 100)
+	if n, exact := s.Len(); n != 50 || exact {
+		t.Errorf("last page of inexact data: %d %v", n, exact)
+	}
+}
+
+func TestGutterShowsGlobalRowNumbers(t *testing.T) {
+	d := &lazy{n: 1_000_000, exact: true}
+	s := NewSlice(d, 100)
+	m := lazyModel(s, 60, 10)
+	if m.gutterW != 3+2*cellPad { // numbers up to 100
+		t.Fatalf("gutter %d", m.gutterW)
+	}
+	s.SetRange(999_900, 100) // the last page
+	m.SetSize(60, 10)
+	if m.gutterW != 7+2*cellPad {
+		t.Fatalf("gutter %d for numbers up to 1,000,000", m.gutterW)
+	}
+	lines := strings.Split(ansi.Strip(m.View()), "\n")
+	if !strings.Contains(lines[1], "999901") || !strings.Contains(lines[2], "999902") {
+		t.Errorf("global numbers missing:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+func TestToTopKeepsColumnScrollAndSelection(t *testing.T) {
+	m := sample(100, 10)
+	m.SetSize(40, 10)
+	m.SetOrigin(0, 0)
+	m.moveTo(60, 7)
+	m.colSel, m.colSelIdx = true, 3
+	x := m.xOff
+	m.ToTop()
+	if m.active != (Pos{0, 7}) || m.yOff != 0 {
+		t.Errorf("active %v yOff %d", m.active, m.yOff)
+	}
+	if m.xOff != x || x == 0 {
+		t.Errorf("horizontal scroll changed or never scrolled: %d -> %d", x, m.xOff)
+	}
+	if c, ok := m.SelectedColumn(); !ok || c != 3 {
+		t.Error("column selection should survive a page change")
 	}
 }

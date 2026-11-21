@@ -20,6 +20,9 @@ type Styles struct {
 	Gutter       lipgloss.Style
 	GutterActive lipgloss.Style
 
+	// PlaceholderFG colours the "…" shown in rows that have not loaded yet.
+	PlaceholderFG color.Color
+
 	// ActiveEdge, if set, is a one-cell glyph drawn in the active cell's left
 	// padding (an accent bar) in EdgeColor.
 	ActiveEdge string
@@ -65,6 +68,8 @@ func DefaultStyles() Styles {
 		Row:    cell(colText, colRow),
 		AltRow: cell(colText, colAltRow),
 		Hover:  cell(colText, colHover),
+
+		PlaceholderFG: lipgloss.Color("#2F5560"),
 
 		Gutter:       cell("#5F8791", "#00262F"),
 		GutterActive: cell("#FFD479", "#00262F").Bold(true),

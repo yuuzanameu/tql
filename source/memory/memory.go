@@ -64,8 +64,8 @@ func FromCSV(r io.Reader) (*Source, error) {
 
 func (s *Source) Schema(context.Context) (source.Schema, error) { return s.schema, nil }
 
-// Caps: no sorting yet and no page limit.
-func (s *Source) Caps() source.Caps { return source.Caps{} }
+// Caps: no sorting yet and no page limit; the data is already in memory.
+func (s *Source) Caps() source.Caps { return source.Caps{Local: true} }
 
 func (s *Source) Fetch(_ context.Context, q source.Query) (source.Page, error) {
 	if len(q.Sort) > 0 {

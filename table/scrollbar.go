@@ -60,7 +60,7 @@ func (m Model) barAt(sx, sy int) (a axis, pos int, ok bool) {
 
 func (m Model) bar(a axis) (s scrollbar, off int) {
 	if a == axisV {
-		return scrollbar{len(m.rows), m.bodyH, m.bodyH}, m.yOff
+		return scrollbar{m.rowCount(), m.bodyH, m.bodyH}, m.yOff
 	}
 	return scrollbar{m.totalW, m.viewW, m.viewW}, m.xOff
 }

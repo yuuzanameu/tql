@@ -85,6 +85,9 @@ type Page struct {
 type Caps struct {
 	MaxSortKeys int // 0: cannot sort, no sort arrows are shown
 	MaxLimit    int // largest page served; 0 = unbounded
+	// Local means fetching is cheap and in-process (data already in memory), so
+	// clients may load everything at once instead of paging.
+	Local bool
 }
 
 // Source is a read-only, queryable table-shaped data source. Keep it small:

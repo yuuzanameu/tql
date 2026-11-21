@@ -17,13 +17,14 @@ import (
 )
 
 const (
-	cellPad    = 1 // spaces on each side of a cell's content
-	wheelRows  = 3 // rows per vertical wheel tick
-	wheelCols  = 6 // characters per horizontal wheel tick
-	minThumb   = 1
-	ellipsis   = "…"
-	scrollChar = " "
-	hBarChar   = "▀" // upper half block: hugs the table, spare half goes below
+	cellPad     = 1 // spaces on each side of a cell's content
+	wheelRows   = 3 // rows per vertical wheel tick
+	wheelCols   = 6 // characters per horizontal wheel tick
+	minThumb    = 1
+	ellipsis    = "…"
+	placeholder = "…" // shown in cells whose row has not loaded yet
+	scrollChar  = " "
+	hBarChar    = "▀" // upper half block: hugs the table, spare half goes below
 )
 
 type Column struct {
@@ -40,7 +41,7 @@ type Model struct {
 
 	styles Styles
 	cols   []Column
-	rows   [][]string
+	data   Data
 
 	colStart []int // x of each column on the virtual canvas
 	totalW   int   // width of the virtual canvas
@@ -75,7 +76,8 @@ type Model struct {
 type Option func(*Model)
 
 func WithColumns(c []Column) Option { return func(m *Model) { m.SetColumns(c) } }
-func WithRows(r [][]string) Option  { return func(m *Model) { m.SetRows(r) } }
+func WithRows(r [][]string) Option  { return func(m *Model) { m.SetData(NewStaticData(r)) } }
+func WithData(d Data) Option        { return func(m *Model) { m.SetData(d) } }
 func WithStyles(s Styles) Option    { return func(m *Model) { m.SetStyles(s) } }
 
 func New(opts ...Option) Model {
@@ -93,18 +95,6 @@ func New(opts ...Option) Model {
 // ---- data ----------------------------------------------------------------
 
 var oneLine = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
-
-func sanitize(rows [][]string) [][]string {
-	out := make([][]string, len(rows))
-	for i, r := range rows {
-		nr := make([]string, len(r))
-		for j, v := range r {
-			nr[j] = oneLine.Replace(v)
-		}
-		out[i] = nr
-	}
-	return out
-}
 
 // FitColumns sizes columns to their content, clamped to [minW, maxW].
 func FitColumns(headers []string, rows [][]string, minW, maxW int) []Column {
@@ -139,10 +129,68 @@ func (m *Model) SetColumns(c []Column) {
 	m.layout()
 }
 
-func (m *Model) SetRows(r [][]string) {
-	m.rows = sanitize(r)
+// SetData replaces the data the table shows and resets the cursor.
+func (m *Model) SetData(d Data) {
+	m.data = d
 	m.active, m.hasHover = Pos{}, false
+	m.xOff, m.yOff = 0, 0
 	m.layout()
+}
+
+// SetRows is shorthand for SetData(NewStaticData(rows)).
+func (m *Model) SetRows(rows [][]string) { m.SetData(NewStaticData(rows)) }
+
+// rowCount is the current number of rows (0 without data).
+func (m Model) rowCount() int {
+	if m.data == nil {
+		return 0
+	}
+	n, _ := m.data.Len()
+	return n
+}
+
+// rowBase is the number of rows before the first row of the data (0 unless the
+// data implements Numbered).
+func (m Model) rowBase() int {
+	if n, ok := m.data.(Numbered); ok {
+		return n.RowBase()
+	}
+	return 0
+}
+
+// ToTop moves the active cell to the first row and scrolls to the top, keeping
+// the active column, the horizontal scroll and any selected column. Use it
+// after switching pages.
+func (m *Model) ToTop() {
+	m.active.Row = 0
+	m.yOff = 0
+	m.refreshHover()
+}
+
+// RowCount returns the number of rows and whether that figure is exact.
+func (m Model) RowCount() (n int, exact bool) {
+	if m.data == nil {
+		return 0, true
+	}
+	return m.data.Len()
+}
+
+// row returns row r of the data.
+func (m Model) row(r int) ([]Cell, bool) {
+	if m.data == nil {
+		return nil, false
+	}
+	return m.data.Row(r)
+}
+
+// Prefetch asks the data for the rows currently on screen. Call it after
+// every message (it is cheap when everything is already loaded) and return
+// the result from your Update.
+func (m Model) Prefetch() tea.Cmd {
+	if m.data == nil || m.bodyH <= 0 {
+		return nil
+	}
+	return m.data.Want(m.yOff, m.yOff+m.bodyH)
 }
 
 func (m *Model) SetStyles(s Styles) {
@@ -180,41 +228,35 @@ func (m Model) Height() int {
 	return 1 + m.bodyH + b2i(m.hbar)
 }
 
-func (m Model) HelpView() string { return m.Help.View(m.KeyMap) }
-
 // Active returns the active cell and whether there is one.
-func (m Model) Active() (Pos, bool) { return m.active, len(m.rows) > 0 && len(m.cols) > 0 }
+func (m Model) Active() (Pos, bool) { return m.active, m.rowCount() > 0 && len(m.cols) > 0 }
 
 // SelectedColumn returns the column selected by clicking its header, if any.
 func (m Model) SelectedColumn() (int, bool) { return m.colSelIdx, m.colSel }
 
-func (m Model) SelectedRow() []string {
+// SelectedRowIndex is the active cell's row (0 when there are no rows).
+func (m Model) SelectedRowIndex() int { return m.active.Row }
+
+// SelectedRow returns the active cell's row, if it has been loaded.
+func (m Model) SelectedRow() ([]Cell, bool) {
 	if c, ok := m.Active(); ok {
-		return m.rows[c.Row]
+		return m.row(c.Row)
 	}
-	return nil
+	return nil, false
 }
 
 // ---- layout & scrolling --------------------------------------------------
 
 func (m *Model) layout() {
-	n := len(m.rows)
+	n := m.rowCount()
 	bodyMax := max(m.maxH-1, 0) // header takes one line
-	m.gutterW = len(strconv.Itoa(n)) + 2*cellPad
+	m.gutterW = len(strconv.Itoa(m.rowBase()+n)) + 2*cellPad
 	availW := max(m.maxW-m.gutterW, 0) // width left for the scrolling columns
 
-	hbar, vbar := false, false
-	for range 3 {
-		w := availW - b2i(vbar)
-		h := bodyMax - b2i(hbar)
-		nh, nv := m.totalW > w, n > h
-		if nh == hbar && nv == vbar {
-			break
-		}
-		hbar, vbar = nh, nv
-	}
-	// A horizontal bar needs at least one body line to be worth its row.
-	hbar = hbar && bodyMax >= 2
+	// The bottom strip is a footer: always drawn when there is room for it
+	// (a body line plus the strip), whether or not there is anything to scroll.
+	hbar := bodyMax >= 2
+	vbar := n > bodyMax-b2i(hbar)
 	m.hbar, m.vbar = hbar, vbar
 	m.viewW = max(min(m.totalW, availW-b2i(vbar)), 0)
 	m.bodyH = max(min(n, bodyMax-b2i(hbar)), 0)
@@ -223,7 +265,7 @@ func (m *Model) layout() {
 
 func (m *Model) clampOffsets() {
 	m.xOff = clamp(m.xOff, 0, max(m.totalW-m.viewW, 0))
-	m.yOff = clamp(m.yOff, 0, max(len(m.rows)-m.bodyH, 0))
+	m.yOff = clamp(m.yOff, 0, max(m.rowCount()-m.bodyH, 0))
 }
 
 func (m *Model) scrollX(d int) { m.xOff += d; m.clampOffsets() }
@@ -254,10 +296,10 @@ func (m *Model) ensureVisible() {
 func (m Model) jump() int { return max(m.bodyH/2, 1) }
 
 func (m *Model) moveTo(row, col int) {
-	if len(m.rows) == 0 || len(m.cols) == 0 {
+	if m.rowCount() == 0 || len(m.cols) == 0 {
 		return
 	}
-	m.active = Pos{clamp(row, 0, len(m.rows)-1), clamp(col, 0, len(m.cols)-1)}
+	m.active = Pos{clamp(row, 0, m.rowCount()-1), clamp(col, 0, len(m.cols)-1)}
 	m.ensureVisible()
 }
 
@@ -276,7 +318,7 @@ func (m Model) cellAt(sx, sy int) (Pos, bool) {
 		return Pos{}, false
 	}
 	row := m.yOff + y
-	if row >= len(m.rows) {
+	if row >= m.rowCount() {
 		return Pos{}, false
 	}
 	return Pos{row, m.colAt(x)}, true
@@ -326,15 +368,13 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		case key.Matches(msg, m.KeyMap.Top):
 			m.moveTo(0, a.Col)
 		case key.Matches(msg, m.KeyMap.Bottom):
-			m.moveTo(len(m.rows)-1, a.Col)
+			m.moveTo(m.rowCount()-1, a.Col)
 		case key.Matches(msg, m.KeyMap.RowStart):
 			m.moveTo(a.Row, 0)
 		case key.Matches(msg, m.KeyMap.RowEnd):
 			m.moveTo(a.Row, len(m.cols)-1)
 		case key.Matches(msg, m.KeyMap.ClearColumn):
 			m.colSel = false
-		case key.Matches(msg, m.KeyMap.ToggleHelp):
-			m.Help.ShowAll = !m.Help.ShowAll
 		}
 		m.refreshHover()
 
@@ -436,10 +476,11 @@ func (m Model) View() string {
 		hsb, _ := m.bar(axisH)
 		hs, hl := hsb.thumb(m.xOff)
 		track, thumb := thinStyle(m.styles.ScrollTrack), thinStyle(m.thumbStyle(axisH))
-		bar := thinStyle(m.styles.Gutter).Render(strings.Repeat(hBarChar, m.gutterW)) + // the gutter doesn't scroll
-			track.Render(strings.Repeat(hBarChar, hs)) +
-			thumb.Render(strings.Repeat(hBarChar, hl)) +
-			track.Render(strings.Repeat(hBarChar, m.viewW-hs-hl))
+		if !hsb.scrollable() {
+			hs, hl = m.viewW, 0 // nothing to scroll: just the empty track
+		}
+		bar := strip(thinStyle(m.styles.Gutter), m.gutterW) + // the gutter doesn't scroll
+			strip(track, hs) + strip(thumb, hl) + strip(track, m.viewW-hs-hl)
 		if m.vbar {
 			bar += track.Render(hBarChar)
 		}
@@ -457,7 +498,7 @@ func (m Model) gutter(r int) string {
 	if r == m.active.Row {
 		style = m.styles.GutterActive
 	}
-	num := strconv.Itoa(r + 1)
+	num := strconv.Itoa(m.rowBase() + r + 1)
 	pad := strings.Repeat(" ", cellPad)
 	return style.Render(pad + strings.Repeat(" ", m.gutterW-2*cellPad-len(num)) + num + pad)
 }
@@ -466,6 +507,11 @@ func (m Model) gutter(r int) string {
 // viewport. Only columns that intersect the viewport are rendered.
 func (m Model) renderLine(r int) string {
 	var sb strings.Builder
+	var cells []Cell
+	loaded := false
+	if r >= 0 {
+		cells, loaded = m.row(r) // once per line, not once per cell
+	}
 	first := -1
 	for c := range m.cols {
 		start := m.colStart[c]
@@ -479,7 +525,7 @@ func (m Model) renderLine(r int) string {
 		if first < 0 {
 			first = start
 		}
-		sb.WriteString(m.renderCell(r, c))
+		sb.WriteString(m.renderCellIn(cells, loaded, r, c))
 	}
 	if first < 0 {
 		return ""
@@ -487,7 +533,19 @@ func (m Model) renderLine(r int) string {
 	return ansi.Cut(sb.String(), m.xOff-first, m.xOff-first+m.viewW)
 }
 
+// renderCell renders one cell, reading its row from the data.
 func (m Model) renderCell(r, c int) string {
+	var cells []Cell
+	loaded := false
+	if r >= 0 {
+		cells, loaded = m.row(r)
+	}
+	return m.renderCellIn(cells, loaded, r, c)
+}
+
+// renderCellIn renders cell (r, c) given its already-fetched row. Row -1 is
+// the header; rows that are not loaded yet draw a placeholder.
+func (m Model) renderCellIn(cells []Cell, loaded bool, r, c int) string {
 	w := m.cols[c].Width
 	var text string
 	var style lipgloss.Style
@@ -500,8 +558,11 @@ func (m Model) renderCell(r, c int) string {
 			style = m.styles.ColHeader
 		}
 	default:
-		if c < len(m.rows[r]) {
-			text = m.rows[r][c]
+		switch {
+		case !loaded:
+			text = placeholder
+		case c < len(cells):
+			text = cells[c].Text
 		}
 		switch {
 		case active:
@@ -516,7 +577,10 @@ func (m Model) renderCell(r, c int) string {
 			style = m.styles.AltRow
 		}
 	}
-	text = ansi.Truncate(text, w, ellipsis)
+	if r >= 0 && !loaded {
+		style = style.Foreground(m.styles.PlaceholderFG)
+	}
+	text = ansi.Truncate(oneLine.Replace(text), w, ellipsis)
 	body := text + strings.Repeat(" ", w-ansi.StringWidth(text))
 	pad := strings.Repeat(" ", cellPad)
 
@@ -526,6 +590,15 @@ func (m Model) renderCell(r, c int) string {
 		return edge + style.Render(pad[1:]+body+pad)
 	}
 	return style.Render(pad + body + pad)
+}
+
+// strip renders n half-block cells in style s ("" for n <= 0, so no empty
+// escape sequences are emitted).
+func strip(s lipgloss.Style, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return s.Render(strings.Repeat(hBarChar, n))
 }
 
 func (m Model) thumbStyle(a axis) lipgloss.Style {
