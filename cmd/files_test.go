@@ -123,7 +123,7 @@ func TestJSONFileInTheApp(t *testing.T) {
 		}
 		last = i
 	}
-	if strings.Count(line, "↕") != 8 {
+	if strings.Count(line, "▲") != 8 {
 		t.Errorf("every column is sortable: %q", line)
 	}
 	if strings.ContainsAny(line, "⚷⚿") {
@@ -165,30 +165,51 @@ func TestSortingAJSONFile(t *testing.T) {
 		t.Fatalf("file order: %s", got)
 	}
 
+	// id: numbers sort numerically (9 before 10), first click descending.
 	h.clickArrow("id", 0)
-	if got := h.order(names...); got != "Asha Ben Chen eli Dara" { // 1, 2, 3, 9, 10: numeric, not text
-		t.Errorf("id asc: %s", got)
-	}
-	h.clickArrow("id", 0)
-	if got := h.order(names...); got != "Dara eli Chen Ben Asha" {
+	if got := h.order(names...); got != "Dara eli Chen Ben Asha" { // 10, 9, 3, 2, 1
 		t.Errorf("id desc: %s", got)
 	}
-	h.clickArrow("id", 0) // off
-
-	h.clickArrow("score", 0)
-	if got := h.order(names...); got != "Dara Ben eli Asha Chen" { // 64.25, 78, 88, 91.5, then NULL last
-		t.Errorf("score asc: %s", got)
+	h.clickArrow("id", 0)
+	if got := h.order(names...); got != "Asha Ben Chen eli Dara" { // 1, 2, 3, 9, 10
+		t.Errorf("id asc: %s", got)
 	}
+	h.unsort("id")
+	if got := h.order(names...); got != "Asha Ben Chen Dara eli" {
+		t.Errorf("id sort cleared: %s", got)
+	}
+
+	// score: NULL stays last in both directions.
 	h.clickArrow("score", 0)
-	if got := h.order(names...); got != "Asha eli Ben Dara Chen" { // NULL still last when descending
+	if got := h.order(names...); got != "Asha eli Ben Dara Chen" { // 91.5, 88, 78, 64.25, NULL
 		t.Errorf("score desc: %s", got)
 	}
+	h.clickArrow("score", 0)
+	if got := h.order(names...); got != "Dara Ben eli Asha Chen" { // 64.25, 78, 88, 91.5, NULL
+		t.Errorf("score asc: %s", got)
+	}
+	h.unsort("score")
 
 	// Text sorts case-insensitively ("eli" among the capitalised names).
-	h.clickArrow("score", 0) // off
+	h.clickArrow("name", 0)
+	if got := h.order(names...); got != "eli Dara Chen Ben Asha" {
+		t.Errorf("name desc: %s", got)
+	}
 	h.clickArrow("name", 0)
 	if got := h.order(names...); got != "Asha Ben Chen Dara eli" {
 		t.Errorf("name asc: %s", got)
+	}
+}
+
+func TestThereIsNoDefaultFile(t *testing.T) {
+	if err := needFile("", 0); err == nil || !strings.Contains(err.Error(), "no file given") {
+		t.Errorf("no file and no -fake must be an error, got %v", err)
+	}
+	if err := needFile("data.json", 0); err != nil {
+		t.Errorf("a file is fine: %v", err)
+	}
+	if err := needFile("", 1000); err != nil {
+		t.Errorf("generated rows need no file: %v", err)
 	}
 }
 

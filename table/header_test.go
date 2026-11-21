@@ -24,18 +24,19 @@ func TestNextSort(t *testing.T) {
 		want    []SortKey
 		changed bool
 	}{
-		{"unsorted -> asc", nil, 2, false, 3, []SortKey{k(2, false)}, true},
-		{"asc -> desc", []SortKey{k(2, false)}, 2, false, 3, []SortKey{k(2, true)}, true},
-		{"desc -> off", []SortKey{k(2, true)}, 2, false, 3, nil, true},
-		{"other column replaces", []SortKey{k(1, true)}, 2, false, 3, []SortKey{k(2, false)}, true},
-		{"one key of several restarts as the only key", []SortKey{k(1, false), k(2, true)}, 2, false, 3, []SortKey{k(2, false)}, true},
-		{"add appends asc", []SortKey{k(1, false)}, 2, true, 3, []SortKey{k(1, false), k(2, false)}, true},
-		{"add flips to desc", []SortKey{k(1, false), k(2, false)}, 2, true, 3, []SortKey{k(1, false), k(2, true)}, true},
-		{"add removes after desc", []SortKey{k(1, false), k(2, true)}, 2, true, 3, []SortKey{k(1, false)}, true},
+		// Two directions only: the first click sorts descending, then it flips.
+		{"first click sorts descending", nil, 2, false, 3, []SortKey{k(2, true)}, true},
+		{"descending flips to ascending", []SortKey{k(2, true)}, 2, false, 3, []SortKey{k(2, false)}, true},
+		{"ascending flips to descending", []SortKey{k(2, false)}, 2, false, 3, []SortKey{k(2, true)}, true},
+		{"another column replaces the sort, descending", []SortKey{k(1, false)}, 2, false, 3, []SortKey{k(2, true)}, true},
+		{"one key of several becomes the only key, flipped", []SortKey{k(1, false), k(2, true)}, 2, false, 3, []SortKey{k(2, false)}, true},
+		{"add appends descending", []SortKey{k(1, true)}, 2, true, 3, []SortKey{k(1, true), k(2, true)}, true},
+		{"add flips a column already in the sort", []SortKey{k(1, true), k(2, true)}, 2, true, 3, []SortKey{k(1, true), k(2, false)}, true},
+		{"add flips back", []SortKey{k(1, true), k(2, false)}, 2, true, 3, []SortKey{k(1, true), k(2, true)}, true},
 		{"add keeps the others' order", []SortKey{k(0, false), k(1, false), k(2, false)}, 1, true, 3, []SortKey{k(0, false), k(1, true), k(2, false)}, true},
 		{"add past the limit does nothing", []SortKey{k(0, false), k(1, false), k(2, false)}, 3, true, 3, []SortKey{k(0, false), k(1, false), k(2, false)}, false},
-		{"limit 1: add of a new column does nothing", []SortKey{k(0, false)}, 1, true, 1, []SortKey{k(0, false)}, false},
-		{"add on empty", nil, 1, true, 3, []SortKey{k(1, false)}, true},
+		{"limit 1: adding a second column does nothing", []SortKey{k(0, false)}, 1, true, 1, []SortKey{k(0, false)}, false},
+		{"add on empty", nil, 1, true, 3, []SortKey{k(1, true)}, true},
 	}
 	for _, c := range cases {
 		cur := append([]SortKey(nil), c.cur...)
@@ -45,6 +46,33 @@ func TestNextSort(t *testing.T) {
 		}
 		if !reflect.DeepEqual(c.cur, cur) {
 			t.Errorf("%s: nextSort modified its input", c.name)
+		}
+	}
+}
+
+func TestWithoutSort(t *testing.T) {
+	cases := []struct {
+		name    string
+		cur     []SortKey
+		col     int
+		want    []SortKey
+		changed bool
+	}{
+		{"only key", []SortKey{k(2, true)}, 2, nil, true},
+		{"first of several", []SortKey{k(0, true), k(1, false), k(2, true)}, 0, []SortKey{k(1, false), k(2, true)}, true},
+		{"middle", []SortKey{k(0, true), k(1, false), k(2, true)}, 1, []SortKey{k(0, true), k(2, true)}, true},
+		{"last", []SortKey{k(0, true), k(1, false)}, 1, []SortKey{k(0, true)}, true},
+		{"not sorted", []SortKey{k(0, true)}, 3, []SortKey{k(0, true)}, false},
+		{"empty", nil, 0, nil, false},
+	}
+	for _, c := range cases {
+		cur := append([]SortKey(nil), c.cur...)
+		got, changed := withoutSort(c.cur, c.col)
+		if changed != c.changed || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %v changed=%v, want %v changed=%v", c.name, got, changed, c.want, c.changed)
+		}
+		if !reflect.DeepEqual(c.cur, cur) {
+			t.Errorf("%s: withoutSort modified its input", c.name)
 		}
 	}
 }
@@ -111,6 +139,11 @@ func metaModel(rows int) Model {
 
 func headerLine(m Model) string { return strings.Split(ansi.Strip(m.View()), "\n")[0] }
 
+// arrow renders column c's arrow slot as the header would.
+func arrow(m Model, c int) string {
+	return m.renderArrow(c, m.styles.Header, func(col color.Color) lipgloss.Style { return m.styles.Header.Foreground(col) })
+}
+
 func TestHeaderShowsGlyphsLabelsAndArrows(t *testing.T) {
 	m := metaModel(5)
 	h := headerLine(m)
@@ -119,55 +152,65 @@ func TestHeaderShowsGlyphsLabelsAndArrows(t *testing.T) {
 			t.Errorf("%q missing from header %q", want, h)
 		}
 	}
-	// Every sortable header shows the faint ↕ at rest (so sorting is
-	// discoverable); the unsortable "notes" column never does.
-	if strings.Count(h, "↕") != 3 || strings.ContainsAny(h, "▲▼") {
+
+	// Every sortable header shows ▲ at rest (the source's own order reads as
+	// "ascending"); the unsortable "notes" column never has an arrow.
+	if strings.Count(h, "▲") != 3 || strings.Contains(h, "▼") || strings.Contains(h, "↕") {
 		t.Errorf("idle arrows: %q", h)
 	}
-	if strings.Index(h, "notes") < strings.LastIndex(h, "↕") {
+	if strings.Index(h, "notes") < strings.LastIndex(h, "▲") {
 		t.Errorf("the unsortable column must not carry an arrow: %q", h)
 	}
 
-	// Hovering brightens that column's arrow only; the text does not change.
-	rest := m.renderArrow(1, m.styles.Header, func(c color.Color) lipgloss.Style { return m.styles.Header.Foreground(c) })
+	// Hovering brightens that column's arrow only; the text does not move.
+	idle := arrow(m, 1)
 	m, _ = m.Update(tea.MouseMotionMsg{X: m.gutterW + m.colStart[1] + 3, Y: 0})
 	if headerLine(m) != h {
 		t.Errorf("hovering must not move anything:\n%q\n%q", h, headerLine(m))
 	}
-	hover := m.renderArrow(1, m.styles.Header, func(c color.Color) lipgloss.Style { return m.styles.Header.Foreground(c) })
-	if hover == rest || ansi.Strip(hover) != ansi.Strip(rest) {
-		t.Errorf("the hovered arrow should differ in colour only: %q vs %q", rest, hover)
+	if hover := arrow(m, 1); hover == idle || ansi.Strip(hover) != ansi.Strip(idle) {
+		t.Errorf("the hovered arrow should differ in colour only: %q vs %q", idle, hover)
 	}
-	other := m.renderArrow(2, m.styles.Header, func(c color.Color) lipgloss.Style { return m.styles.Header.Foreground(c) })
-	m, _ = m.Update(tea.MouseMotionMsg{X: 500, Y: 30})
-	if m.renderArrow(2, m.styles.Header, func(c color.Color) lipgloss.Style { return m.styles.Header.Foreground(c) }) != other {
+	if arrow(m, 2) != arrow(metaModel(5), 2) {
 		t.Error("an arrow that is not hovered keeps its resting colour")
+	}
+	m, _ = m.Update(tea.MouseMotionMsg{X: 500, Y: 30})
+	if arrow(m, 1) != idle {
+		t.Error("the arrow returns to its resting colour when the pointer leaves")
 	}
 	m, _ = m.Update(tea.MouseMotionMsg{X: m.gutterW + m.colStart[3] + 3, Y: 0}) // unsortable header
 	if got := headerLine(m); got != h {
 		t.Errorf("hovering an unsortable header changes nothing: %q", got)
 	}
 
-	// Sorted columns show their direction; with several keys, their order.
+	// A sorted column draws the same ▲ in the accent colour, so it stands out from
+	// the faint ones; descending flips it to ▼.
 	m.SetSort([]SortKey{k(1, false)})
-	if h := headerLine(m); !strings.Contains(h, "▲") || strings.Contains(h, "▲1") || strings.Count(h, "↕") != 2 {
-		t.Errorf("single sort: %q", h)
+	if got := headerLine(m); got != h {
+		t.Errorf("an ascending sort looks like the idle header apart from colour: %q", got)
+	}
+	if a := arrow(m, 1); a == idle || ansi.Strip(a) != ansi.Strip(idle) {
+		t.Errorf("ascending arrow should be the accent colour: %q vs idle %q", a, idle)
 	}
 	m.SetSort([]SortKey{k(1, true)})
-	if h := headerLine(m); !strings.Contains(h, "▼") {
-		t.Errorf("descending: %q", h)
+	if got := headerLine(m); strings.Count(got, "▼") != 1 || strings.Count(got, "▲") != 2 {
+		t.Errorf("descending: %q", got)
+	}
+	m.SetSort([]SortKey{k(2, true), k(0, true)})
+	if got := headerLine(m); !strings.Contains(got, "▼1") || !strings.Contains(got, "▼2") {
+		t.Errorf("multi sort numbering: %q", got)
 	}
 	m.SetSort([]SortKey{k(2, false), k(0, true)})
-	if h := headerLine(m); !strings.Contains(h, "▲1") || !strings.Contains(h, "▼2") {
-		t.Errorf("multi sort numbering: %q", h)
+	if got := headerLine(m); !strings.Contains(got, "▲1") || !strings.Contains(got, "▼2") {
+		t.Errorf("mixed directions: %q", got)
 	}
 
 	// Sorting switched off: no arrows at all, and no room reserved for them.
 	m.SetMaxSortKeys(0)
 	m.SetSort(nil)
 	m.SetSize(120, 20)
-	if h := headerLine(m); strings.ContainsAny(h, "▲▼↕") {
-		t.Errorf("sorting off: %q", h)
+	if got := headerLine(m); strings.ContainsAny(got, "▲▼↕") {
+		t.Errorf("sorting off: %q", got)
 	}
 }
 
@@ -235,14 +278,27 @@ func click(m Model, x, y int, mod tea.KeyMod) (Model, *SortMsg) {
 	return m, nil
 }
 
+// rightClick delivers a right-click and returns the SortMsg it produced, if any.
+func rightClick(m Model, x, y int) (Model, *SortMsg) {
+	m, cmd := m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseRight})
+	if cmd == nil {
+		return m, nil
+	}
+	if sm, ok := cmd().(SortMsg); ok {
+		return m, &sm
+	}
+	return m, nil
+}
+
 func TestSortClicks(t *testing.T) {
 	m := metaModel(5)
 
 	// Clicking the arrow zone of a sortable column asks for a sort; the table
-	// itself does not change until the host calls SetSort.
+	// itself does not change until the host calls SetSort. The first click
+	// sorts descending, later ones flip.
 	x, y := arrowXY(m, 1)
 	m, sm := click(m, x, y, 0)
-	if sm == nil || !reflect.DeepEqual(sm.Keys, []SortKey{k(1, false)}) {
+	if sm == nil || !reflect.DeepEqual(sm.Keys, []SortKey{k(1, true)}) {
 		t.Fatalf("first click: %+v", sm)
 	}
 	if len(m.Sort()) != 0 {
@@ -251,28 +307,40 @@ func TestSortClicks(t *testing.T) {
 	if _, ok := m.SelectedColumn(); ok {
 		t.Error("an arrow click must not select the column")
 	}
-
-	// The host applies it; further clicks cycle.
-	m.SetSort(sm.Keys)
-	m, sm = click(m, x, y, 0)
-	if sm == nil || !reflect.DeepEqual(sm.Keys, []SortKey{k(1, true)}) {
-		t.Fatalf("second click: %+v", sm)
+	for i, want := range []bool{false, true, false} { // flips: asc, desc, asc
+		m.SetSort(sm.Keys)
+		m, sm = click(m, x, y, 0)
+		if sm == nil || !reflect.DeepEqual(sm.Keys, []SortKey{k(1, want)}) {
+			t.Fatalf("click %d: %+v, want desc=%v", i+2, sm, want)
+		}
 	}
-	m.SetSort(sm.Keys)
-	m, sm = click(m, x, y, 0)
-	if sm == nil || len(sm.Keys) != 0 {
-		t.Fatalf("third click should clear the sort: %+v", sm)
-	}
-	m.SetSort(nil)
 
-	// Shift (or alt) adds a second key.
+	// Shift (or alt) adds a second key, descending.
 	m.SetSort([]SortKey{k(1, false)})
 	x0, y0 := arrowXY(m, 0)
 	for _, mod := range []tea.KeyMod{tea.ModShift, tea.ModAlt} {
 		_, sm = click(m, x0, y0, mod)
-		if sm == nil || !reflect.DeepEqual(sm.Keys, []SortKey{k(1, false), k(0, false)}) {
+		if sm == nil || !reflect.DeepEqual(sm.Keys, []SortKey{k(1, false), k(0, true)}) {
 			t.Fatalf("mod %v: %+v", mod, sm)
 		}
+	}
+
+	// Right-click on a sorted column's arrow removes it from the sort...
+	m.SetSort([]SortKey{k(1, false), k(0, true)})
+	if _, sm = rightClick(m, x0, y0); sm == nil || !reflect.DeepEqual(sm.Keys, []SortKey{k(1, false)}) {
+		t.Fatalf("right-click: %+v", sm)
+	}
+	m.SetSort([]SortKey{k(1, false)})
+	if _, sm = rightClick(m, x, y); sm == nil || len(sm.Keys) != 0 {
+		t.Fatalf("right-click on the only key clears the sort: %+v", sm)
+	}
+	// ...and does nothing on a column that is not sorted, or off the arrow.
+	if _, sm = rightClick(m, x0, y0); sm != nil {
+		t.Errorf("right-click on an unsorted column: %+v", sm)
+	}
+	tx1, ty1 := titleXY(m, 1)
+	if _, sm = rightClick(m, tx1, ty1); sm != nil {
+		t.Errorf("right-click on the title: %+v", sm)
 	}
 
 	// The rest of the header selects the column instead of sorting.

@@ -334,26 +334,39 @@ func TestErrorsShowInTheBarAndKeepThePagerUsable(t *testing.T) {
 // headerLine is the screen line carrying the column headers.
 func (h *harness) headerLine() string { return h.screen()[h.m.topY] }
 
-// clickArrow does what a user does: spot a column's sort arrow and click it
-// (with mod held, for multi-column sorts).
-func (h *harness) clickArrow(col string, mod tea.KeyMod) {
+// arrowX is the screen x of the sort arrow in a column's header cell: the
+// first arrow glyph to the right of the column's name.
+func (h *harness) arrowX(col string) int {
 	h.t.Helper()
 	line := h.headerLine()
 	i := strings.Index(line, col)
 	if i < 0 {
 		h.t.Fatalf("header %q not on screen: %q", col, line)
 	}
-	x0 := ansi.StringWidth(line[:i])
-	h.deliver(tea.MouseMotionMsg{X: x0, Y: h.m.topY})
-	line = h.headerLine()
 	rest := line[i:]
-	j := strings.IndexAny(rest, "▲▼↕")
+	j := strings.IndexAny(rest, "▲▼")
 	if j < 0 {
-		h.t.Fatalf("no sort arrow right of %q after hovering: %q", col, line)
+		h.t.Fatalf("no sort arrow right of %q: %q", col, line)
 	}
-	ax := x0 + ansi.StringWidth(rest[:j])
-	h.deliver(tea.MouseClickMsg{X: ax, Y: h.m.topY, Button: tea.MouseLeft, Mod: mod})
+	return ansi.StringWidth(line[:i]) + ansi.StringWidth(rest[:j])
+}
+
+func (h *harness) clickArrowWith(col string, button tea.MouseButton, mod tea.KeyMod) {
+	h.t.Helper()
+	h.deliver(tea.MouseClickMsg{X: h.arrowX(col), Y: h.m.topY, Button: button, Mod: mod})
 	h.deliver(tea.MouseMotionMsg{X: 0, Y: 0}) // pointer leaves the table
+}
+
+// clickArrow clicks a column's sort arrow (with mod held for multi-column sorts).
+func (h *harness) clickArrow(col string, mod tea.KeyMod) {
+	h.t.Helper()
+	h.clickArrowWith(col, tea.MouseLeft, mod)
+}
+
+// unsort right-clicks a column's arrow, which removes it from the sort.
+func (h *harness) unsort(col string) {
+	h.t.Helper()
+	h.clickArrowWith(col, tea.MouseRight, 0)
 }
 
 // order lists the given words in the order their rows appear, top to bottom.
@@ -390,64 +403,90 @@ func peopleHarness(t *testing.T) *harness {
 
 func TestSortACSVFromTheHeader(t *testing.T) {
 	h := peopleHarness(t)
-	if got := h.order("alice", "bob", "carol", "dave"); got != "carol alice bob dave" {
+	all := []string{"alice", "bob", "carol", "dave"}
+	if got := h.order(all...); got != "carol alice bob dave" {
 		t.Fatalf("file order: %s", got)
 	}
-	if strings.ContainsAny(h.headerLine(), "▲▼") {
-		t.Fatalf("unsorted header shows an arrow: %q", h.headerLine())
-	}
-
-	h.clickArrow("name", 0)
-	if got := h.order("alice", "bob", "carol", "dave"); got != "alice bob carol dave" {
-		t.Errorf("name asc: %s", got)
-	}
+	// Unsorted: the faint ▲ on every column, nothing descending.
 	h.wantText("▲")
+	h.wantNoText("▼")
 
+	// Two directions: the first click sorts descending, then it flips.
 	h.clickArrow("name", 0)
-	if got := h.order("alice", "bob", "carol", "dave"); got != "dave carol bob alice" {
+	if got := h.order(all...); got != "dave carol bob alice" {
 		t.Errorf("name desc: %s", got)
 	}
 	h.wantText("▼")
 
-	h.clickArrow("name", 0) // third click: back to the file order
-	if got := h.order("alice", "bob", "carol", "dave"); got != "carol alice bob dave" {
+	h.clickArrow("name", 0)
+	if got := h.order(all...); got != "alice bob carol dave" {
+		t.Errorf("name asc: %s", got)
+	}
+	h.wantNoText("▼")
+
+	h.clickArrow("name", 0)
+	if got := h.order(all...); got != "dave carol bob alice" {
+		t.Errorf("name desc again: %s", got)
+	}
+
+	// The way back to the file's own order is a right-click on the arrow.
+	h.unsort("name")
+	if got := h.order(all...); got != "carol alice bob dave" {
 		t.Errorf("sort cleared: %s", got)
 	}
-	if strings.ContainsAny(h.headerLine(), "▲▼") {
-		t.Errorf("cleared sort still shows an arrow: %q", h.headerLine())
-	}
+	h.wantNoText("▼")
 
 	// A CSV id column sorts as numbers (1, 2, 3, 10) although it is text.
 	h.clickArrow("id", 0)
-	if got := h.order("alice", "bob", "carol", "dave"); got != "alice bob carol dave" {
-		t.Errorf("id asc should be numeric: %s", got)
+	if got := h.order(all...); got != "dave carol bob alice" {
+		t.Errorf("id desc should be numeric (10, 3, 2, 1): %s", got)
+	}
+	h.clickArrow("id", 0)
+	if got := h.order(all...); got != "alice bob carol dave" {
+		t.Errorf("id asc should be numeric (1, 2, 3, 10): %s", got)
 	}
 }
 
 func TestMultiColumnSortIsStable(t *testing.T) {
 	h := peopleHarness(t)
-	h.clickArrow("city", 0)
-	if got := h.order("alice", "bob", "carol", "dave"); got != "alice dave carol bob" {
-		t.Fatalf("city asc keeps file order inside each city: %s", got)
+	all := []string{"alice", "bob", "carol", "dave"}
+	h.clickArrow("city", 0) // descending: B before A, file order inside each city
+	if got := h.order(all...); got != "carol bob alice dave" {
+		t.Fatalf("city desc keeps file order inside each city: %s", got)
 	}
-	h.clickArrow("name", tea.ModShift)
-	if got := h.order("alice", "bob", "carol", "dave"); got != "alice dave bob carol" {
-		t.Errorf("city, name asc: %s", got)
-	}
-	h.wantText("▲1")
-	h.wantText("▲2")
-	h.clickArrow("name", tea.ModShift) // flips the second key to descending
-	if got := h.order("alice", "bob", "carol", "dave"); got != "dave alice carol bob" {
+	h.clickArrow("name", tea.ModShift) // a second key, descending
+	if got := h.order(all...); got != "carol bob dave alice" {
 		t.Errorf("city, name desc: %s", got)
 	}
+	h.wantText("▼1")
 	h.wantText("▼2")
-	h.clickArrow("name", tea.ModAlt) // alt works too: removes the second key
-	if got := h.order("alice", "bob", "carol", "dave"); got != "alice dave carol bob" {
-		t.Errorf("name key removed: %s", got)
+	h.clickArrow("name", tea.ModShift) // flips the second key
+	if got := h.order(all...); got != "bob carol alice dave" {
+		t.Errorf("city desc, name asc: %s", got)
 	}
-	if strings.Contains(h.headerLine(), "▲1") {
+	h.wantText("▲2")
+	h.clickArrow("name", tea.ModAlt) // alt works too: flips back
+	if got := h.order(all...); got != "carol bob dave alice" {
+		t.Errorf("alt flips too: %s", got)
+	}
+	h.unsort("name") // removes just the second key
+	if got := h.order(all...); got != "carol bob alice dave" {
+		t.Errorf("second key removed: %s", got)
+	}
+	if strings.Contains(h.headerLine(), "▼1") {
 		t.Errorf("a single key shows no number: %q", h.headerLine())
 	}
+}
+
+// firstID is the id in the first body row (skipping the line number and cursor bar).
+func (h *harness) firstID() string {
+	h.t.Helper()
+	line := strings.ReplaceAll(h.screen()[h.m.topY+1], "▎", " ")
+	f := strings.Fields(line)
+	if len(f) < 2 {
+		h.t.Fatalf("no first row: %q", line)
+	}
+	return f[1]
 }
 
 func TestSortingAPaginatedSourceRestartsAtPageOne(t *testing.T) {
@@ -461,7 +500,7 @@ func TestSortingAPaginatedSourceRestartsAtPageOne(t *testing.T) {
 
 	// Only id is sortable in the fake source, so it alone carries the faint
 	// arrow, and hovering another header changes nothing.
-	if n := strings.Count(h.headerLine(), "↕"); n != 1 {
+	if n := strings.Count(h.headerLine(), "▲"); n != 1 {
 		t.Errorf("want one idle arrow (id), got %d: %q", n, h.headerLine())
 	}
 	line := h.headerLine()
@@ -470,28 +509,41 @@ func TestSortingAPaginatedSourceRestartsAtPageOne(t *testing.T) {
 	if h.headerLine() != line {
 		t.Error("hovering an unsortable header must not change it")
 	}
+	if h.firstID() != "1" {
+		t.Fatalf("natural order starts at id 1, got %s", h.firstID())
+	}
 
-	// Go to page 3, move the cursor, then sort.
+	// Go to page 3, move the cursor, then sort: the first click is descending.
 	h.clickBar(" › ")
 	h.clickBar(" › ")
 	h.key("down")
 	h.key("down")
 	h.wantText("rows 201–300 of 1,000")
-	h.clickArrow("id", 0) // ascending
+	h.clickArrow("id", 0)
 	h.wantText("rows 1–100 of 1,000")
 	if h.m.table.SelectedRowIndex() != 0 || h.m.slice.RowBase() != 0 {
 		t.Errorf("a sort starts from the top: row %d base %d", h.m.table.SelectedRowIndex(), h.m.slice.RowBase())
 	}
-	h.clickArrow("id", 0) // descending: asked of the source, not reversed locally
-	h.wantText("rows 1–100 of 1,000")
-	h.wantText(" 1000 ") // the first row is id 1000
+	if h.firstID() != "1000" {
+		t.Errorf("descending: first id %s, want 1000", h.firstID())
+	}
 	calls := src.Calls()
 	last := calls[len(calls)-1]
 	if len(last.Sort) != 1 || last.Sort[0].Column != "id" || !last.Sort[0].Desc || last.Offset != 0 {
-		t.Errorf("last query %+v", last)
+		t.Errorf("the source was asked %+v, not reversed locally", last)
 	}
 
-	// Paging works inside the new order: the last page ends with id 1.
+	h.clickArrow("id", 0) // flips to ascending
+	if h.firstID() != "1" {
+		t.Errorf("ascending: first id %s, want 1", h.firstID())
+	}
+	calls = src.Calls()
+	if last := calls[len(calls)-1]; len(last.Sort) != 1 || last.Sort[0].Desc {
+		t.Errorf("ascending query %+v", last)
+	}
+
+	// Paging works inside the new order: descending, the last page ends with id 1.
+	h.clickArrow("id", 0)
 	h.clickBar(" 10 ")
 	h.wantText("rows 901–1,000 of 1,000")
 	h.key("G")
@@ -500,11 +552,15 @@ func TestSortingAPaginatedSourceRestartsAtPageOne(t *testing.T) {
 		t.Errorf("last row of the descending order has id %q, want 1", got)
 	}
 
-	// Turning the sort off returns to the natural order from the top.
-	h.clickArrow("id", 0)
+	// A right-click on the arrow returns to the source's natural order, from the top.
+	h.unsort("id")
 	h.wantText("rows 1–100 of 1,000")
-	if strings.ContainsAny(h.headerLine(), "▲▼") {
-		t.Errorf("sort cleared: %q", h.headerLine())
+	calls = src.Calls()
+	if last := calls[len(calls)-1]; len(last.Sort) != 0 || last.Offset != 0 {
+		t.Errorf("cleared sort should query without a sort: %+v", last)
+	}
+	if h.firstID() != "1" {
+		t.Errorf("natural order: first id %s", h.firstID())
 	}
 }
 
@@ -512,4 +568,5 @@ func TestHelpMentionsSorting(t *testing.T) {
 	h := start(t, fake.New(1000), 120, 40)
 	h.key("?")
 	h.wantText("add sort key")
+	h.wantText("clear sort")
 }

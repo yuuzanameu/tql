@@ -406,7 +406,16 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 
 	case tea.MouseClickMsg:
 		m.mouseX, m.mouseY, m.hasMouse = msg.X, msg.Y, true
-		if msg.Button == tea.MouseLeft {
+		switch msg.Button {
+		case tea.MouseRight:
+			// Right-click on an arrow takes that column out of the sort: the way
+			// back to the source's own order, which the two arrows can't express.
+			if col, arrow, ok := m.headerZone(msg.X, msg.Y); ok && arrow {
+				if keys, changed := withoutSort(m.sort, col); changed {
+					cmd = func() tea.Msg { return SortMsg{Keys: keys} }
+				}
+			}
+		case tea.MouseLeft:
 			if a, pos, ok := m.barAt(msg.X, msg.Y); ok {
 				m.beginDrag(a, pos)
 			} else if col, arrow, ok := m.headerZone(msg.X, msg.Y); ok {

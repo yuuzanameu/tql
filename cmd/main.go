@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -299,6 +300,15 @@ func openSource(path, format string, fakeRows, fakeCols int, latency time.Durati
 	return loadFile(path, format)
 }
 
+// needFile checks there is something to open: a file, or generated rows. There
+// is deliberately no default file.
+func needFile(path string, fakeRows int) error {
+	if path == "" && fakeRows == 0 {
+		return errors.New("no file given")
+	}
+	return nil
+}
+
 // fatal reports an error the way command-line tools do: one line, no timestamp.
 func fatal(err error) {
 	fmt.Fprintf(os.Stderr, "tql: %v\n", err)
@@ -319,9 +329,11 @@ func main() {
 	}
 	flag.Parse()
 
-	path := "clubs.csv"
-	if flag.NArg() > 0 {
-		path = flag.Arg(0)
+	path := flag.Arg(0)
+	if err := needFile(path, *fakeRows); err != nil {
+		fmt.Fprintf(os.Stderr, "tql: %v\n\n", err)
+		flag.Usage()
+		os.Exit(2)
 	}
 	src, err := openSource(path, *format, *fakeRows, *fakeCols, *latency)
 	if err != nil {

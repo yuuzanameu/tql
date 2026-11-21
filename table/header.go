@@ -42,7 +42,6 @@ const (
 	glyphFK   = "⚿"
 	arrowAsc  = "▲"
 	arrowDesc = "▼"
-	arrowIdle = "↕"
 	nullText  = "(NULL)"
 
 	// arrowW is the room a sortable column's header reserves at its right end:
@@ -140,12 +139,15 @@ func (m *Model) SetMaxSortKeys(n int) {
 	m.layout()
 }
 
-// nextSort is what a click on column col's arrow turns the sort into.
+// nextSort is what a click on column col's arrow turns the sort into. There
+// are only two directions, so ▲ stands both for "not sorted" (the source's own
+// order) and for an explicit ascending sort: the first click on a column sorts
+// it descending, and every click after that just flips the direction.
 //
-// A plain click cycles that column ascending, descending, off, and makes it
-// the only sort key. With add (shift or alt held) it edits the multi-column
-// sort instead: append ascending, then flip to descending, then remove.
-// changed is false when the click does nothing (adding past the limit).
+// A plain click makes col the only sort key. With add (shift or alt held) it
+// edits the multi-column sort instead: a new column is appended descending, a
+// column already in the sort is flipped in place. changed is false when the
+// click does nothing (adding past the limit).
 func nextSort(cur []SortKey, col int, add bool, limit int) (keys []SortKey, changed bool) {
 	idx := -1
 	for i, k := range cur {
@@ -154,14 +156,11 @@ func nextSort(cur []SortKey, col int, add bool, limit int) (keys []SortKey, chan
 		}
 	}
 	if !add {
-		switch {
-		case idx >= 0 && len(cur) == 1 && !cur[0].Desc:
-			return []SortKey{{Col: col, Desc: true}}, true
-		case idx >= 0 && len(cur) == 1:
-			return nil, true
-		default: // unsorted, or one key of a multi-column sort: start over with it
-			return []SortKey{{Col: col}}, true
+		desc := true
+		if idx >= 0 {
+			desc = !cur[idx].Desc
 		}
+		return []SortKey{{Col: col, Desc: desc}}, true
 	}
 	keys = append([]SortKey(nil), cur...)
 	switch {
@@ -169,13 +168,23 @@ func nextSort(cur []SortKey, col int, add bool, limit int) (keys []SortKey, chan
 		if len(cur) >= limit {
 			return cur, false
 		}
-		return append(keys, SortKey{Col: col}), true
-	case !cur[idx].Desc:
-		keys[idx].Desc = true
-		return keys, true
+		return append(keys, SortKey{Col: col, Desc: true}), true
 	default:
-		return append(keys[:idx], keys[idx+1:]...), true
+		keys[idx].Desc = !keys[idx].Desc
+		return keys, true
 	}
+}
+
+// withoutSort is cur with column col removed (the right-click on an arrow).
+// changed is false when col was not part of the sort.
+func withoutSort(cur []SortKey, col int) (keys []SortKey, changed bool) {
+	for i, k := range cur {
+		if k.Col == col {
+			keys = append(keys, cur[:i]...)
+			return append(keys, cur[i+1:]...), true
+		}
+	}
+	return cur, false
 }
 
 // headerZone maps a screen position to a header cell. arrow is true over the
@@ -225,8 +234,9 @@ func (m Model) renderHeaderCell(c int) string {
 }
 
 // renderArrow is the gap, arrow and multi-sort digit at a header's right end.
-// A sortable column that is not sorted shows a faint ↕ so it is clear the
-// header can be clicked; the arrow brightens while the pointer is over it.
+// An unsorted column shows ▲ in a faint colour (the source's own order, which
+// is also what "ascending" looks like); a sorted one shows ▲ or ▼ in the accent
+// colour. Hovering brightens a faint arrow so it reads as clickable.
 func (m Model) renderArrow(c int, base lipgloss.Style, fg func(color.Color) lipgloss.Style) string {
 	idx := m.sortIndex(c)
 	if idx < 0 {
@@ -234,7 +244,7 @@ func (m Model) renderArrow(c int, base lipgloss.Style, fg func(color.Color) lipg
 		if m.hdrHover && m.hdrCol == c {
 			color = m.styles.SortHover
 		}
-		return base.Render(" ") + fg(color).Render(arrowIdle) + base.Render(" ")
+		return base.Render(" ") + fg(color).Render(arrowAsc) + base.Render(" ")
 	}
 	glyph := arrowAsc
 	if m.sort[idx].Desc {

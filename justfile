@@ -1,5 +1,7 @@
 set default-list := true
 
+binary := "tql"
+
 run:
   go run ./cmd
 
@@ -11,3 +13,7 @@ build-run:
 
 test:
   go run ./cmd -fake 5000000 -latency 100ms -cols 20
+
+export-binary:
+  just build
+  cp bin/{{binary}} ~/.local/bin/{{binary}}
