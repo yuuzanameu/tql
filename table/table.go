@@ -31,8 +31,8 @@ type Column struct {
 	Width int // content width, excluding padding
 }
 
-// Cell addresses one cell of the data grid.
-type Cell struct{ Row, Col int }
+// Pos addresses one cell of the data grid (row and column index).
+type Pos struct{ Row, Col int }
 
 type Model struct {
 	KeyMap KeyMap
@@ -55,9 +55,9 @@ type Model struct {
 	xOff, yOff int
 
 	// active is the cell moved by arrow keys and set by mouse clicks.
-	active Cell
+	active Pos
 	// hover is tracked independently: it follows the mouse pointer only.
-	hover    Cell
+	hover    Pos
 	hasHover bool
 
 	// colSel is a column selected by clicking its header. It is independent
@@ -141,7 +141,7 @@ func (m *Model) SetColumns(c []Column) {
 
 func (m *Model) SetRows(r [][]string) {
 	m.rows = sanitize(r)
-	m.active, m.hasHover = Cell{}, false
+	m.active, m.hasHover = Pos{}, false
 	m.layout()
 }
 
@@ -183,7 +183,7 @@ func (m Model) Height() int {
 func (m Model) HelpView() string { return m.Help.View(m.KeyMap) }
 
 // Active returns the active cell and whether there is one.
-func (m Model) Active() (Cell, bool) { return m.active, len(m.rows) > 0 && len(m.cols) > 0 }
+func (m Model) Active() (Pos, bool) { return m.active, len(m.rows) > 0 && len(m.cols) > 0 }
 
 // SelectedColumn returns the column selected by clicking its header, if any.
 func (m Model) SelectedColumn() (int, bool) { return m.colSelIdx, m.colSel }
@@ -257,7 +257,7 @@ func (m *Model) moveTo(row, col int) {
 	if len(m.rows) == 0 || len(m.cols) == 0 {
 		return
 	}
-	m.active = Cell{clamp(row, 0, len(m.rows)-1), clamp(col, 0, len(m.cols)-1)}
+	m.active = Pos{clamp(row, 0, len(m.rows)-1), clamp(col, 0, len(m.cols)-1)}
 	m.ensureVisible()
 }
 
@@ -270,16 +270,16 @@ func (m Model) inBounds(sx, sy int) bool {
 
 // cellAt maps a screen position to a data cell (header, scrollbars and empty
 // space map to nothing).
-func (m Model) cellAt(sx, sy int) (Cell, bool) {
+func (m Model) cellAt(sx, sy int) (Pos, bool) {
 	x, y := sx-m.originX-m.gutterW, sy-m.originY-1
 	if x < 0 || y < 0 || x >= m.viewW || y >= m.bodyH {
-		return Cell{}, false
+		return Pos{}, false
 	}
 	row := m.yOff + y
 	if row >= len(m.rows) {
-		return Cell{}, false
+		return Pos{}, false
 	}
-	return Cell{row, m.colAt(x)}, true
+	return Pos{row, m.colAt(x)}, true
 }
 
 // colAt returns the column under viewport x.
@@ -491,7 +491,7 @@ func (m Model) renderCell(r, c int) string {
 	w := m.cols[c].Width
 	var text string
 	var style lipgloss.Style
-	active := r >= 0 && m.active == (Cell{r, c})
+	active := r >= 0 && m.active == (Pos{r, c})
 	colSel := m.colSel && m.colSelIdx == c
 	switch {
 	case r < 0:
@@ -506,7 +506,7 @@ func (m Model) renderCell(r, c int) string {
 		switch {
 		case active:
 			style = m.styles.Active
-		case m.hasHover && m.hover == (Cell{r, c}):
+		case m.hasHover && m.hover == (Pos{r, c}):
 			style = m.styles.Hover
 		case colSel:
 			style = m.styles.ColSelected

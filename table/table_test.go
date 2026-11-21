@@ -85,18 +85,18 @@ func TestMouse(t *testing.T) {
 	g := m.gutterW
 	// First body line, first column.
 	c, ok := m.cellAt(5+g+1, 4)
-	if !ok || c != (Cell{0, 0}) {
+	if !ok || c != (Pos{0, 0}) {
 		t.Fatalf("got %v %v", c, ok)
 	}
 
 	// Hover is independent of the active cell.
 	m, _ = m.Update(tea.MouseMotionMsg{X: 5 + g + 1, Y: 5})
-	if !m.hasHover || m.hover != (Cell{1, 0}) || m.active != (Cell{0, 0}) {
+	if !m.hasHover || m.hover != (Pos{1, 0}) || m.active != (Pos{0, 0}) {
 		t.Fatalf("hover %v active %v", m.hover, m.active)
 	}
 	// Click sets the active cell.
 	m, _ = m.Update(tea.MouseClickMsg{X: 5 + g + 1, Y: 6, Button: tea.MouseLeft})
-	if m.active != (Cell{2, 0}) {
+	if m.active != (Pos{2, 0}) {
 		t.Fatalf("active %v", m.active)
 	}
 
@@ -152,7 +152,7 @@ func TestDragScrollbars(t *testing.T) {
 		t.Fatalf("barAt %v %v %v", a, pos, ok)
 	}
 	m, _ = m.Update(tea.MouseClickMsg{X: bx, Y: by, Button: tea.MouseLeft})
-	if m.drag.axis != axisV || m.active != (Cell{}) {
+	if m.drag.axis != axisV || m.active != (Pos{}) {
 		t.Fatalf("drag %+v active %v", m.drag, m.active)
 	}
 	// Drag to the bottom of the track, even past it.
@@ -249,7 +249,7 @@ func TestColumnSelection(t *testing.T) {
 	// Clicking a body cell and Esc also clear it.
 	m, _ = m.Update(tea.MouseClickMsg{X: hx, Y: 1, Button: tea.MouseLeft})
 	m, _ = m.Update(tea.MouseClickMsg{X: hx, Y: 3, Button: tea.MouseLeft})
-	if _, ok := m.SelectedColumn(); ok || m.active != (Cell{1, 1}) {
+	if _, ok := m.SelectedColumn(); ok || m.active != (Pos{1, 1}) {
 		t.Errorf("cell click: sel cleared=%v active=%v", !ok, m.active)
 	}
 	m, _ = m.Update(tea.MouseClickMsg{X: hx, Y: 1, Button: tea.MouseLeft})

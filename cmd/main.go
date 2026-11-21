@@ -1,7 +1,7 @@
 package main
 
 import (
-	"encoding/csv"
+	"context"
 	"log"
 	"os"
 	"strings"
@@ -9,6 +9,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"tql/source"
+	"tql/source/memory"
 	"tql/table"
 )
 
@@ -89,6 +91,32 @@ func (m model) View() tea.View {
 	return v
 }
 
+// loadAll pulls the whole source into plain strings for the (currently
+// in-memory) table. Phase 1 replaces this with windowed access.
+func loadAll(ctx context.Context, src source.Source) (headers []string, rows [][]string, err error) {
+	schema, err := src.Schema(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	page, err := src.Fetch(ctx, source.Query{})
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, c := range schema.Columns {
+		headers = append(headers, c.Name)
+	}
+	rows = make([][]string, len(page.Rows))
+	for i, r := range page.Rows {
+		rows[i] = make([]string, len(r))
+		for j, v := range r {
+			if !v.Null {
+				rows[i][j] = v.Text
+			}
+		}
+	}
+	return headers, rows, nil
+}
+
 func main() {
 	path := "clubs.csv"
 	if len(os.Args) > 1 {
@@ -100,16 +128,14 @@ func main() {
 	}
 	defer file.Close()
 
-	r := csv.NewReader(file)
-	r.FieldsPerRecord = -1 // tolerate ragged rows
-	records, err := r.ReadAll()
+	src, err := memory.FromCSV(file)
 	if err != nil {
 		log.Fatal(err)
 	}
-	if len(records) == 0 {
-		log.Fatal("empty csv")
+	headers, data, err := loadAll(context.Background(), src)
+	if err != nil {
+		log.Fatal(err)
 	}
-	headers, data := records[0], records[1:]
 
 	t := table.New(
 		table.WithColumns(table.FitColumns(headers, data, 6, maxColWidth)),
