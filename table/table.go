@@ -1,0 +1,464 @@
+// Package table is a 2-D, cell-addressable, mouse-aware table widget for
+// Bubble Tea v2. Rows are one terminal line tall; the table scrolls smoothly
+// (per character horizontally, per row vertically) and draws its own
+// scrollbars.
+package table
+
+import (
+	"sort"
+	"strings"
+
+	"charm.land/bubbles/v2/help"
+	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+)
+
+const (
+	cellPad    = 1 // spaces on each side of a cell's content
+	wheelRows  = 3 // rows per vertical wheel tick
+	wheelCols  = 6 // characters per horizontal wheel tick
+	minThumb   = 1
+	ellipsis   = "…"
+	scrollChar = " "
+)
+
+type Column struct {
+	Title string
+	Width int // content width, excluding padding
+}
+
+// Cell addresses one cell of the data grid.
+type Cell struct{ Row, Col int }
+
+type Model struct {
+	KeyMap KeyMap
+	Help   help.Model
+
+	styles Styles
+	cols   []Column
+	rows   [][]string
+
+	colStart []int // x of each column on the virtual canvas
+	totalW   int   // width of the virtual canvas
+
+	maxW, maxH int // bounds given by the parent
+
+	// Computed by layout().
+	viewW, bodyH int
+	vbar, hbar   bool
+
+	xOff, yOff int
+
+	// active is the cell moved by arrow keys and set by mouse clicks.
+	active Cell
+	// hover is tracked independently: it follows the mouse pointer only.
+	hover    Cell
+	hasHover bool
+
+	originX, originY int // screen position of the table's top-left corner
+	mouseX, mouseY   int
+	hasMouse         bool
+}
+
+type Option func(*Model)
+
+func WithColumns(c []Column) Option { return func(m *Model) { m.SetColumns(c) } }
+func WithRows(r [][]string) Option  { return func(m *Model) { m.SetRows(r) } }
+func WithStyles(s Styles) Option    { return func(m *Model) { m.SetStyles(s) } }
+
+func New(opts ...Option) Model {
+	m := Model{
+		KeyMap: DefaultKeyMap(),
+		Help:   help.New(),
+	}
+	m.SetStyles(DefaultStyles())
+	for _, o := range opts {
+		o(&m)
+	}
+	return m
+}
+
+// ---- data ----------------------------------------------------------------
+
+var oneLine = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
+
+func sanitize(rows [][]string) [][]string {
+	out := make([][]string, len(rows))
+	for i, r := range rows {
+		nr := make([]string, len(r))
+		for j, v := range r {
+			nr[j] = oneLine.Replace(v)
+		}
+		out[i] = nr
+	}
+	return out
+}
+
+// FitColumns sizes columns to their content, clamped to [minW, maxW].
+func FitColumns(headers []string, rows [][]string, minW, maxW int) []Column {
+	cols := make([]Column, len(headers))
+	for i, h := range headers {
+		cols[i] = Column{Title: h, Width: max(minW, ansi.StringWidth(h))}
+	}
+	for _, r := range rows {
+		for i, v := range r {
+			if i >= len(cols) || cols[i].Width >= maxW {
+				continue
+			}
+			cols[i].Width = max(cols[i].Width, ansi.StringWidth(oneLine.Replace(v)))
+		}
+	}
+	for i := range cols {
+		cols[i].Width = min(cols[i].Width, maxW)
+	}
+	return cols
+}
+
+func (m *Model) SetColumns(c []Column) {
+	m.cols = c
+	m.colStart = make([]int, len(c))
+	x := 0
+	for i, col := range c {
+		m.colStart[i] = x
+		x += col.Width + 2*cellPad
+	}
+	m.totalW = x
+	m.layout()
+}
+
+func (m *Model) SetRows(r [][]string) {
+	m.rows = sanitize(r)
+	m.active, m.hasHover = Cell{}, false
+	m.layout()
+}
+
+func (m *Model) SetStyles(s Styles) {
+	m.styles = s
+	m.Help.Styles = s.Help
+}
+
+// SetSize gives the maximum area the table may occupy. The table shrinks to
+// its content if it is smaller; see Width and Height.
+func (m *Model) SetSize(w, h int) {
+	m.maxW, m.maxH = max(w, 0), max(h, 0)
+	m.layout()
+	m.refreshHover()
+}
+
+// SetOrigin tells the table where its top-left corner is on screen, which is
+// needed to translate mouse coordinates into cells.
+func (m *Model) SetOrigin(x, y int) {
+	m.originX, m.originY = x, y
+	m.refreshHover()
+}
+
+// Width and Height are the table's rendered size (scrollbars included).
+func (m Model) Width() int {
+	if m.viewW <= 0 {
+		return 0
+	}
+	return m.viewW + b2i(m.vbar)
+}
+func (m Model) Height() int {
+	if m.viewW <= 0 {
+		return 0
+	}
+	return 1 + m.bodyH + b2i(m.hbar)
+}
+
+func (m Model) HelpView() string { return m.Help.View(m.KeyMap) }
+
+// Active returns the active cell and whether there is one.
+func (m Model) Active() (Cell, bool) { return m.active, len(m.rows) > 0 && len(m.cols) > 0 }
+
+func (m Model) SelectedRow() []string {
+	if c, ok := m.Active(); ok {
+		return m.rows[c.Row]
+	}
+	return nil
+}
+
+// ---- layout & scrolling --------------------------------------------------
+
+func (m *Model) layout() {
+	n := len(m.rows)
+	bodyMax := max(m.maxH-1, 0) // header takes one line
+
+	hbar, vbar := false, false
+	for range 3 {
+		w := m.maxW - b2i(vbar)
+		h := bodyMax - b2i(hbar)
+		nh, nv := m.totalW > w, n > h
+		if nh == hbar && nv == vbar {
+			break
+		}
+		hbar, vbar = nh, nv
+	}
+	// A horizontal bar needs at least one body line to be worth its row.
+	hbar = hbar && bodyMax >= 2
+	m.hbar, m.vbar = hbar, vbar
+	m.viewW = max(min(m.totalW, m.maxW-b2i(vbar)), 0)
+	m.bodyH = max(min(n, bodyMax-b2i(hbar)), 0)
+	m.clampOffsets()
+}
+
+func (m *Model) clampOffsets() {
+	m.xOff = clamp(m.xOff, 0, max(m.totalW-m.viewW, 0))
+	m.yOff = clamp(m.yOff, 0, max(len(m.rows)-m.bodyH, 0))
+}
+
+func (m *Model) scrollX(d int) { m.xOff += d; m.clampOffsets() }
+func (m *Model) scrollY(d int) { m.yOff += d; m.clampOffsets() }
+
+// ensureVisible scrolls the minimum amount needed to fully reveal the active
+// cell. Horizontal scrolling is per character, never per column.
+func (m *Model) ensureVisible() {
+	c := m.active
+	x0 := m.colStart[c.Col]
+	x1 := x0 + m.cols[c.Col].Width + 2*cellPad
+	switch {
+	case x1-x0 >= m.viewW || x0 < m.xOff:
+		m.xOff = x0
+	case x1 > m.xOff+m.viewW:
+		m.xOff = x1 - m.viewW
+	}
+	switch {
+	case c.Row < m.yOff:
+		m.yOff = c.Row
+	case c.Row >= m.yOff+m.bodyH:
+		m.yOff = c.Row - m.bodyH + 1
+	}
+	m.clampOffsets()
+}
+
+func (m *Model) moveTo(row, col int) {
+	if len(m.rows) == 0 || len(m.cols) == 0 {
+		return
+	}
+	m.active = Cell{clamp(row, 0, len(m.rows)-1), clamp(col, 0, len(m.cols)-1)}
+	m.ensureVisible()
+}
+
+// ---- mouse ---------------------------------------------------------------
+
+func (m Model) inBounds(sx, sy int) bool {
+	x, y := sx-m.originX, sy-m.originY
+	return x >= 0 && y >= 0 && x < m.Width() && y < m.Height()
+}
+
+// cellAt maps a screen position to a data cell (header, scrollbars and empty
+// space map to nothing).
+func (m Model) cellAt(sx, sy int) (Cell, bool) {
+	x, y := sx-m.originX, sy-m.originY-1
+	if x < 0 || y < 0 || x >= m.viewW || y >= m.bodyH {
+		return Cell{}, false
+	}
+	row := m.yOff + y
+	if row >= len(m.rows) {
+		return Cell{}, false
+	}
+	vx := x + m.xOff
+	col := sort.Search(len(m.colStart), func(i int) bool { return m.colStart[i] > vx }) - 1
+	if col < 0 {
+		return Cell{}, false
+	}
+	return Cell{row, col}, true
+}
+
+func (m *Model) refreshHover() {
+	m.hasHover = false
+	if m.hasMouse {
+		m.hover, m.hasHover = m.cellAt(m.mouseX, m.mouseY)
+	}
+}
+
+// ---- update --------------------------------------------------------------
+
+func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		a := m.active
+		switch {
+		case key.Matches(msg, m.KeyMap.Up):
+			m.moveTo(a.Row-1, a.Col)
+		case key.Matches(msg, m.KeyMap.Down):
+			m.moveTo(a.Row+1, a.Col)
+		case key.Matches(msg, m.KeyMap.Left):
+			m.moveTo(a.Row, a.Col-1)
+		case key.Matches(msg, m.KeyMap.Right):
+			m.moveTo(a.Row, a.Col+1)
+		case key.Matches(msg, m.KeyMap.PageUp):
+			m.moveTo(a.Row-max(m.bodyH, 1), a.Col)
+		case key.Matches(msg, m.KeyMap.PageDown):
+			m.moveTo(a.Row+max(m.bodyH, 1), a.Col)
+		case key.Matches(msg, m.KeyMap.Top):
+			m.moveTo(0, a.Col)
+		case key.Matches(msg, m.KeyMap.Bottom):
+			m.moveTo(len(m.rows)-1, a.Col)
+		case key.Matches(msg, m.KeyMap.RowStart):
+			m.moveTo(a.Row, 0)
+		case key.Matches(msg, m.KeyMap.RowEnd):
+			m.moveTo(a.Row, len(m.cols)-1)
+		case key.Matches(msg, m.KeyMap.ToggleHelp):
+			m.Help.ShowAll = !m.Help.ShowAll
+		}
+		m.refreshHover()
+
+	case tea.MouseMotionMsg:
+		m.mouseX, m.mouseY, m.hasMouse = msg.X, msg.Y, true
+		m.refreshHover()
+
+	case tea.MouseClickMsg:
+		m.mouseX, m.mouseY, m.hasMouse = msg.X, msg.Y, true
+		if msg.Button == tea.MouseLeft {
+			if c, ok := m.cellAt(msg.X, msg.Y); ok {
+				m.moveTo(c.Row, c.Col)
+			}
+		}
+		m.refreshHover()
+
+	case tea.MouseWheelMsg:
+		m.mouseX, m.mouseY, m.hasMouse = msg.X, msg.Y, true
+		if !m.inBounds(msg.X, msg.Y) {
+			break
+		}
+		// Shift (or Alt) + wheel scrolls horizontally, like web apps.
+		horiz := msg.Mod&(tea.ModShift|tea.ModAlt) != 0
+		switch msg.Button {
+		case tea.MouseWheelUp:
+			if horiz {
+				m.scrollX(-wheelCols)
+			} else {
+				m.scrollY(-wheelRows)
+			}
+		case tea.MouseWheelDown:
+			if horiz {
+				m.scrollX(wheelCols)
+			} else {
+				m.scrollY(wheelRows)
+			}
+		case tea.MouseWheelLeft:
+			m.scrollX(-wheelCols)
+		case tea.MouseWheelRight:
+			m.scrollX(wheelCols)
+		}
+		m.refreshHover()
+	}
+	return m, nil
+}
+
+// ---- view ----------------------------------------------------------------
+
+func (m Model) View() string {
+	if m.viewW <= 0 {
+		return ""
+	}
+	lines := make([]string, 0, m.Height())
+
+	header := m.renderLine(-1)
+	if m.vbar {
+		header += m.styles.Header.Render(" ")
+	}
+	lines = append(lines, header)
+
+	vs, vl := thumb(len(m.rows), m.bodyH, m.yOff, m.bodyH)
+	for i := 0; i < m.bodyH; i++ {
+		line := m.renderLine(m.yOff + i)
+		if m.vbar {
+			if i >= vs && i < vs+vl {
+				line += m.styles.ScrollThumb.Render(scrollChar)
+			} else {
+				line += m.styles.ScrollTrack.Render(scrollChar)
+			}
+		}
+		lines = append(lines, line)
+	}
+
+	if m.hbar {
+		hs, hl := thumb(m.totalW, m.viewW, m.xOff, m.viewW)
+		bar := m.styles.ScrollTrack.Render(strings.Repeat(scrollChar, hs)) +
+			m.styles.ScrollThumb.Render(strings.Repeat(scrollChar, hl)) +
+			m.styles.ScrollTrack.Render(strings.Repeat(scrollChar, m.viewW-hs-hl))
+		if m.vbar {
+			bar += m.styles.ScrollTrack.Render(scrollChar)
+		}
+		lines = append(lines, bar)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// renderLine renders row r (-1 = header) cropped horizontally to the
+// viewport. Only columns that intersect the viewport are rendered.
+func (m Model) renderLine(r int) string {
+	var sb strings.Builder
+	first := -1
+	for c := range m.cols {
+		start := m.colStart[c]
+		end := start + m.cols[c].Width + 2*cellPad
+		if end <= m.xOff {
+			continue
+		}
+		if start >= m.xOff+m.viewW {
+			break
+		}
+		if first < 0 {
+			first = start
+		}
+		sb.WriteString(m.renderCell(r, c))
+	}
+	if first < 0 {
+		return ""
+	}
+	return ansi.Cut(sb.String(), m.xOff-first, m.xOff-first+m.viewW)
+}
+
+func (m Model) renderCell(r, c int) string {
+	w := m.cols[c].Width
+	var text string
+	var style lipgloss.Style
+	switch {
+	case r < 0:
+		text, style = m.cols[c].Title, m.styles.Header
+	default:
+		if c < len(m.rows[r]) {
+			text = m.rows[r][c]
+		}
+		switch {
+		case m.active == (Cell{r, c}):
+			style = m.styles.Active
+		case m.hasHover && m.hover == (Cell{r, c}):
+			style = m.styles.Hover
+		case r%2 == 0:
+			style = m.styles.Row
+		default:
+			style = m.styles.AltRow
+		}
+	}
+	text = ansi.Truncate(text, w, ellipsis)
+	pad := strings.Repeat(" ", cellPad)
+	text = pad + text + strings.Repeat(" ", w-ansi.StringWidth(text)) + pad
+	return style.Render(text)
+}
+
+// thumb returns the start and length of a scrollbar thumb inside a track.
+func thumb(total, view, off, track int) (start, length int) {
+	if total <= view || track <= 0 {
+		return 0, track
+	}
+	length = max(minThumb, track*view/total)
+	length = min(length, track)
+	span := total - view
+	start = (off*(track-length) + span/2) / span
+	return clamp(start, 0, track-length), length
+}
+
+func clamp(v, lo, hi int) int { return min(max(v, lo), hi) }
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
