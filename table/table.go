@@ -442,6 +442,7 @@ func (m Model) renderCell(r, c int) string {
 	w := m.cols[c].Width
 	var text string
 	var style lipgloss.Style
+	active := r >= 0 && m.active == (Cell{r, c})
 	switch {
 	case r < 0:
 		text, style = m.cols[c].Title, m.styles.Header
@@ -450,7 +451,7 @@ func (m Model) renderCell(r, c int) string {
 			text = m.rows[r][c]
 		}
 		switch {
-		case m.active == (Cell{r, c}):
+		case active:
 			style = m.styles.Active
 		case m.hasHover && m.hover == (Cell{r, c}):
 			style = m.styles.Hover
@@ -461,9 +462,26 @@ func (m Model) renderCell(r, c int) string {
 		}
 	}
 	text = ansi.Truncate(text, w, ellipsis)
+	body := text + strings.Repeat(" ", w-ansi.StringWidth(text))
 	pad := strings.Repeat(" ", cellPad)
-	text = pad + text + strings.Repeat(" ", w-ansi.StringWidth(text)) + pad
-	return style.Render(text)
+
+	oc := m.styles.OutlineColor
+	if oc == nil {
+		return style.Render(pad + body + pad)
+	}
+
+	underline := func(s lipgloss.Style) lipgloss.Style {
+		return s.Underline(true).UnderlineSpaces(true).UnderlineColor(oc)
+	}
+	switch {
+	case active:
+		// Bottom edge: an underline. (The top edge is drawn by the cell above.)
+		style = underline(style)
+	case m.active.Col == c && m.active.Row == r+1:
+		// The underline of the cell above acts as the active cell's top edge.
+		style = underline(style)
+	}
+	return style.Render(pad + body + pad)
 }
 
 func (m Model) thumbStyle(a axis) lipgloss.Style {

@@ -174,3 +174,32 @@ func TestDragScrollbars(t *testing.T) {
 		t.Fatal("drag should end on buttonless motion")
 	}
 }
+
+func TestActiveCellOutline(t *testing.T) {
+	m := sample(5, 3)
+	m.SetSize(80, 20)
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+
+	lines := strings.Split(m.View(), "\n")
+	for i, l := range lines {
+		if w := ansi.StringWidth(l); w != m.Width() {
+			t.Errorf("line %d width %d want %d", i, w, m.Width())
+		}
+		// Underline colour (SGR 58) appears on the active row (bottom edge)
+		// and the row above it (top edge), and nowhere else.
+		got := strings.Contains(l, "58;")
+		want := i == m.active.Row || i == m.active.Row+1
+		if got != want {
+			t.Errorf("line %d: underline colour=%v want %v", i, got, want)
+		}
+	}
+
+	// Disabled: no outline artefacts.
+	st := DefaultStyles()
+	st.OutlineColor = nil
+	m.SetStyles(st)
+	if strings.Contains(m.View(), "58;") {
+		t.Error("outline should be off")
+	}
+}

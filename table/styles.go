@@ -1,6 +1,8 @@
 package table
 
 import (
+	"image/color"
+
 	"charm.land/bubbles/v2/help"
 	"charm.land/lipgloss/v2"
 )
@@ -13,6 +15,10 @@ type Styles struct {
 	AltRow lipgloss.Style // odd rows (zebra)
 	Hover  lipgloss.Style // cell under the mouse pointer
 	Active lipgloss.Style // the keyboard/click "active cell"
+
+	// OutlineColor draws top and bottom edges on the active cell using
+	// coloured underlines. Set it to nil to disable the outline.
+	OutlineColor color.Color
 
 	ScrollTrack lipgloss.Style
 	ScrollThumb lipgloss.Style
@@ -48,6 +54,8 @@ func DefaultStyles() Styles {
 		Hover:  lipgloss.NewStyle().Inline(true).Foreground(fg).Background(hoverBG),
 		Active: lipgloss.NewStyle().Inline(true).Bold(true).
 			Foreground(lipgloss.Color("#FFD479")).Background(activBG),
+
+		OutlineColor: lipgloss.Color("#B58A2B"),
 
 		ScrollTrack:       lipgloss.NewStyle().Inline(true).Background(lipgloss.Color("#04242C")),
 		ScrollThumb:       lipgloss.NewStyle().Inline(true).Background(lipgloss.Color("#2F6F7E")),
