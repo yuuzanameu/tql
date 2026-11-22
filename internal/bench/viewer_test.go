@@ -18,6 +18,7 @@ func withViewer(t *testing.T) (Model, *Tab) {
 	t.Helper()
 	m, tab := jsonTab(t)
 	m.ToggleViewer()
+	m.FocusTable() // opening gives the viewer the keyboard; most tests drive the table
 	return pump(m, m.Prefetch()), tab
 }
 
@@ -346,6 +347,7 @@ func TestOnAPaginatedSourceTheViewerKnowsTheAbsoluteRow(t *testing.T) {
 	m = pump(m, m.Init())
 	tab := m.Tab()
 	m.ToggleViewer()
+	m.FocusTable()
 	m = pump(m, m.Prefetch())
 	m = keyStr(m, "n")
 	m = pump(m, m.Prefetch())

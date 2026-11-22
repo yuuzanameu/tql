@@ -159,33 +159,52 @@ func TestCollapseFromDepth(t *testing.T) {
 	}
 }
 
-func TestCursorStopsSkipClosingLines(t *testing.T) {
+func TestEveryShowingLineIsAStopClosingBracketsIncluded(t *testing.T) {
 	tr := mustParse(t, doc)
 	var seen []string
 	for p := 0; p >= 0; p = tr.NextStop(p) {
 		n := tr.Node(tr.At(p))
-		if n.Kind == Close {
-			t.Fatal("a closing line is not a stop")
-		}
-		if n.HasKey {
+		switch {
+		case n.Kind == Close:
+			seen = append(seen, "end")
+		case n.HasKey:
 			seen = append(seen, n.Key)
-		} else if n.Idx >= 0 {
+		case n.Idx >= 0:
 			seen = append(seen, fmt.Sprint(n.Idx))
+		default:
+			seen = append(seen, "root")
 		}
 	}
-	// Key order, with each array's elements right after its key.
-	if got := strings.Join(seen, " "); got != "a tags 0 1 2 o k n 0 1 q e s" {
-		t.Errorf("down order: %s", got)
+	// Document order, with each container's closing bracket after its last child.
+	want := "root a tags 0 1 2 end o k n 0 1 q end end end e s end"
+	if got := strings.Join(seen, " "); got != want {
+		t.Errorf("down order:\n got %s\nwant %s", got, want)
 	}
-	// Folding tags makes it one stop; going back up skips closing lines too.
+	if len(seen) != tr.Visible() {
+		t.Error("one stop per showing line")
+	}
+	// Folding tags drops its elements and its closing bracket from the walk.
 	tr.Collapse(find(tr, "tags"))
 	p := tr.PosOf(find(tr, "o"))
-	prev := tr.Node(tr.At(tr.PrevStop(p)))
-	if prev.Key != "tags" {
-		t.Errorf("above o is the folded tags, not its closing line: %+v", prev)
+	if prev := tr.Node(tr.At(tr.PrevStop(p))); prev.Key != "tags" {
+		t.Errorf("above o is the folded tags: %+v", prev)
 	}
 	if tr.PrevStop(0) != -1 || tr.NextStop(tr.Visible()-1) != -1 {
 		t.Error("the ends")
+	}
+}
+
+func TestContainerOfALine(t *testing.T) {
+	tr := mustParse(t, doc)
+	tags := find(tr, "tags")
+	if tr.Container(tags) != tags {
+		t.Error("an array is its own container")
+	}
+	if got := tr.Container(int(tr.Node(tags).End)); got != tags {
+		t.Errorf("a closing bracket belongs to what it closes: %d", got)
+	}
+	if tr.Container(find(tr, "a")) != -1 {
+		t.Error("a scalar has none")
 	}
 }
 

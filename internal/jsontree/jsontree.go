@@ -313,25 +313,32 @@ func (t *Tree) Reveal(i int) {
 	}
 }
 
-// Stops are the lines the cursor can rest on: everything but closing brackets.
-func (n Node) Stop() bool { return n.Kind != Close }
-
-// NextStop returns the first cursor stop after visible position p (or -1).
+// NextStop returns the visible position after p, or -1 at the end. Every line
+// that is showing is a place the cursor can rest, closing brackets included: from
+// a closing bracket a container can be folded as well as from its opening line.
 func (t *Tree) NextStop(p int) int {
-	for q := p + 1; q < len(t.vis); q++ {
-		if t.nodes[t.vis[q]].Stop() {
-			return q
-		}
+	if p+1 < len(t.vis) {
+		return p + 1
 	}
 	return -1
 }
 
-// PrevStop returns the last cursor stop before visible position p (or -1).
+// PrevStop returns the visible position before p, or -1 at the start.
 func (t *Tree) PrevStop(p int) int {
-	for q := p - 1; q >= 0; q-- {
-		if t.nodes[t.vis[q]].Stop() {
-			return q
-		}
+	if p > 0 {
+		return p - 1
+	}
+	return -1
+}
+
+// Container returns the container a line belongs to: the line itself for an
+// object or array, the container it closes for a closing bracket, -1 for a scalar.
+func (t *Tree) Container(i int) int {
+	switch n := t.nodes[i]; {
+	case n.Kind == Close:
+		return int(n.Parent)
+	case n.IsContainer():
+		return i
 	}
 	return -1
 }

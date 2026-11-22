@@ -553,11 +553,12 @@ func TestCtrlOShowsAndHidesTheViewerBesideTheTable(t *testing.T) {
 	h.press('o', tea.ModCtrl)
 	h.wantText("Row 1")
 	h.wantText(`"name": "ann"`)
-	if !h.m.Bench().ViewerOpen() || h.m.Bench().ViewerFocused() || h.m.Focus() != FocusBench {
-		t.Error("open, the table keeps the keyboard")
+	if !h.m.Bench().ViewerOpen() || !h.m.Bench().ViewerFocused() || h.m.Focus() != FocusBench {
+		t.Error("opening it puts the keyboard straight into the viewer")
 	}
+	h.key("esc") // back to the table, which the viewer follows
 	h.key("j")
-	h.wantText("Row 2") // it follows the table's cursor
+	h.wantText("Row 2")
 	h.press('o', tea.ModCtrl)
 	h.wantNoText("Row 2")
 	// From the sidebar it brings the focus to the bench, since that is where it acts.
@@ -669,5 +670,40 @@ func TestTheViewerSurvivesTabSwitchingAndSidebarToggling(t *testing.T) {
 		if len([]rune(l)) > 150 {
 			t.Fatalf("line wider than the terminal: %q", l)
 		}
+	}
+}
+
+func TestOpeningTheViewerFromTheFooterButtonAlsoFocusesIt(t *testing.T) {
+	h := multi(t, 160, 40, jsonRows(t)...)
+	x, y := h.find("{ }")
+	h.click(x+1, y)
+	if !h.m.Bench().ViewerFocused() {
+		t.Error("the { } button opens the viewer and gives it the keyboard, like ctrl+o")
+	}
+	h.click(x+1, y) // and the same button closes it again
+	if h.m.Bench().ViewerOpen() || h.m.Bench().ViewerFocused() {
+		t.Error("closed, and the table has the keyboard back")
+	}
+	h.key("j")
+	h.wantNoText("Row 2")
+	h.press('o', tea.ModCtrl)
+	h.press('o', tea.ModCtrl) // ctrl+o toggles: a second press closes
+	if h.m.Bench().ViewerOpen() {
+		t.Error("ctrl+o closes it again")
+	}
+}
+
+func TestFoldingFromTheClosingBracketThroughTheShell(t *testing.T) {
+	h := multi(t, 140, 30, jsonRows(t)...)
+	h.press('o', tea.ModCtrl) // the viewer has the keyboard at once
+	h.key("G")                // the root's closing bracket
+	h.wantText("}")
+	h.deliver(tea.KeyPressMsg{Code: tea.KeyLeft}) // folds the whole row from its closing bracket
+	if got := h.m.Bench().Tab().Viewer().Tree().Visible(); got != 1 {
+		t.Errorf("the row is folded to its root line: %d lines showing", got)
+	}
+	h.deliver(tea.KeyPressMsg{Code: tea.KeyRight})
+	if got := h.m.Bench().Tab().Viewer().Tree().Visible(); got <= 1 {
+		t.Error("and right on the folded root opens it again")
 	}
 }

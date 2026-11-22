@@ -76,13 +76,15 @@ func (t *Tab) CloseViewer() {
 	t.layout()
 }
 
-// ToggleViewer opens or closes the viewer.
+// ToggleViewer opens the viewer and puts the keyboard in it, or closes it. (The
+// table stays the thing being looked at either way: the viewer only shows its
+// active row.)
 func (t *Tab) ToggleViewer() {
 	if t.viewerOpen {
 		t.CloseViewer()
 		return
 	}
-	t.OpenViewer(false)
+	t.OpenViewer(true)
 }
 
 // FocusTable gives the keyboard back to the table.

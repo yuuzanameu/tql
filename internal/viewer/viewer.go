@@ -269,23 +269,27 @@ func (m Model) key(ev tea.KeyPressMsg) (Model, tea.Cmd) {
 	case "g", "home":
 		m.move(0)
 	case "G", "end":
-		if q := t.PrevStop(t.Visible()); q >= 0 {
-			m.move(q)
-		}
+		m.move(t.Visible() - 1) // the root's closing bracket
 	case "pgdown", "ctrl+d":
 		m.stepBy(max(m.bodyH()/2, 1))
 	case "pgup", "ctrl+u":
 		m.stepBy(-max(m.bodyH()/2, 1))
 	case "right", "l", "enter":
 		// Unfolds the line under the cursor (fx does the same: it never steps in).
+		// A closing bracket belongs to an open container: nothing to unfold.
 		if t.Expand(m.cur) {
 			m.snap()
 			m.reveal()
 		}
 	case "left", "h", "backspace":
-		// Folds an open container; anywhere else it climbs to the enclosing one, so
-		// pressing it repeatedly walks up and out.
-		switch {
+		// Folds an open container, from its opening line or from its closing
+		// bracket; anywhere else it climbs to the enclosing one, so pressing it
+		// repeatedly walks up and out.
+		switch c := t.Container(m.cur); {
+		case n.Kind == jsontree.Close:
+			t.Collapse(c) // the cursor's line is hidden now: snap moves it to the container
+			m.snap()
+			m.reveal()
 		case n.Foldable() && !n.Collapsed:
 			t.Collapse(m.cur)
 			m.snap()
@@ -295,14 +299,14 @@ func (m Model) key(ev tea.KeyPressMsg) (Model, tea.Cmd) {
 			m.reveal()
 		}
 	case "shift+right", "L":
-		if n.IsContainer() {
-			t.ExpandAll(m.cur)
+		if c := t.Container(m.cur); c >= 0 {
+			t.ExpandAll(c)
 			m.snap()
 			m.reveal()
 		}
 	case "shift+left", "H":
-		if n.IsContainer() {
-			t.CollapseInside(m.cur)
+		if c := t.Container(m.cur); c >= 0 {
+			t.CollapseInside(c)
 			m.snap()
 			m.reveal()
 		}
@@ -387,10 +391,6 @@ func (m Model) click(ev tea.MouseClickMsg) (Model, tea.Cmd) {
 	}
 	i := m.tree.At(p)
 	n := m.tree.Node(i)
-	if n.Kind == jsontree.Close {
-		i = int(n.Parent) // a closing bracket belongs to its container
-		n = m.tree.Node(i)
-	}
 	m.cur = i
 	if n.Foldable() {
 		cx := m.rect.Min.X + 1 + int(n.Depth)*2

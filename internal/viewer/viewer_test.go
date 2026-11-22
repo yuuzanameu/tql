@@ -65,6 +65,9 @@ func at(m Model) string {
 	case n.Idx >= 0:
 		return fmt.Sprintf("[%d]", n.Idx)
 	}
+	if n.Kind == jsontree.Close {
+		return "end"
+	}
 	if n.IsContainer() {
 		return "root"
 	}
@@ -145,14 +148,8 @@ func TestUpAndDownWalkKeysAndElementsInOrder(t *testing.T) {
 			break
 		}
 	}
-	if got := strings.Join(seen, " "); got != "root id name tags [0] [1] meta k n [0] [1] q empty" {
+	if got := strings.Join(seen, " "); got != "root id name tags [0] [1] end meta k n [0] [1] q end end end empty end" {
 		t.Errorf("order: %s", got)
-	}
-	// Both arrays' elements follow their key; closing lines are never stops.
-	for _, s := range seen {
-		if s == "" {
-			t.Error("a closing line was a stop")
-		}
 	}
 	for i := 0; i < 30; i++ {
 		m = press(m, "up")
@@ -161,8 +158,8 @@ func TestUpAndDownWalkKeysAndElementsInOrder(t *testing.T) {
 		t.Error("up climbs back to the root")
 	}
 	m = press(m, "G")
-	if at(m) != "empty" {
-		t.Errorf("G: %s", at(m))
+	if n := m.Tree().Node(m.Cursor()); n.Kind != jsontree.Close || n.Parent != 0 {
+		t.Errorf("G goes to the root's closing bracket: %+v", n)
 	}
 	m = press(m, "g")
 	if m.Cursor() != 0 {
@@ -271,10 +268,10 @@ func TestMouseChevronsAndSelection(t *testing.T) {
 	if at(m) != "id" || m.Tree().Visible() != full {
 		t.Errorf("selects id: %s", at(m))
 	}
-	// A closing bracket selects its container.
+	// A closing bracket can be selected too.
 	m, _ = m.Update(tea.MouseClickMsg{X: 10 + 20, Y: 2 + 1 + 6, Button: tea.MouseLeft})
-	if at(m) != "tags" {
-		t.Errorf("closing line belongs to tags: %s", at(m))
+	if at(m) != "end" || m.Tree().Node(m.Cursor()).Parent != int32(m.Tree().Find([]jsontree.Part{{Key: "tags", Obj: true}})) {
+		t.Errorf("the click lands on tags' closing bracket: %s", at(m))
 	}
 	for _, ev := range []tea.MouseClickMsg{
 		{X: 10 + 20, Y: 2 + 1 + 1, Button: tea.MouseRight},
@@ -443,5 +440,99 @@ func TestLongValuesAreCutNotWrapped(t *testing.T) {
 	}
 	if !strings.Contains(joined(m), `"k": 1`) {
 		t.Error("and the next line is still there")
+	}
+}
+
+// toLine moves the cursor down until pred holds.
+func toLine(t *testing.T, m Model, pred func(jsontree.Node) bool) Model {
+	t.Helper()
+	m = press(m, "g")
+	for i := 0; i < 100; i++ {
+		if pred(m.Tree().Node(m.Cursor())) {
+			return m
+		}
+		m = press(m, "down")
+	}
+	t.Fatal("line not found")
+	return m
+}
+
+// closeOf matches the closing bracket of the container with this key.
+func closeOf(tr *jsontree.Tree, key string) func(jsontree.Node) bool {
+	return func(n jsontree.Node) bool {
+		return n.Kind == jsontree.Close && tr.Node(int(n.Parent)).Key == key
+	}
+}
+
+func TestTheCursorCanSitOnAClosingBracket(t *testing.T) {
+	m := build(t, row, 50, 20)
+	m = toLine(t, m, closeOf(m.Tree(), "tags"))
+	if n := m.Tree().Node(m.Cursor()); n.Kind != jsontree.Close {
+		t.Fatalf("on tags' closing bracket: %+v", n)
+	}
+	// It is drawn as the highlighted line.
+	hl := 0
+	for _, l := range strings.Split(m.View(), "\n") {
+		if strings.Contains(l, "48;2;15;74;90") {
+			hl++
+			if !strings.Contains(ansi.Strip(l), "]") {
+				t.Errorf("the highlighted line is the bracket: %q", ansi.Strip(l))
+			}
+		}
+	}
+	if hl != 1 {
+		t.Errorf("one highlighted line, got %d", hl)
+	}
+}
+
+func TestLeftOnAClosingBracketFoldsTheContainerAndMovesToIt(t *testing.T) {
+	m := build(t, row, 50, 20)
+	full := m.Tree().Visible()
+	m = toLine(t, m, closeOf(m.Tree(), "tags"))
+	m = press(m, "left")
+	if m.Tree().Visible() != full-3 { // two elements and the closing bracket
+		t.Errorf("tags folded: %d -> %d", full, m.Tree().Visible())
+	}
+	if at(m) != "tags" || !m.Tree().Node(m.Cursor()).Collapsed {
+		t.Errorf("the cursor is on the folded container: %s", at(m))
+	}
+	// And the closing bracket of the root folds the whole row.
+	m = press(m, "G")
+	m = press(m, "left")
+	if m.Tree().Visible() != 1 || m.Cursor() != 0 {
+		t.Errorf("the root folds from its closing bracket: %d lines, cursor %d", m.Tree().Visible(), m.Cursor())
+	}
+	m = press(m, "right")
+	if m.Tree().Visible() != full-3 && m.Tree().Visible() != full {
+		t.Errorf("right unfolds it: %d", m.Tree().Visible())
+	}
+}
+
+func TestRightOnAClosingBracketDoesNothingAndShiftArrowsActOnTheContainer(t *testing.T) {
+	m := build(t, row, 50, 20)
+	full := m.Tree().Visible()
+	m = toLine(t, m, closeOf(m.Tree(), "meta"))
+	cur := m.Cursor()
+	m = press(m, "right")
+	if m.Cursor() != cur || m.Tree().Visible() != full {
+		t.Error("right on a closing bracket changes nothing")
+	}
+	m = press(m, "shift+left") // fold everything inside meta; the cursor stays on the bracket
+	if !strings.Contains(joined(m), `▸ "n"`) || m.Cursor() != cur {
+		t.Errorf("shift+left folds inside the container and the cursor stays:\n%s", joined(m))
+	}
+	m = press(m, "shift+right")
+	if strings.Contains(joined(m), "▸") {
+		t.Error("shift+right opens everything beneath")
+	}
+}
+
+func TestACursorOnAClosingBracketSurvivesItsContainerFoldingElsewhere(t *testing.T) {
+	m := build(t, row, 50, 20)
+	m = toLine(t, m, closeOf(m.Tree(), "meta"))
+	m.Tree().Collapse(m.Tree().Find([]jsontree.Part{{Key: "meta", Obj: true}}))
+	m.snap()
+	if m.Tree().At(m.Tree().PosOf(m.Cursor())) != m.Cursor() {
+		t.Error("snapped onto a line that is showing")
 	}
 }
