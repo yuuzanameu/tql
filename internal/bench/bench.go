@@ -210,6 +210,16 @@ func (m Model) inCloseZone(x, y int) bool {
 	return x >= cx-1 && x <= cx+1
 }
 
+// SetTab replaces the open tab (nil for none): the old one is closed, which
+// cancels its requests, and the new one is laid out where the old one was.
+func (m *Model) SetTab(t *Tab) {
+	if m.tab != nil {
+		m.tab.Close()
+	}
+	m.tab, m.hoverClose = t, false
+	m.SetRect(m.rect)
+}
+
 // CloseTab unmounts the open tab: for a file that just forgets the view, for a
 // server it simply stops browsing the collection. The bench shows its empty
 // state afterwards.

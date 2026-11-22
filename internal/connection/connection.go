@@ -1,0 +1,89 @@
+// Package connection is what the sidebar needs from a data source: a name, a
+// list of the things that can be opened (with counts), and a way to open one.
+//
+// Only two kinds exist, a file and a generated-rows connection used for
+// development; a Typesense server joins them later. A connection is just
+// settings plus a way to list and open its objects. There is no "connect" step:
+// whatever has to happen (parsing a file, an HTTP request) happens when objects
+// are listed or opened, and failures come back as errors the sidebar shows.
+package connection
+
+import (
+	"context"
+	"fmt"
+
+	"tql/internal/source"
+)
+
+// Object is one thing a connection offers to open: a file's table, a
+// Typesense collection.
+type Object struct {
+	Name  string
+	Count int // number of rows, or -1 when unknown
+}
+
+// Connection is one entry in the sidebar.
+type Connection interface {
+	// Name is what the sidebar shows for the connection.
+	Name() string
+	// Kind is KindFile or KindGenerated for now; a server adds its own.
+	Kind() string
+	// Objects lists what can be opened. It may do real work (read a file, ask a
+	// server), so callers run it off the UI thread. A failure is returned, not
+	// remembered: calling Objects again retries.
+	Objects(ctx context.Context) ([]Object, error)
+	// Open returns the data of one object.
+	Open(ctx context.Context, o Object) (source.Source, error)
+}
+
+// The kinds of connection.
+const (
+	KindFile      = "file"
+	KindGenerated = "generated"
+)
+
+// OneOff reports whether c is a file (or the generated rows) opened for a quick
+// look, as opposed to a saved connection to a server. A one-off has exactly one
+// thing to open, so the sidebar shows it as a single entry, not a tree, and lists
+// it after the saved connections.
+func OneOff(c Connection) bool {
+	k := c.Kind()
+	return k == KindFile || k == KindGenerated
+}
+
+// Title is the label for a tab showing object o of connection c: "name" when
+// the connection and its object share a name (a file), "connection : object"
+// otherwise.
+func Title(c Connection, o Object) string {
+	if c.Name() == o.Name {
+		return o.Name
+	}
+	return fmt.Sprintf("%s : %s", c.Name(), o.Name)
+}
+
+// single is a connection with exactly one object, named like the connection.
+type single struct {
+	name, kind string
+	count      int
+	src        source.Source
+}
+
+// FromSource wraps an existing source as a connection with one object of the
+// same name. count is the row count, or -1 if unknown.
+func FromSource(name, kind string, count int, src source.Source) Connection {
+	return &single{name: name, kind: kind, count: count, src: src}
+}
+
+func (s *single) Name() string { return s.name }
+func (s *single) Kind() string { return s.kind }
+
+func (s *single) Objects(context.Context) ([]Object, error) {
+	return []Object{{Name: s.name, Count: s.count}}, nil
+}
+
+func (s *single) Open(_ context.Context, o Object) (source.Source, error) {
+	if o.Name != s.name {
+		return nil, fmt.Errorf("%s has no object %q", s.name, o.Name)
+	}
+	return s.src, nil
+}

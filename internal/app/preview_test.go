@@ -9,6 +9,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"tql/internal/connection"
 	"tql/internal/source/fake"
 	"tql/internal/source/memory"
 )
@@ -37,7 +38,22 @@ func TestPreview(t *testing.T) {
 		t.Skip("set TQL_PREVIEW=out.json to dump the screen")
 	}
 	var h *harness
-	if os.Getenv("TQL_PREVIEW_SOURCE") == "fake" { // a tall, wide, paginated table with both scrollbars
+	if os.Getenv("TQL_PREVIEW_SOURCE") == "tree" { // several connections, one broken, one long
+		dir := t.TempDir()
+		bad := dir + "/broken.json"
+		_ = os.WriteFile(bad, []byte(`{"not":"an array"}`), 0o644)
+		names := make([]connection.Object, 30)
+		for i := range names {
+			names[i] = connection.Object{Name: fmt.Sprintf("collection_%02d", i), Count: (i + 1) * 137}
+		}
+		h = multi(t, 120, 30,
+			connection.File("../../testdata/example.json", ""),
+			connection.Generated(5_000_000, 0, 0),
+			connection.File(bad, ""),
+			&listing{name: "typesense prod", objs: names},
+		)
+		h.motion(8, 8) // hover a row
+	} else if os.Getenv("TQL_PREVIEW_SOURCE") == "fake" { // a tall, wide, paginated table with both scrollbars
 		fs := fake.New(5_000_000)
 		fs.Cols = 14
 		h = start(t, fs, 120, 30)

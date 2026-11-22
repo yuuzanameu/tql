@@ -3,6 +3,7 @@
 package app
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -10,9 +11,11 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"tql/internal/bench"
+	"tql/internal/connection"
 	"tql/internal/layout"
 	"tql/internal/rail"
 	"tql/internal/sidebar"
+	"tql/internal/source"
 	"tql/internal/theme"
 )
 
@@ -41,10 +44,19 @@ var (
 type Model struct {
 	shell layout.Shell
 	rail  rail.Model
+	tree  sidebar.Model // the Tables view of the sidebar
 	bench bench.Model
 	focus Focus
 	modal bool // the keys & mouse help box is open
 	w, h  int
+
+	conns     []connection.Connection
+	pageSize  int
+	openFirst bool                  // open the first connection that loads, once, when nothing is open
+	opened    bool                  // that has happened (or the user opened something themselves)
+	listed    []*sidebar.ObjectsMsg // each connection's listing once it has arrived, in connection order
+	openConn  int                   // which object is in the bench, for the sidebar's highlight
+	openObj   string
 
 	dragging   bool // the divider is being dragged
 	dividerHot bool // the pointer is over the divider
@@ -52,14 +64,36 @@ type Model struct {
 	now        func() time.Time
 }
 
-// New builds the shell around a tab (nil for an empty bench).
-func New(tab *bench.Tab) Model {
+// Options say what the app starts with.
+type Options struct {
+	// Connections are listed in the sidebar's Tables view.
+	Connections []connection.Connection
+	// PageSize is the rows per page for paginated sources (0: the default).
+	PageSize int
+	// OpenFirst opens the first object that loads, so `tql file` shows the file at
+	// once instead of waiting for a click.
+	OpenFirst bool
+	// Tab is a tab that is open from the start (for tests and simple setups).
+	Tab *bench.Tab
+}
+
+// New builds the shell.
+func New(o Options) Model {
+	if o.PageSize <= 0 {
+		o.PageSize = bench.DefaultPageSize
+	}
 	return Model{
-		shell: layout.New(layout.DefaultConfig()),
-		rail:  rail.New(),
-		bench: bench.New(tab),
-		focus: FocusBench,
-		now:   time.Now,
+		shell:     layout.New(layout.DefaultConfig()),
+		rail:      rail.New(),
+		tree:      sidebar.New(o.Connections),
+		bench:     bench.New(o.Tab),
+		focus:     FocusBench,
+		now:       time.Now,
+		conns:     o.Connections,
+		pageSize:  o.PageSize,
+		openFirst: o.OpenFirst,
+		opened:    o.Tab != nil,
+		listed:    make([]*sidebar.ObjectsMsg, len(o.Connections)),
 	}
 }
 
@@ -68,12 +102,13 @@ func (m *Model) SetClock(now func() time.Time) { m.now = now }
 
 // Read-only views, for tests.
 func (m Model) Bench() bench.Model  { return m.bench }
+func (m Model) Tree() sidebar.Model { return m.tree }
 func (m Model) Shell() layout.Shell { return m.shell }
 func (m Model) Rail() rail.Model    { return m.rail }
 func (m Model) Focus() Focus        { return m.focus }
 func (m Model) HelpOpen() bool      { return m.modal }
 
-func (m Model) Init() tea.Cmd { return m.bench.Init() }
+func (m Model) Init() tea.Cmd { return tea.Batch(m.bench.Init(), m.tree.Init()) }
 
 // relayout recomputes every pane's rectangle. It runs after anything that can
 // change them: a resize, collapsing the sidebar, dragging the divider.
@@ -81,16 +116,55 @@ func (m *Model) relayout() {
 	m.shell.Resize(m.w, m.h)
 	r := m.shell.Rects()
 	m.bench.SetRect(r.Bench)
+	m.tree.SetRect(r.Sidebar) // empty when the sidebar is hidden
 	if !r.SidebarVisible {
 		m.focus = FocusBench // a hidden sidebar cannot hold the focus
 		m.dragging, m.dividerHot = false, false
 	}
-	m.bench.SetFocused(m.focus == FocusBench)
+	m.syncFocus()
 }
 
 func (m *Model) setFocus(f Focus) {
 	m.focus = f
-	m.bench.SetFocused(f == FocusBench)
+	m.syncFocus()
+}
+
+// syncFocus tells the panes whether they hold the keyboard. The tree only does
+// while the Tables view is showing.
+func (m *Model) syncFocus() {
+	m.bench.SetFocused(m.focus == FocusBench)
+	m.tree.SetFocused(m.focus == FocusSidebar && m.rail.Current == rail.Tables)
+}
+
+// treeShowing reports whether the sidebar shows the tree (the Tables view).
+func (m Model) treeShowing() bool { return m.shell.Visible() && m.rail.Current == rail.Tables }
+
+// openedMsg is the result of opening an object.
+type openedMsg struct {
+	conn int
+	obj  connection.Object
+	src  source.Source
+	err  error
+}
+
+// openCmd opens an object off the UI thread.
+func (m Model) openCmd(i int, o connection.Object) tea.Cmd {
+	c := m.conns[i]
+	return func() tea.Msg {
+		src, err := c.Open(context.Background(), o)
+		return openedMsg{conn: i, obj: o, src: src, err: err}
+	}
+}
+
+// show puts an opened object in the bench and gives it the keyboard.
+func (m *Model) show(msg openedMsg) tea.Cmd {
+	tab := bench.NewTab(connection.Title(m.conns[msg.conn], msg.obj), msg.src, m.pageSize)
+	m.bench.SetTab(tab)
+	m.opened, m.openConn, m.openObj = true, msg.conn, msg.obj.Name
+	m.tree.SetOpen(msg.conn, msg.obj.Name, true)
+	m.setFocus(FocusBench)
+	m.relayout()
+	return tea.Batch(m.bench.Init(), m.bench.Prefetch())
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -104,6 +178,48 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.modal = true
 		return m, nil
 
+	case sidebar.ObjectsMsg:
+		m.tree, _ = m.tree.Update(msg)
+		if msg.Conn >= 0 && msg.Conn < len(m.listed) {
+			listing := msg
+			m.listed[msg.Conn] = &listing
+		}
+		// `tql file` should show the file, not wait for a click. Only the files given
+		// on the command line count (a saved connection never opens by itself), taken
+		// in the order given: wait for earlier ones to finish, and open the first that
+		// has something, so which file opens never depends on which one happened to
+		// load fastest. Once only, and not if the user got there first.
+		if m.openFirst && !m.opened {
+			for i, l := range m.listed {
+				if !connection.OneOff(m.conns[i]) {
+					continue
+				}
+				switch {
+				case l == nil:
+					return m, nil // an earlier file is still loading
+				case l.Err == nil && len(l.Objects) > 0:
+					m.opened = true
+					return m, m.openCmd(i, l.Objects[0])
+				}
+			}
+		}
+		return m, nil
+
+	case sidebar.OpenMsg:
+		if m.bench.Tab() != nil && m.openConn == msg.Conn && m.openObj == msg.Object.Name {
+			m.setFocus(FocusBench) // already open: just go there
+			return m, nil
+		}
+		m.opened = true // the user chose; no auto-open after this
+		return m, m.openCmd(msg.Conn, msg.Object)
+
+	case openedMsg:
+		if msg.err != nil {
+			m.tree.Fail(msg.conn, msg.err)
+			return m, nil
+		}
+		return m, m.show(msg)
+
 	case tea.KeyPressMsg:
 		if m.modal {
 			switch msg.String() {
@@ -114,6 +230,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil // nothing else sees keys while the box is open
 		}
+		if m.focus == FocusSidebar && m.treeShowing() && m.tree.Editing() {
+			// The filter box is capturing keys: q, ? and r are letters here.
+			if msg.String() == "ctrl+c" {
+				return m, tea.Quit
+			}
+			var cmd tea.Cmd
+			m.tree, cmd = m.tree.Update(msg)
+			return m, cmd
+		}
 		switch msg.String() {
 		case "q", "ctrl+c":
 			return m, tea.Quit
@@ -121,8 +246,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.modal = true
 			return m, nil
 		}
-		if m.focus != FocusBench {
-			return m, nil // the sidebar is a placeholder for now: no keys
+		if m.focus == FocusSidebar {
+			if m.treeShowing() {
+				var cmd tea.Cmd
+				m.tree, cmd = m.tree.Update(msg)
+				return m, cmd
+			}
+			return m, nil // the Connections view is a placeholder for now: no keys
 		}
 
 	case tea.MouseMsg:
@@ -135,6 +265,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	var cmd tea.Cmd
 	m.bench, cmd = m.bench.Update(msg)
+	if m.bench.Tab() == nil { // the tab was closed with its ×
+		m.tree.SetOpen(0, "", false)
+	}
 	return m, tea.Batch(cmd, m.bench.Prefetch())
 }
 
@@ -174,7 +307,11 @@ func (m Model) mouse(msg tea.MouseMsg) (Model, tea.Cmd, bool) {
 			return m, m.bench.Prefetch(), true
 		case r.SidebarVisible && layout.In(r.Sidebar, ev.X, ev.Y):
 			m.setFocus(FocusSidebar)
-			return m, nil, true
+			var cmd tea.Cmd
+			if m.treeShowing() {
+				m.tree, cmd = m.tree.Update(ev)
+			}
+			return m, cmd, true
 		case layout.In(r.Bench, ev.X, ev.Y):
 			m.setFocus(FocusBench)
 			return m, nil, false // the bench handles the click itself
@@ -196,13 +333,23 @@ func (m Model) mouse(msg tea.MouseMsg) (Model, tea.Cmd, bool) {
 		item, ok := rail.ItemAt(ev.X-r.Rail.Min.X, ev.Y)
 		m.rail.SetHover(item, ok && inRail)
 		m.rail.SetHoverToggle(inRail && rail.ToggleAt(ev.X-r.Rail.Min.X, ev.Y, m.h))
+		if m.treeShowing() {
+			m.tree, _ = m.tree.Update(ev) // hover, and a scrollbar drag that wandered off
+		}
 		return m, nil, false // the bench also wants motion (hover, scrollbar drags)
 
 	case tea.MouseReleaseMsg:
 		m.dragging = false
+		if m.treeShowing() {
+			m.tree, _ = m.tree.Update(ev)
+		}
 		return m, nil, false
 
 	case tea.MouseWheelMsg:
+		if m.treeShowing() && layout.In(r.Sidebar, ev.X, ev.Y) {
+			m.tree, _ = m.tree.Update(ev)
+			return m, nil, true
+		}
 		return m, nil, !layout.In(r.Bench, ev.X, ev.Y)
 	}
 	return m, nil, false
@@ -263,11 +410,15 @@ func (m Model) compose() string {
 	var sl []string
 	var div string
 	if r.SidebarVisible {
-		sl = strings.Split(sidebar.View(sidebar.Props{
-			Title:   m.rail.Current.Label(),
-			Hint:    "nothing here yet",
-			Focused: m.focus == FocusSidebar,
-		}, r.Sidebar.Dx(), m.h), "\n")
+		if m.rail.Current == rail.Tables {
+			sl = strings.Split(m.tree.View(), "\n")
+		} else {
+			sl = strings.Split(sidebar.Placeholder(sidebar.Props{
+				Title:   m.rail.Current.Label(),
+				Hint:    "nothing here yet",
+				Focused: m.focus == FocusSidebar,
+			}, r.Sidebar.Dx(), m.h), "\n")
+		}
 		style := divIdle
 		switch {
 		case m.dragging:

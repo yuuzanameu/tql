@@ -14,6 +14,11 @@ import (
 // then the shell's own.
 func (m Model) helpGroups() [][]key.Binding {
 	groups := m.bench.HelpGroups()
+	groups = append(groups, []key.Binding{
+		bench.Hint("click a name", "open it, or expand"),
+		bench.Hint("/", "filter the tree"),
+		bench.Hint("↑↓ ←→ enter", "move in the tree"),
+	})
 	return append(groups, []key.Binding{
 		bench.Hint("?", "this help"),
 		bench.Hint("rail", "switch sidebar, collapse"),
@@ -28,8 +33,9 @@ func (m Model) modalBox() (box string, x, y int) {
 	h.Styles = table.DefaultStyles().Help
 	h.SetWidth(0) // no limit: the layout below decides what fits
 
-	// One column per group; side by side if they fit, stacked if not, so no
-	// group is ever silently dropped on a narrow terminal.
+	// One column per group, packed side by side as far as the width allows and
+	// wrapped onto further rows, so no group is ever dropped on a narrow terminal
+	// and a wide one does not make the box taller than it needs to be.
 	var cols []string
 	for _, g := range m.helpGroups() {
 		cols = append(cols, h.FullHelpView([][]key.Binding{g}))
@@ -39,10 +45,7 @@ func (m Model) modalBox() (box string, x, y int) {
 		pad = []int{0, 1} // squeeze on small terminals
 	}
 	limit := max(m.w-2-2*pad[1], 10) // inside border and padding
-	body := lipgloss.JoinHorizontal(lipgloss.Top, interleave(cols, "    ")...)
-	if lipgloss.Width(body) > limit {
-		body = lipgloss.JoinVertical(lipgloss.Left, interleave(cols, "")...)
-	}
+	body := packColumns(cols, limit)
 
 	title := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FFD479")).Render("Keys & mouse")
 	foot := dim.Render("esc, ? or a click outside closes this")
@@ -57,6 +60,34 @@ func (m Model) modalBox() (box string, x, y int) {
 	x = max((m.w-lipgloss.Width(box))/2, 0)
 	y = max((m.h-lipgloss.Height(box))/2, 0)
 	return box, x, y
+}
+
+// packColumns lays the blocks out left to right, starting a new row whenever the
+// next block would not fit in limit cells. A narrow limit gives one column.
+func packColumns(blocks []string, limit int) string {
+	const gap = "    "
+	var rows []string
+	var cur []string
+	curW := 0
+	flush := func() {
+		if len(cur) > 0 {
+			rows = append(rows, lipgloss.JoinHorizontal(lipgloss.Top, interleave(cur, gap)...))
+			cur, curW = nil, 0
+		}
+	}
+	for _, b := range blocks {
+		w := lipgloss.Width(b)
+		if len(cur) > 0 && curW+len(gap)+w > limit {
+			flush()
+		}
+		if len(cur) > 0 {
+			curW += len(gap)
+		}
+		cur = append(cur, b)
+		curW += w
+	}
+	flush()
+	return lipgloss.JoinVertical(lipgloss.Left, interleave(rows, "")...)
 }
 
 // interleave puts sep between the items.

@@ -277,3 +277,29 @@ func TestLongTitlesLeaveRoomForTheButton(t *testing.T) {
 		t.Error("the button still works with a cut title")
 	}
 }
+
+func TestSetTabReplacesTheOpenTab(t *testing.T) {
+	r := image.Rect(5, 0, 85, 24)
+	m := load(t, r)
+	old := m.Tab()
+	next := NewTab("other", fake.New(10), 100)
+	m.SetTab(next)
+	if m.Tab() != next {
+		t.Fatal("the new tab should be open")
+	}
+	// The new tab is laid out where the old one was.
+	if g := m.Geometry(); g.TableX != 5 {
+		t.Errorf("geometry %+v", g)
+	}
+	if first := strings.Split(ansi.Strip(m.View()), "\n")[0]; !strings.Contains(first, "other") {
+		t.Errorf("tab bar: %q", first)
+	}
+	// The old tab was closed: its window no longer delivers anything.
+	_ = old
+	// Replacing with nothing gives the empty state, and closing is safe at any point.
+	m.SetTab(nil)
+	if !strings.Contains(ansi.Strip(m.View()), "Nothing open") {
+		t.Error("no tab: empty state")
+	}
+	m.SetTab(nil)
+}

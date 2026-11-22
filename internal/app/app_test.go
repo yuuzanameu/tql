@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"tql/internal/bench"
+	"tql/internal/connection"
 	"tql/internal/rail"
 	"tql/internal/source"
 	"tql/internal/source/fake"
@@ -25,11 +26,17 @@ type harness struct {
 
 func start(t *testing.T, src source.Source, w, h int) *harness {
 	t.Helper()
-	hs := &harness{t: t, m: New(bench.NewTab("test", src, 100))}
+	// The real path: a connection, listed by the sidebar, whose first object is
+	// opened automatically, exactly as `tql file` does.
+	hs := &harness{t: t, m: New(Options{
+		Connections: []connection.Connection{connection.FromSource("test", "file", -1, src)},
+		PageSize:    100,
+		OpenFirst:   true,
+	})}
 	hs.deliver(tea.WindowSizeMsg{Width: w, Height: h})
 	hs.run(hs.m.Init())
-	if !hs.tab().Ready() {
-		t.Fatalf("source did not load: %v", hs.tab().Window().Err())
+	if hs.tab() == nil || !hs.tab().Ready() {
+		t.Fatalf("source did not open and load")
 	}
 	return hs
 }
@@ -589,4 +596,20 @@ func TestHelpMentionsSorting(t *testing.T) {
 	h.key("?")
 	h.wantText("add sort key")
 	h.wantText("clear sort")
+}
+
+func TestHelpBoxFitsATypicalTerminalAndMentionsTheSidebar(t *testing.T) {
+	for _, size := range [][2]int{{100, 40}, {120, 40}, {140, 40}, {160, 50}} {
+		h := start(t, fake.New(1000), size[0], size[1])
+		box, _, y := h.m.modalBox()
+		if hgt := len(strings.Split(box, "\n")); hgt > size[1] || y < 0 {
+			t.Errorf("%v: the help box is %d lines tall, the terminal %d", size, hgt, size[1])
+		}
+		plain := ansi.Strip(box)
+		for _, want := range []string{"open it, or expand", "filter the tree", "move in the tree", "change page", "quit"} {
+			if !strings.Contains(plain, want) {
+				t.Errorf("%v: %q missing from the help box", size, want)
+			}
+		}
+	}
 }

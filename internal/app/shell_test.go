@@ -100,7 +100,7 @@ func TestRailSwitchesViewsAndCollapses(t *testing.T) {
 	if after.Dx() != before.Dx()+29 || after.Min.X != 3 {
 		t.Errorf("bench %v -> %v", before, after)
 	}
-	h.wantNoText("nothing here yet")
+	h.wantNoText("/ filter") // the sidebar is gone
 	// Full screen keeps the rail, the tab bar and the footer.
 	for _, want := range []string{"⛁", "⇄", "test", "rows 1–100 of 1,000", "? help", "id int64"} {
 		h.wantText(want)
@@ -321,7 +321,7 @@ func TestAHiddenSidebarCannotHoldFocus(t *testing.T) {
 	}
 	h.wantText("⛁") // the rail stays
 	h.wantText("test")
-	h.wantNoText("nothing here yet")
+	h.wantNoText("/ filter")
 	h.deliver(tea.WindowSizeMsg{Width: 120, Height: 40})
 	if !h.m.Shell().Visible() {
 		t.Error("the sidebar returns when there is room")
@@ -399,7 +399,7 @@ func TestTheHelpBoxSitsOverEverything(t *testing.T) {
 }
 
 func TestEmptyBench(t *testing.T) {
-	h := &harness{t: t, m: New(nil)}
+	h := &harness{t: t, m: New(Options{})}
 	h.deliver(tea.WindowSizeMsg{Width: 100, Height: 30})
 	h.run(h.m.Init())
 	for _, want := range []string{"Nothing open", "? help", "⛁"} {
@@ -426,7 +426,7 @@ func TestEmptyBench(t *testing.T) {
 func TestLoadingAndErrorStatesLiveInTheBench(t *testing.T) {
 	src := fake.New(1000)
 	src.Latency = 200 * time.Millisecond
-	h := &harness{t: t, m: New(bench.NewTab("slow", src, 100))}
+	h := &harness{t: t, m: New(Options{Tab: bench.NewTab("slow", src, 100)})}
 	h.deliver(tea.WindowSizeMsg{Width: 100, Height: 30})
 	h.wantText("loading…")
 	h.wantText("slow") // the tab bar is already there
@@ -604,10 +604,10 @@ func TestNoCellIsEverLeftUnpainted(t *testing.T) {
 	// The loading screen and the empty bench too.
 	src := fake.New(1000)
 	src.Latency = time.Second
-	h := &harness{t: t, m: New(bench.NewTab("slow", src, 100))}
+	h := &harness{t: t, m: New(Options{Tab: bench.NewTab("slow", src, 100)})}
 	h.deliver(tea.WindowSizeMsg{Width: w, Height: hgt})
 	painted(t, "loading", h.m.View(), w, hgt)
-	e := &harness{t: t, m: New(nil)}
+	e := &harness{t: t, m: New(Options{})}
 	e.deliver(tea.WindowSizeMsg{Width: w, Height: hgt})
 	painted(t, "empty bench", e.m.View(), w, hgt)
 }

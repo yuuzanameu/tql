@@ -91,3 +91,48 @@ func TestLoadFileErrorsAreClear(t *testing.T) {
 		t.Errorf("a missing file with an odd extension: %v", err)
 	}
 }
+
+func TestFormatAndCheck(t *testing.T) {
+	for _, c := range []struct{ path, explicit, want string }{
+		{"a.json", "", "json"}, {"A.CSV", "", "csv"}, {"x.txt", "json", "json"}, {"a.json", "CSV", "csv"},
+	} {
+		if got, err := Format(c.path, c.explicit); err != nil || got != c.want {
+			t.Errorf("Format(%q,%q) = %q %v, want %q", c.path, c.explicit, got, err, c.want)
+		}
+	}
+	for _, c := range []struct{ path, explicit, want string }{
+		{"a.txt", "", "cannot tell the format"},
+		{"rows.jsonl", "", "JSON Lines"},
+		{"a.json", "yaml", `unknown format "yaml"`},
+	} {
+		if _, err := Format(c.path, c.explicit); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("Format(%q,%q): %v, want %q", c.path, c.explicit, err, c.want)
+		}
+	}
+
+	ok := writeFile(t, "ok.json", `[{"a":1}]`)
+	// Check looks only at the surface: a file that parses badly still passes.
+	broken := writeFile(t, "broken.json", `{{{`)
+	for _, p := range []string{ok, broken} {
+		if err := Check(p, ""); err != nil {
+			t.Errorf("Check(%s): %v", p, err)
+		}
+	}
+	for _, c := range []struct{ path, explicit, want string }{
+		{filepath.Join(t.TempDir(), "missing.json"), "", "no such file"},
+		{filepath.Join(t.TempDir(), "missing.xyz"), "", "no such file"}, // missing beats an odd extension
+		{writeFile(t, "data.txt", "x"), "", "cannot tell the format"},
+		{ok, "yaml", `unknown format "yaml"`},
+	} {
+		if err := Check(c.path, c.explicit); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("Check(%s,%q): %v, want %q", c.path, c.explicit, err, c.want)
+		}
+	}
+}
+
+func TestLenIsTheRowCount(t *testing.T) {
+	src, err := Open(writeFile(t, "r.csv", "a\n1\n2\n3\n"), "")
+	if err != nil || src.Len() != 3 {
+		t.Fatalf("%v %d", err, src.Len())
+	}
+}

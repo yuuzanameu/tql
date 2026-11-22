@@ -25,7 +25,8 @@ const (
 	HexChrome     = "#073642" // panels: sidebar, tab bar, footer (Solarized base02)
 	HexContent    = "#002B36" // the active tab and the table's even rows (Solarized base03)
 	HexHeader     = "#0C343E" // the table header and the line numbers
-	HexRaised     = "#1E4951" // what stands out on a panel: hover, tooltips, selection
+	HexRaised     = "#1E4951" // what stands out on a panel: tooltips, the open item, selection
+	HexHover      = "#0E3B47" // the row under the pointer on a panel
 )
 
 var (

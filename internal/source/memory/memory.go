@@ -82,6 +82,9 @@ func New(schema source.Schema, rows [][]source.Value) *Source {
 	return s
 }
 
+// Len is the number of rows.
+func (s *Source) Len() int { return len(s.rows) }
+
 func (s *Source) Schema(context.Context) (source.Schema, error) { return s.schema, nil }
 
 // Caps: no page limit (the data is already in memory) and multi-column sorting.
