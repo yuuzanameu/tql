@@ -16,3 +16,17 @@ func TestThereIsNoDefaultFile(t *testing.T) {
 		t.Errorf("generated rows need no file: %v", err)
 	}
 }
+
+func TestUsageNamesTheProgramNotItsPath(t *testing.T) {
+	for _, arg0 := range []string{
+		"/tmp/go-build1674401274/b001/exe/tql", // go run
+		"./bin/tql",
+		"/home/me/.local/bin/tql",
+		"tql",
+	} {
+		got := usageHeader(arg0)
+		if got != "usage: tql [flags] [file.json | file.csv]" {
+			t.Errorf("%q gave %q", arg0, got)
+		}
+	}
+}

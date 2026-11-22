@@ -42,6 +42,13 @@ func openSource(path, format string, fakeRows, fakeCols int, latency time.Durati
 	return src, filepath.Base(path), nil
 }
 
+// usageHeader is the first line of the help text. It shows only the program's
+// name: os.Args[0] is whatever path the program was started by, and under `go run`
+// that is a temporary build directory.
+func usageHeader(arg0 string) string {
+	return fmt.Sprintf("usage: %s [flags] [file.json | file.csv]", filepath.Base(arg0))
+}
+
 // fatal reports an error the way command-line tools do: one line, no timestamp.
 func fatal(err error) {
 	fmt.Fprintf(os.Stderr, "tql: %v\n", err)
@@ -55,7 +62,7 @@ func main() {
 	pageSize := flag.Int("page-size", bench.DefaultPageSize, "rows per page for non-local sources (10-500)")
 	latency := flag.Duration("latency", 0, "artificial per-request latency for -fake, e.g. 150ms")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: %s [flags] [file.json | file.csv]\n\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "%s\n\n", usageHeader(os.Args[0]))
 		fmt.Fprintln(os.Stderr, "A .json file must hold an array of objects; a .csv file needs a header row.")
 		fmt.Fprintln(os.Stderr)
 		flag.PrintDefaults()
