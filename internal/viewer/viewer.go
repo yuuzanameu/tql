@@ -2,12 +2,15 @@
 // document (the active row of a table), in the manner of fx. It owns the cursor,
 // the scrolling and the drawing; the document itself is a jsontree.Tree.
 //
-// Version one is navigate and fold: the arrow keys walk the lines, left and right
-// fold and unfold, shift+left and shift+right do it for everything beneath.
+// What it does: move over every line with the arrow keys; fold and unfold with
+// left and right (shift for everything beneath); search keys and values with /;
+// copy a value, a path or a key with y; and long strings wrap onto further lines
+// instead of being cut off.
 package viewer
 
 import (
 	"image"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -16,6 +19,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"tql/internal/jsontree"
+	"tql/internal/textedit"
 	"tql/internal/theme"
 )
 
@@ -26,6 +30,10 @@ type CloseMsg struct{}
 // the table.
 type BlurMsg struct{}
 
+// YankMsg asks the shell to put Text on the clipboard; What names it ("value",
+// "path", "key", "key and value") for the message in the footer.
+type YankMsg struct{ Text, What string }
+
 const (
 	wheelLines = 3
 	// smallDoc is the size up to which a document opens fully unfolded; a bigger
@@ -34,6 +42,7 @@ const (
 	smallDoc  = 400
 	openDepth = 2
 	closeZone = 3 // the × and the cell either side
+	minWrap   = 8 // narrowest a wrapped value's continuation lines may get
 )
 
 var (
@@ -48,12 +57,24 @@ var (
 	nullFG   = lipgloss.Color("#657B83")
 	punctFG  = lipgloss.Color("#93A1A1")
 	dimFG    = lipgloss.Color("#4F7480")
+	matchFG  = lipgloss.Color("#FFC857")
 
 	headerBase = lipgloss.NewStyle().Background(theme.Chrome)
 	trackSty   = lipgloss.NewStyle().Background(lipgloss.Color(theme.HexChrome))
 	thumbSty   = lipgloss.NewStyle().Background(lipgloss.Color("#2F6F7E"))
 	thumbDrag  = lipgloss.NewStyle().Background(lipgloss.Color("#4F93A3"))
+	barSty     = lipgloss.NewStyle().Background(theme.Chrome)
 )
+
+// layoutCache is the first display line of each showing line, which differs from
+// the line's position once long strings wrap. It is shared by every copy of the
+// model (which is passed by value) and worked out again when the document's
+// showing lines or the width change.
+type layoutCache struct {
+	ver, w int
+	ok     bool
+	start  []int32 // len = showing lines + 1; the last entry is the total
+}
 
 // Model is the viewer.
 type Model struct {
@@ -65,16 +86,27 @@ type Model struct {
 	focused bool
 
 	cur        int // the cursor's line in the tree
-	top        int // the first visible position shown
-	hover      int // the visible position under the pointer, or -1
+	top        int // the first display line shown
+	hover      int
 	hoverClose bool
 
 	dragging bool
 	grab     int
+
+	lay *layoutCache
+
+	// Search.
+	searching bool // the search box has the keyboard
+	in        textedit.Input
+	query     string // the search in force
+	matches   []int  // the lines that match it, in document order
+	origin    int    // where the cursor was when / was pressed
+
+	yankPending bool // y was pressed: waiting for what to copy
 }
 
 // New returns an empty viewer.
-func New() Model { return Model{hover: -1, message: "no row"} }
+func New() Model { return Model{hover: -1, message: "no row", lay: &layoutCache{}} }
 
 // SetRect places the viewer on screen.
 func (m *Model) SetRect(r image.Rectangle) {
@@ -83,10 +115,19 @@ func (m *Model) SetRect(r image.Rectangle) {
 }
 
 // SetFocused marks whether the viewer has the keyboard.
-func (m *Model) SetFocused(f bool) { m.focused = f }
+func (m *Model) SetFocused(f bool) {
+	m.focused = f
+	if !f {
+		m.searching, m.yankPending = false, false
+	}
+}
 
 // Focused reports whether it does.
 func (m Model) Focused() bool { return m.focused }
+
+// Editing reports whether the search box is capturing keys, in which case the
+// shell must not treat letters as commands.
+func (m Model) Editing() bool { return m.searching }
 
 // SetTitle sets the header text.
 func (m *Model) SetTitle(s string) { m.title = s }
@@ -95,6 +136,8 @@ func (m *Model) SetTitle(s string) { m.title = s }
 func (m *Model) SetMessage(s string) {
 	m.tree, m.message = nil, s
 	m.top, m.cur = 0, 0
+	m.matches = nil
+	m.searching, m.yankPending = false, false
 }
 
 // HasDoc reports whether a document is showing.
@@ -103,7 +146,7 @@ func (m Model) HasDoc() bool { return m.tree != nil }
 // SetDoc shows a document. A big one opens folded below its first levels. If
 // restore is given, the cursor goes to the same place in the new document (or the
 // nearest place that exists), so stepping through rows keeps looking at the same
-// column.
+// column. A search in force carries over to the new document.
 func (m *Model) SetDoc(t *jsontree.Tree, restore []jsontree.Part) {
 	if t.Len() > smallDoc {
 		t.CollapseFrom(openDepth)
@@ -114,6 +157,7 @@ func (m *Model) SetDoc(t *jsontree.Tree, restore []jsontree.Part) {
 		m.cur = t.Find(restore)
 		t.Reveal(m.cur)
 	}
+	m.matches = t.Search(m.query)
 	m.snap()
 	m.top = 0
 	m.reveal()
@@ -133,20 +177,19 @@ func (m Model) Cursor() int { return m.cur }
 // Tree is the document (tests).
 func (m Model) Tree() *jsontree.Tree { return m.tree }
 
+// Query is the search in force ("" for none).
+func (m Model) Query() string { return m.query }
+
+// Matches is how many lines match the search.
+func (m Model) Matches() int { return len(m.matches) }
+
 // ---- geometry ----------------------------------------------------------------
 
-func (m Model) bodyH() int { return max(m.rect.Dy()-1, 0) }
+// barShown reports whether the line at the bottom (search or the yank prompt) is
+// drawn.
+func (m Model) barShown() bool { return m.searching || m.query != "" || m.yankPending }
 
-func (m Model) total() int {
-	if m.tree == nil {
-		return 0
-	}
-	return m.tree.Visible()
-}
-
-func (m Model) hasBar() bool { return m.total() > m.bodyH() && m.rect.Dx() > 4 }
-
-func (m Model) bodyW() int { return m.rect.Dx() - b2i(m.hasBar()) }
+func (m Model) bodyH() int { return max(m.rect.Dy()-1-b2i(m.barShown()), 0) }
 
 func b2i(b bool) int {
 	if b {
@@ -154,6 +197,49 @@ func b2i(b bool) int {
 	}
 	return 0
 }
+
+// layout returns the first display line of each showing line for a pane of the
+// given width.
+func (m Model) layout(w int) []int32 {
+	c := m.lay
+	if c == nil {
+		c = &layoutCache{}
+	}
+	if m.tree == nil {
+		return []int32{0}
+	}
+	if c.ok && c.ver == m.tree.Version() && c.w == w {
+		return c.start
+	}
+	n := m.tree.Visible()
+	start := make([]int32, n+1)
+	for p := 0; p < n; p++ {
+		start[p+1] = start[p] + int32(m.height(m.tree.Node(m.tree.At(p)), w))
+	}
+	c.ver, c.w, c.ok, c.start = m.tree.Version(), w, true, start
+	return start
+}
+
+// lines returns the layout for the pane as it is drawn: when the document is taller
+// than the pane a scrollbar takes a column, which can only make lines wrap more.
+func (m Model) lines() (start []int32, w int, bar bool) {
+	w = m.rect.Dx()
+	start = m.layout(w)
+	if int(start[len(start)-1]) > m.bodyH() && m.rect.Dx() > 4 {
+		w--
+		return m.layout(w), w, true
+	}
+	return start, w, false
+}
+
+func (m Model) total() int {
+	start, _, _ := m.lines()
+	return int(start[len(start)-1])
+}
+
+func (m Model) hasBar() bool { _, _, bar := m.lines(); return bar }
+
+func (m Model) bodyW() int { _, w, _ := m.lines(); return w }
 
 // snap keeps the cursor on a line that is showing: when a fold hides it, it
 // moves to the container that is folded over it.
@@ -175,18 +261,20 @@ func (m *Model) clamp() {
 	m.top = min(max(m.top, 0), max(m.total()-m.bodyH(), 0))
 }
 
-// reveal scrolls the least that shows the cursor.
+// reveal scrolls the least that shows the start of the cursor's line.
 func (m *Model) reveal() {
 	h := m.bodyH()
-	if h <= 0 {
+	if h <= 0 || m.tree == nil {
 		return
 	}
+	start, _, _ := m.lines()
 	p := m.pos()
+	first, height := int(start[p]), int(start[p+1]-start[p])
 	switch {
-	case p < m.top:
-		m.top = p
-	case p >= m.top+h:
-		m.top = p - h + 1
+	case first < m.top:
+		m.top = first
+	case first+min(height, h) > m.top+h:
+		m.top = first + min(height, h) - h
 	}
 	m.clamp()
 }
@@ -200,6 +288,16 @@ func (m *Model) move(p int) {
 	m.reveal()
 }
 
+// posAtLine is the showing line that owns display line l, and l's offset in it.
+func (m Model) posAtLine(l int) (pos, offset int) {
+	start, _, _ := m.lines()
+	pos = sort.Search(len(start)-1, func(p int) bool { return int(start[p+1]) > l })
+	if pos >= len(start)-1 {
+		return -1, 0
+	}
+	return pos, l - int(start[pos])
+}
+
 // ---- keys ----------------------------------------------------------------------
 
 // Update handles keys (while focused) and the mouse.
@@ -209,7 +307,6 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		return m.key(ev)
 	case tea.MouseMotionMsg:
 		m.hoverClose = m.onClose(ev.X, ev.Y)
-		m.hover = m.posAt(ev.X, ev.Y)
 		if m.dragging {
 			if ev.Button != tea.MouseLeft {
 				m.dragging = false
@@ -229,7 +326,6 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			}
 			m.clamp()
 		}
-		m.hover = m.posAt(ev.X, ev.Y)
 	case tea.MouseClickMsg:
 		if ev.Button == tea.MouseLeft {
 			return m.click(ev)
@@ -246,9 +342,16 @@ func (m Model) key(ev tea.KeyPressMsg) (Model, tea.Cmd) {
 			ev.Mod &^= tea.ModCtrl
 		}
 	}
+	if m.searching {
+		return m.editSearch(ev), nil
+	}
+	if m.yankPending {
+		return m.finishYank(ev)
+	}
+	blur := func() tea.Msg { return BlurMsg{} }
 	if m.tree == nil {
 		if ev.String() == "esc" {
-			return m, func() tea.Msg { return BlurMsg{} }
+			return m, blur
 		}
 		return m, nil
 	}
@@ -257,7 +360,23 @@ func (m Model) key(ev tea.KeyPressMsg) (Model, tea.Cmd) {
 	n := t.Node(m.cur)
 	switch ev.String() {
 	case "esc":
-		return m, func() tea.Msg { return BlurMsg{} }
+		if m.query != "" { // the first esc takes the search away; the next leaves
+			m.query, m.matches = "", nil
+			m.clamp()
+			return m, nil
+		}
+		return m, blur
+	case "/":
+		m.searching, m.origin = true, m.cur
+		m.in.Set("") // a new search starts empty, as in vim; n and N reuse the last one
+		m.clamp()
+	case "n":
+		m.stepMatch(1)
+	case "N":
+		m.stepMatch(-1)
+	case "y":
+		m.yankPending = true
+		m.clamp()
 	case "down", "j":
 		if q := t.NextStop(p); q >= 0 {
 			m.move(q)
@@ -314,24 +433,112 @@ func (m Model) key(ev tea.KeyPressMsg) (Model, tea.Cmd) {
 	return m, nil
 }
 
-// stepBy moves the cursor d stops down (or up when negative).
+// stepBy moves the cursor d lines down (or up when negative).
 func (m *Model) stepBy(d int) {
-	p := m.pos()
-	for ; d > 0; d-- {
-		q := m.tree.NextStop(p)
-		if q < 0 {
-			break
-		}
-		p = q
+	m.move(min(max(m.pos()+d, 0), m.tree.Visible()-1))
+}
+
+// ---- yank ------------------------------------------------------------------------
+
+// finishYank completes a y: yy (or yv) copies the value, yp its path, yk its key,
+// yb the key and the value. Any other key cancels.
+func (m Model) finishYank(ev tea.KeyPressMsg) (Model, tea.Cmd) {
+	m.yankPending = false
+	m.clamp()
+	if m.tree == nil {
+		return m, nil
 	}
-	for ; d < 0; d++ {
-		q := m.tree.PrevStop(p)
-		if q < 0 {
-			break
-		}
-		p = q
+	t, i := m.tree, m.cur
+	var text, what string
+	switch ev.String() {
+	case "y", "v":
+		text, what = t.Value(i), "value"
+	case "p":
+		text, what = t.PathText(i), "path"
+	case "k":
+		text, what = t.KeyText(i), "key"
+	case "b":
+		text, what = t.KeyText(i)+": "+t.Value(i), "key and value"
+	default:
+		return m, nil
 	}
-	m.move(p)
+	return m, func() tea.Msg { return YankMsg{Text: text, What: what} }
+}
+
+// ---- search ----------------------------------------------------------------------
+
+// editSearch handles a key while the search box has the keyboard: typing finds as
+// you go, enter keeps the search and leaves the box, esc drops it and puts the
+// cursor back where it was.
+func (m Model) editSearch(ev tea.KeyPressMsg) Model {
+	switch m.in.Key(ev) {
+	case textedit.Accept:
+		m.searching = false
+		m.clamp()
+	case textedit.Cancel:
+		m.searching, m.query, m.matches = false, "", nil
+		m.cur = m.origin
+		m.snap()
+		m.clamp()
+		m.reveal()
+	case textedit.Leave:
+		m.searching = false
+		m.clamp()
+	case textedit.Edited:
+		m.query = m.in.Value()
+		m.matches = m.tree.Search(m.query)
+		m.cur = m.origin
+		if len(m.matches) > 0 {
+			m.goToMatch(m.firstMatchFrom(m.origin, true))
+		} else {
+			m.snap()
+			m.reveal()
+		}
+	}
+	return m
+}
+
+// firstMatchFrom is the index into matches of the first match at or after line
+// from (strictly after when inclusive is false), wrapping round to the first.
+func (m Model) firstMatchFrom(from int, inclusive bool) int {
+	i := sort.SearchInts(m.matches, from)
+	if !inclusive && i < len(m.matches) && m.matches[i] == from {
+		i++
+	}
+	if i >= len(m.matches) {
+		i = 0
+	}
+	return i
+}
+
+// stepMatch moves to the next (d = 1) or previous (d = -1) match, wrapping.
+func (m *Model) stepMatch(d int) {
+	if len(m.matches) == 0 {
+		return
+	}
+	var i int
+	if d > 0 {
+		i = m.firstMatchFrom(m.cur, false)
+	} else {
+		i = sort.SearchInts(m.matches, m.cur) - 1
+		if i < 0 {
+			i = len(m.matches) - 1
+		}
+	}
+	m.goToMatch(i)
+}
+
+// goToMatch puts the cursor on match i, unfolding whatever hides it.
+func (m *Model) goToMatch(i int) {
+	line := m.matches[i]
+	m.tree.Reveal(line)
+	m.cur = line
+	m.reveal()
+}
+
+func (m Model) isMatch(i int) bool {
+	k := sort.SearchInts(m.matches, i)
+	return k < len(m.matches) && m.matches[k] == i
 }
 
 // ---- mouse ---------------------------------------------------------------------
@@ -341,16 +548,19 @@ func (m Model) onClose(x, y int) bool {
 	return y == m.rect.Min.Y && x >= cx-1 && x <= cx+1 && m.rect.Dx() >= 8
 }
 
-// posAt is the visible position drawn at a screen point, or -1.
-func (m Model) posAt(x, y int) int {
+// lineAt is the display line drawn at a screen row, or -1 outside the body.
+func (m Model) lineAt(x, y int) int {
 	if m.tree == nil || x < m.rect.Min.X || x >= m.rect.Min.X+m.bodyW() {
 		return -1
 	}
-	p := m.top + y - m.rect.Min.Y - 1
-	if y < m.rect.Min.Y+1 || p < 0 || p >= m.tree.Visible() {
+	row := y - m.rect.Min.Y - 1
+	if row < 0 || row >= m.bodyH() {
 		return -1
 	}
-	return p
+	if l := m.top + row; l < m.total() {
+		return l
+	}
+	return -1
 }
 
 // barThumb is the scrollbar thumb's start and length within the body.
@@ -374,7 +584,7 @@ func (m Model) click(ev tea.MouseClickMsg) (Model, tea.Cmd) {
 	if m.onClose(ev.X, ev.Y) {
 		return m, func() tea.Msg { return CloseMsg{} }
 	}
-	if m.hasBar() && ev.X == m.rect.Max.X-1 && ev.Y > m.rect.Min.Y {
+	if m.hasBar() && ev.X == m.rect.Max.X-1 && ev.Y > m.rect.Min.Y && ev.Y < m.rect.Min.Y+1+m.bodyH() {
 		y := ev.Y - m.rect.Min.Y - 1
 		start, length := m.barThumb()
 		m.grab = y - start
@@ -385,14 +595,18 @@ func (m Model) click(ev tea.MouseClickMsg) (Model, tea.Cmd) {
 		m.dragTo(y)
 		return m, nil
 	}
-	p := m.posAt(ev.X, ev.Y)
+	l := m.lineAt(ev.X, ev.Y)
+	if l < 0 {
+		return m, nil
+	}
+	p, offset := m.posAtLine(l)
 	if p < 0 {
 		return m, nil
 	}
 	i := m.tree.At(p)
 	n := m.tree.Node(i)
 	m.cur = i
-	if n.Foldable() {
+	if n.Foldable() && offset == 0 {
 		cx := m.rect.Min.X + 1 + int(n.Depth)*2
 		if ev.X >= cx-1 && ev.X <= cx+1 { // the chevron
 			if n.Collapsed {
@@ -423,11 +637,93 @@ func clip(s string, w int) string {
 	return ansi.Truncate(oneLine.Replace(s), w, "…")
 }
 
-// line draws the line at visible position p, exactly w cells wide.
-func (m Model) line(p, w int) string {
-	n := m.tree.Node(m.tree.At(p))
+// geom is where the parts of a line sit in a pane w cells wide.
+type geom struct {
+	indent     int    // the line's left margin
+	key        string // the key as drawn (shortened to fit), without quotes
+	valueStart int    // the column the value starts at
+	contIndent int    // where a wrapped value's further lines start
+}
+
+func (m Model) geom(n jsontree.Node, w int) geom {
+	g := geom{indent: 1 + int(n.Depth)*2}
+	g.valueStart = g.indent + 2
+	if n.HasKey {
+		g.key = clip(n.Key, max(w-g.valueStart-6, 4))
+		g.valueStart += 2 + ansi.StringWidth(g.key) + 2 // "key":␠
+	}
+	g.contIndent = g.valueStart + 1 // under the first character inside the quote
+	if w-g.contIndent < minWrap {
+		g.contIndent = min(g.indent+4, max(w-minWrap, 0))
+	}
+	return g
+}
+
+// token is a string value as drawn, quotes included, on one line.
+func token(s string) string { return `"` + oneLine.Replace(s) + `"` }
+
+// isASCII reports whether s is plain printable ASCII.
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] >= 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// wrapToken cuts a drawn string into lines: the first c1 cells wide, the rest c2.
+func wrapToken(tok string, c1, c2 int) []string {
+	c1, c2 = max(c1, 1), max(c2, 1)
+	if isASCII(tok) {
+		var out []string
+		limit := c1
+		for len(tok) > limit {
+			out = append(out, tok[:limit])
+			tok, limit = tok[limit:], c2
+		}
+		return append(out, tok)
+	}
+	var out []string
+	var cur strings.Builder
+	used, limit := 0, c1
+	for rest := tok; rest != ""; {
+		cluster, cw := ansi.FirstGraphemeCluster(rest, ansi.GraphemeWidth)
+		rest = rest[len(cluster):]
+		if used+cw > limit && used > 0 {
+			out = append(out, cur.String())
+			cur.Reset()
+			used, limit = 0, c2
+		}
+		cur.WriteString(cluster)
+		used += cw
+	}
+	return append(out, cur.String())
+}
+
+// height is how many display lines a showing line takes in a pane w cells wide:
+// one, unless it is a string too long for its line.
+func (m Model) height(n jsontree.Node, w int) int {
+	if n.Kind != jsontree.String {
+		return 1
+	}
+	g := m.geom(n, w)
+	c1, c2 := w-g.valueStart, w-g.contIndent
+	if isASCII(n.Text) {
+		width := len(n.Text) + 2
+		if width <= c1 {
+			return 1
+		}
+		return 1 + (width-max(c1, 1)+max(c2, 1)-1)/max(c2, 1)
+	}
+	return len(wrapToken(token(n.Text), c1, c2))
+}
+
+// nodeLines draws a showing line as one or more display lines, each w cells wide.
+func (m Model) nodeLines(i, w int) []string {
+	n := m.tree.Node(i)
 	bg := bgPane
-	if m.tree.At(p) == m.cur {
+	if i == m.cur {
 		bg = bgCursor
 		if !m.focused {
 			bg = bgIdle
@@ -440,7 +736,14 @@ func (m Model) line(p, w int) string {
 		}
 		return s.Bold(bold)
 	}
-	indent := 1 + int(n.Depth)*2
+	hit := m.query != "" && m.isMatch(i)
+	pick := func(c any) (any, bool) {
+		if hit {
+			return matchFG, true
+		}
+		return c, false
+	}
+	g := m.geom(n, w)
 	var b strings.Builder
 	used := 0
 	put := func(text string, st lipgloss.Style) {
@@ -450,65 +753,84 @@ func (m Model) line(p, w int) string {
 		b.WriteString(st.Render(text))
 		used += ansi.StringWidth(text)
 	}
-	put(strings.Repeat(" ", indent), on(nil, false))
+	finish := func() string {
+		line := b.String()
+		if used > w {
+			line = ansi.Truncate(line, w, "")
+			used = w
+		}
+		out := line + on(nil, false).Render(strings.Repeat(" ", max(w-used, 0)))
+		b.Reset()
+		used = 0
+		return out
+	}
+	put(strings.Repeat(" ", g.indent), on(nil, false))
 
-	switch {
-	case n.Kind == jsontree.Close:
+	if n.Kind == jsontree.Close {
 		put("  ", on(nil, false))
 		if m.tree.Node(int(n.Parent)).Kind == jsontree.Array {
 			put("]", on(punctFG, false))
 		} else {
 			put("}", on(punctFG, false))
 		}
+		return []string{finish()}
+	}
+	switch {
+	case n.Foldable() && n.Collapsed:
+		put("▸ ", on(dimFG, false))
+	case n.Foldable():
+		put("▾ ", on(dimFG, false))
 	default:
+		put("  ", on(nil, false))
+	}
+	if n.HasKey {
+		fg, bold := pick(keyFG)
+		put(`"`+g.key+`"`, on(fg, bold))
+		put(": ", on(punctFG, false))
+	}
+	room := max(w-used, 1)
+	switch n.Kind {
+	case jsontree.Object, jsontree.Array:
+		open, shut, noun := "{", "}", "key"
+		if n.Kind == jsontree.Array {
+			open, shut, noun = "[", "]", "item"
+		}
 		switch {
-		case n.Foldable() && n.Collapsed:
-			put("▸ ", on(dimFG, false))
-		case n.Foldable():
-			put("▾ ", on(dimFG, false))
-		default:
-			put("  ", on(nil, false))
-		}
-		if n.HasKey {
-			put(`"`+clip(n.Key, max(w-used-6, 4))+`"`, on(keyFG, false))
-			put(": ", on(punctFG, false))
-		}
-		room := max(w-used, 1)
-		switch n.Kind {
-		case jsontree.Object, jsontree.Array:
-			open, shut, noun := "{", "}", "key"
-			if n.Kind == jsontree.Array {
-				open, shut, noun = "[", "]", "item"
+		case n.N == 0:
+			put(open+shut, on(punctFG, false))
+		case n.Collapsed:
+			put(open+"…"+shut, on(punctFG, false))
+			plural := ""
+			if n.N != 1 {
+				plural = "s"
 			}
-			switch {
-			case n.N == 0:
-				put(open+shut, on(punctFG, false))
-			case n.Collapsed:
-				put(open+"…"+shut, on(punctFG, false))
-				plural := ""
-				if n.N != 1 {
-					plural = "s"
-				}
-				put("  "+strconv.Itoa(int(n.N))+" "+noun+plural, on(dimFG, false))
-			default:
-				put(open, on(punctFG, false))
-			}
-		case jsontree.String:
-			put(`"`+clip(n.Text, max(room-2, 1))+`"`, on(stringFG, false))
-		case jsontree.Number:
-			put(clip(n.Text, room), on(numberFG, false))
-		case jsontree.Bool:
-			put(n.Text, on(boolFG, false))
+			put("  "+strconv.Itoa(int(n.N))+" "+noun+plural, on(dimFG, false))
 		default:
-			put("null", on(nullFG, false))
+			put(open, on(punctFG, false))
 		}
+	case jsontree.String:
+		fg, bold := pick(stringFG)
+		st := on(fg, bold)
+		pieces := wrapToken(token(n.Text), w-g.valueStart, w-g.contIndent)
+		put(pieces[0], st)
+		out := []string{finish()}
+		for _, piece := range pieces[1:] {
+			put(strings.Repeat(" ", g.contIndent), on(nil, false))
+			put(piece, st)
+			out = append(out, finish())
+		}
+		return out
+	case jsontree.Number:
+		fg, bold := pick(numberFG)
+		put(clip(n.Text, room), on(fg, bold))
+	case jsontree.Bool:
+		fg, bold := pick(boolFG)
+		put(n.Text, on(fg, bold))
+	default:
+		fg, bold := pick(nullFG)
+		put("null", on(fg, bold))
 	}
-	line := b.String()
-	if used > w {
-		line = ansi.Truncate(line, w, "")
-		used = w
-	}
-	return line + on(nil, false).Render(strings.Repeat(" ", max(w-used, 0)))
+	return []string{finish()}
 }
 
 // View draws the viewer: exactly its rectangle.
@@ -519,7 +841,7 @@ func (m Model) View() string {
 	}
 	lines := make([]string, h)
 	lines[0] = m.header(w)
-	bodyW := m.bodyW()
+	_, bodyW, bar := m.lines()
 	blank := lipgloss.NewStyle().Background(bgPane)
 	for y := 1; y < h; y++ {
 		lines[y] = blank.Render(strings.Repeat(" ", bodyW))
@@ -534,16 +856,26 @@ func (m Model) View() string {
 		}
 		return strings.Join(lines, "\n")
 	}
-	for y := 0; y < m.bodyH() && m.top+y < m.tree.Visible(); y++ {
-		lines[1+y] = m.line(m.top+y, bodyW)
+	// The body: showing lines from the one that owns the first display line.
+	bodyH := m.bodyH()
+	p, offset := m.posAtLine(m.top)
+	for y := 0; y < bodyH && p >= 0 && p < m.tree.Visible(); p++ {
+		for _, l := range m.nodeLines(m.tree.At(p), bodyW)[offset:] {
+			if y >= bodyH {
+				break
+			}
+			lines[1+y] = l
+			y++
+		}
+		offset = 0
 	}
-	if m.hasBar() {
+	if bar {
 		start, length := m.barThumb()
 		thumb := thumbSty
 		if m.dragging {
 			thumb = thumbDrag
 		}
-		for y := 0; y < m.bodyH(); y++ {
+		for y := 0; y < bodyH; y++ {
 			if y >= start && y < start+length {
 				lines[1+y] += thumb.Render(" ")
 			} else {
@@ -551,7 +883,46 @@ func (m Model) View() string {
 			}
 		}
 	}
+	if m.barShown() {
+		lines[h-1] = m.statusLine(w)
+	}
 	return strings.Join(lines, "\n")
+}
+
+// statusLine is the bottom line: the search box, the search in force, or the
+// prompt after y.
+func (m Model) statusLine(w int) string {
+	key := lipgloss.NewStyle().Foreground(lipgloss.Color("#5C8D99")).Background(theme.Chrome)
+	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("#4F7480")).Background(theme.Chrome)
+	var text string
+	switch {
+	case m.yankPending:
+		text = " copy:  y value   p path   k key   b key and value"
+	case m.searching:
+		text = " / " + m.in.Render() + m.counter()
+	default:
+		text = " /" + m.query + m.counter() + "   n next  N previous  esc clears"
+	}
+	text = ansi.Truncate(text, w, "…")
+	st := key
+	if m.yankPending || !m.searching {
+		st = dim
+	}
+	return st.Render(text) + barSty.Render(strings.Repeat(" ", max(w-ansi.StringWidth(text), 0)))
+}
+
+// counter is "  3/12" for the match the cursor is on, or says there is none.
+func (m Model) counter() string {
+	if m.query == "" {
+		return ""
+	}
+	if len(m.matches) == 0 {
+		return "  no match"
+	}
+	if k := sort.SearchInts(m.matches, m.cur); k < len(m.matches) && m.matches[k] == m.cur {
+		return "  " + strconv.Itoa(k+1) + "/" + strconv.Itoa(len(m.matches))
+	}
+	return "  " + strconv.Itoa(len(m.matches)) + " matches"
 }
 
 func (m Model) header(w int) string {

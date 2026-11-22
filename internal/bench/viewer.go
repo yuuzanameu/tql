@@ -3,6 +3,7 @@ package bench
 import (
 	"image"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -25,6 +26,8 @@ const (
 	minTableW  = 20 // the table never gets narrower than this beside the viewer
 	minViewerW = 12
 	defaultPct = 40 // the viewer's share of the content when first opened
+
+	doubleClick = 400 * time.Millisecond // two clicks on the divider closer than this reset its width
 )
 
 var (
@@ -48,6 +51,9 @@ func (t *Tab) viewerWidth() int {
 	}
 	return min(max(w, minViewerW), total-minTableW-1)
 }
+
+// SetClock replaces the clock used to tell double clicks (for tests).
+func (t *Tab) SetClock(now func() time.Time) { t.now = now }
 
 // ViewerOpen reports whether the user has the viewer open.
 func (t *Tab) ViewerOpen() bool { return t.viewerOpen }
@@ -177,6 +183,13 @@ func (t *Tab) viewerMouse(msg tea.MouseMsg) (tea.Cmd, bool) {
 	case tea.MouseClickMsg:
 		switch {
 		case ev.Button == tea.MouseLeft && in(t.divR):
+			if now := t.now(); now.Sub(t.lastDivClick) < doubleClick {
+				// A double click on the divider puts the viewer back to its default width.
+				t.viewerW, t.dragDiv, t.lastDivClick = 0, false, time.Time{}
+				return nil, true
+			} else {
+				t.lastDivClick = now
+			}
 			t.dragDiv = true
 			return nil, true
 		case in(t.viewR):

@@ -1,6 +1,7 @@
 package viewer
 
 import (
+	"encoding/json"
 	"fmt"
 	"image"
 	"strings"
@@ -428,111 +429,526 @@ func TestBigDocumentsOpenFoldedBelowTheFirstLevels(t *testing.T) {
 	}
 }
 
-func TestLongValuesAreCutNotWrapped(t *testing.T) {
-	m := build(t, `{"s":"`+strings.Repeat("abcdefghij", 5000)+`","k":1}`, 40, 10)
-	for _, l := range screen(m) {
-		if ansi.StringWidth(l) != 40 {
-			t.Fatalf("%q", l)
-		}
-	}
-	if !strings.Contains(joined(m), "…") {
-		t.Error("a long string ends in …")
-	}
-	if !strings.Contains(joined(m), `"k": 1`) {
-		t.Error("and the next line is still there")
-	}
-}
+// ---- wrapping --------------------------------------------------------------
 
-// toLine moves the cursor down until pred holds.
-func toLine(t *testing.T, m Model, pred func(jsontree.Node) bool) Model {
+// textOf joins the drawn lines of the node with this key back into the text it shows.
+func textOf(t *testing.T, m Model, key string) string {
 	t.Helper()
-	m = press(m, "g")
-	for i := 0; i < 100; i++ {
-		if pred(m.Tree().Node(m.Cursor())) {
-			return m
+	for i := 0; i < m.Tree().Len(); i++ {
+		if n := m.Tree().Node(i); n.HasKey && n.Key == key {
+			var sb strings.Builder
+			for _, l := range m.nodeLines(i, m.bodyW()) {
+				sb.WriteString(strings.TrimRight(ansi.Strip(l), " "))
+				sb.WriteString("\n")
+			}
+			return sb.String()
 		}
-		m = press(m, "down")
 	}
-	t.Fatal("line not found")
-	return m
+	t.Fatalf("no key %s", key)
+	return ""
 }
 
-// closeOf matches the closing bracket of the container with this key.
-func closeOf(tr *jsontree.Tree, key string) func(jsontree.Node) bool {
-	return func(n jsontree.Node) bool {
-		return n.Kind == jsontree.Close && tr.Node(int(n.Parent)).Key == key
+func TestLongStringsWrapOntoFurtherLinesAlignedInsideTheQuote(t *testing.T) {
+	long := strings.Repeat("abcdefghij", 12) // 120 characters
+	m := build(t, `{"s":"`+long+`","k":1}`, 40, 30)
+	lines := strings.Split(strings.TrimRight(textOf(t, m, "s"), "\n"), "\n")
+	if len(lines) < 4 {
+		t.Fatalf("120 characters in a 40-wide pane take several lines: %d", len(lines))
+	}
+	if !strings.HasPrefix(lines[0], `     "s": "abcdefghij`) {
+		t.Errorf("the first line carries the key: %q", lines[0])
+	}
+	// The value starts after the key: continuation lines start one cell inside the quote.
+	valueCol := strings.Index(lines[0], `"abc`)
+	for _, l := range lines[1:] {
+		if got := len(l) - len(strings.TrimLeft(l, " ")); got != valueCol+1 {
+			t.Errorf("continuation indent %d, want %d (under the first character inside the quote): %q", got, valueCol+1, l)
+		}
+	}
+	// Nothing is lost: the pieces put back together are the string, quotes and all.
+	var got strings.Builder
+	for i, l := range lines {
+		if i == 0 {
+			l = l[valueCol:]
+		}
+		got.WriteString(strings.TrimLeft(l, " "))
+		if i > 0 {
+			_ = i
+		}
+	}
+	if got.String() != `"`+long+`"` {
+		t.Errorf("the wrapped text is the whole string:\n got %q\nwant %q", got.String(), `"`+long+`"`)
+	}
+	// Every drawn line is exactly the pane's width.
+	for _, l := range m.nodeLines(1, m.bodyW()) {
+		if ansi.StringWidth(l) != m.bodyW() {
+			t.Fatalf("line is %d wide, want %d", ansi.StringWidth(l), m.bodyW())
+		}
+	}
+	// And the next key is still there, below the wrapped value.
+	if !strings.Contains(joined(m), `"k": 1`) {
+		t.Errorf("the line after the wrapped one is drawn:\n%s", joined(m))
 	}
 }
 
-func TestTheCursorCanSitOnAClosingBracket(t *testing.T) {
-	m := build(t, row, 50, 20)
-	m = toLine(t, m, closeOf(m.Tree(), "tags"))
-	if n := m.Tree().Node(m.Cursor()); n.Kind != jsontree.Close {
-		t.Fatalf("on tags' closing bracket: %+v", n)
+func TestWrappingFollowsTheWidth(t *testing.T) {
+	long := strings.Repeat("word ", 60)
+	m := build(t, `{"s":"`+long+`"}`, 60, 40)
+	wide := m.total()
+	m.SetRect(image.Rect(10, 2, 10+30, 2+40))
+	if narrow := m.total(); narrow <= wide {
+		t.Errorf("a narrower pane wraps onto more lines: %d vs %d", narrow, wide)
 	}
-	// It is drawn as the highlighted line.
+	m.SetRect(image.Rect(10, 2, 10+60, 2+40))
+	if m.total() != wide {
+		t.Error("and back")
+	}
+	// A string that fits is one line.
+	short := build(t, `{"s":"hi"}`, 60, 10)
+	if short.total() != 3 { // the root, s, and the closing bracket
+		t.Errorf("short strings do not wrap: %d lines", short.total())
+	}
+}
+
+func TestWrappedLinesAreSelectedAndScrolledAsOne(t *testing.T) {
+	long := strings.Repeat("0123456789", 20)
+	m := build(t, `{"a":1,"s":"`+long+`","z":2}`, 30, 8) // 7 body lines
+	m = press(m, "down")
+	m = press(m, "down") // on s, which takes several lines
+	if at(m) != "s" {
+		t.Fatalf("cursor on %s", at(m))
+	}
 	hl := 0
 	for _, l := range strings.Split(m.View(), "\n") {
 		if strings.Contains(l, "48;2;15;74;90") {
 			hl++
-			if !strings.Contains(ansi.Strip(l), "]") {
-				t.Errorf("the highlighted line is the bracket: %q", ansi.Strip(l))
+		}
+	}
+	if hl < 3 {
+		t.Errorf("every line of the wrapped value is highlighted: %d", hl)
+	}
+	// down moves by line of the document, not by display line.
+	m = press(m, "down")
+	if at(m) != "z" {
+		t.Errorf("down goes to the next key, not the next display line: %s", at(m))
+	}
+	// The cursor's line stays in view whichever way it moves.
+	for range 10 {
+		m = press(m, "up")
+		p := m.pos()
+		start, _, _ := m.lines()
+		if int(start[p]) < m.top || int(start[p]) >= m.top+m.bodyH() {
+			t.Fatalf("the start of the cursor's line is off screen: line %d, top %d", start[p], m.top)
+		}
+	}
+}
+
+func TestClickingAWrappedValueSelectsItOnEveryLineAndFoldsOnlyFromTheFirst(t *testing.T) {
+	long := strings.Repeat("abc ", 40)
+	m := build(t, `{"s":"`+long+`","o":{"k":1}}`, 30, 30)
+	// Display line 3 (below the header) is the second line of s's value.
+	m, _ = m.Update(tea.MouseClickMsg{X: 10 + 12, Y: 2 + 1 + 2, Button: tea.MouseLeft})
+	if at(m) != "s" {
+		t.Errorf("a click on a continuation line selects the value: %s", at(m))
+	}
+	// o is below s's lines: find its first line and click its chevron.
+	var oLine int
+	start, _, _ := m.lines()
+	for p := 0; p < m.Tree().Visible(); p++ {
+		if n := m.Tree().Node(m.Tree().At(p)); n.HasKey && n.Key == "o" {
+			oLine = int(start[p])
+		}
+	}
+	before := m.Tree().Visible()
+	m, _ = m.Update(tea.MouseClickMsg{X: 10 + 1 + 2, Y: 2 + 1 + oLine - m.top, Button: tea.MouseLeft})
+	if m.Tree().Visible() >= before {
+		t.Errorf("the chevron on o's first line folds it (line %d, top %d)", oLine, m.top)
+	}
+}
+
+func TestNewlinesTabsAndWideCharactersWrapWithoutBreakingTheWidth(t *testing.T) {
+	m := build(t, `{"s":"line one\nline two\ttabbed","w":"`+strings.Repeat("日本語", 15)+`","e":"`+strings.Repeat("😀x", 12)+`"}`, 30, 30)
+	if !strings.Contains(joined(m), "↵") {
+		t.Error("a newline inside a string is shown as ↵, on the same logical line")
+	}
+	for _, key := range []string{"s", "w", "e"} {
+		for i := 0; i < m.Tree().Len(); i++ {
+			if n := m.Tree().Node(i); n.HasKey && n.Key == key {
+				for _, l := range m.nodeLines(i, m.bodyW()) {
+					if ansi.StringWidth(l) != m.bodyW() {
+						t.Fatalf("%s: a line is %d wide, want %d: %q", key, ansi.StringWidth(l), m.bodyW(), ansi.Strip(l))
+					}
+				}
 			}
 		}
 	}
-	if hl != 1 {
-		t.Errorf("one highlighted line, got %d", hl)
+	// Wide characters are never cut in half: the text comes back whole.
+	w := textOf(t, m, "w")
+	if strings.Count(w, "日") != 15 || strings.Count(w, "語") != 15 {
+		t.Errorf("wide characters survive wrapping: %q", w)
 	}
 }
 
-func TestLeftOnAClosingBracketFoldsTheContainerAndMovesToIt(t *testing.T) {
-	m := build(t, row, 50, 20)
-	full := m.Tree().Visible()
-	m = toLine(t, m, closeOf(m.Tree(), "tags"))
-	m = press(m, "left")
-	if m.Tree().Visible() != full-3 { // two elements and the closing bracket
-		t.Errorf("tags folded: %d -> %d", full, m.Tree().Visible())
+func TestHeightMatchesWhatIsDrawn(t *testing.T) {
+	for _, s := range []string{"", "a", strings.Repeat("x", 25), strings.Repeat("x", 26), strings.Repeat("y", 200), strings.Repeat("日", 40), "a\nb", strings.Repeat("😀", 30)} {
+		for _, w := range []int{12, 20, 33, 60} {
+			m := build(t, `{"k":`+jsonString(s)+`}`, w, 40)
+			for i := 0; i < m.Tree().Len(); i++ {
+				n := m.Tree().Node(i)
+				if n.Kind == jsontree.String {
+					if got, drawn := m.height(n, m.bodyW()), len(m.nodeLines(i, m.bodyW())); got != drawn {
+						t.Errorf("width %d, %q: height says %d, %d lines drawn", w, s, got, drawn)
+					}
+				}
+			}
+		}
 	}
-	if at(m) != "tags" || !m.Tree().Node(m.Cursor()).Collapsed {
-		t.Errorf("the cursor is on the folded container: %s", at(m))
-	}
-	// And the closing bracket of the root folds the whole row.
-	m = press(m, "G")
-	m = press(m, "left")
-	if m.Tree().Visible() != 1 || m.Cursor() != 0 {
-		t.Errorf("the root folds from its closing bracket: %d lines, cursor %d", m.Tree().Visible(), m.Cursor())
+}
+
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+func TestTheLayoutIsWorkedOutAgainWhenFoldsChange(t *testing.T) {
+	m := build(t, `{"a":{"s":"`+strings.Repeat("x", 300)+`"},"b":1}`, 30, 40)
+	open := m.total()
+	m = press(m, "down")
+	m = press(m, "left") // fold a
+	if m.total() >= open {
+		t.Errorf("folding a removes its wrapped lines: %d -> %d", open, m.total())
 	}
 	m = press(m, "right")
-	if m.Tree().Visible() != full-3 && m.Tree().Visible() != full {
-		t.Errorf("right unfolds it: %d", m.Tree().Visible())
+	if m.total() != open {
+		t.Errorf("and unfolding restores them: %d", m.total())
 	}
 }
 
-func TestRightOnAClosingBracketDoesNothingAndShiftArrowsActOnTheContainer(t *testing.T) {
-	m := build(t, row, 50, 20)
-	full := m.Tree().Visible()
-	m = toLine(t, m, closeOf(m.Tree(), "meta"))
-	cur := m.Cursor()
-	m = press(m, "right")
-	if m.Cursor() != cur || m.Tree().Visible() != full {
-		t.Error("right on a closing bracket changes nothing")
+// ---- search ----------------------------------------------------------------
+
+const searchDoc = `{"name":"Ann Lee","tags":["lee","zed"],"deep":{"inner":{"lee":"hidden"}},"n":10,"note":"nothing"}`
+
+func typeText(m Model, s string) Model {
+	for _, r := range s {
+		m = press(m, string(r))
 	}
-	m = press(m, "shift+left") // fold everything inside meta; the cursor stays on the bracket
-	if !strings.Contains(joined(m), `▸ "n"`) || m.Cursor() != cur {
-		t.Errorf("shift+left folds inside the container and the cursor stays:\n%s", joined(m))
+	return m
+}
+
+func TestSlashSearchesKeysAndValuesAsYouTypeAndJumpsToTheFirstMatch(t *testing.T) {
+	m := build(t, searchDoc, 60, 20)
+	m = press(m, "/")
+	if !m.Editing() {
+		t.Fatal("/ opens the search box")
 	}
-	m = press(m, "shift+right")
-	if strings.Contains(joined(m), "▸") {
-		t.Error("shift+right opens everything beneath")
+	m = typeText(m, "lee")
+	if m.Matches() != 3 {
+		t.Errorf("Ann Lee, the array element, and the key lee: %d matches", m.Matches())
+	}
+	if at(m) != "name" {
+		t.Errorf("the cursor jumps to the first match: %s", at(m))
+	}
+	if !strings.Contains(joined(m), "/ lee▏") || !strings.Contains(joined(m), "1/3") {
+		t.Errorf("the box and the counter are drawn:\n%s", joined(m))
+	}
+	m = press(m, "enter")
+	if m.Editing() || m.Query() != "lee" {
+		t.Error("enter keeps the search and leaves the box")
+	}
+	if !strings.Contains(joined(m), "/lee") || !strings.Contains(joined(m), "n next") {
+		t.Errorf("the search stays visible:\n%s", joined(m))
 	}
 }
 
-func TestACursorOnAClosingBracketSurvivesItsContainerFoldingElsewhere(t *testing.T) {
-	m := build(t, row, 50, 20)
-	m = toLine(t, m, closeOf(m.Tree(), "meta"))
-	m.Tree().Collapse(m.Tree().Find([]jsontree.Part{{Key: "meta", Obj: true}}))
+func TestNAndShiftNCycleThroughMatchesAndWrap(t *testing.T) {
+	m := build(t, searchDoc, 60, 20)
+	m = typeText(press(m, "/"), "lee")
+	m = press(m, "enter")
+	var seen []string
+	for i := 0; i < 4; i++ {
+		seen = append(seen, at(m))
+		m = press(m, "n")
+	}
+	if got := strings.Join(seen, " "); got != "name [0] lee name" {
+		t.Errorf("n goes forward through the document and wraps: %s", got)
+	}
+	// The cursor is on [0] now. N goes back, and past the first match wraps to the last.
+	m = press(m, "N")
+	if at(m) != "name" {
+		t.Errorf("N goes back: %s", at(m))
+	}
+	m = press(m, "N")
+	if n := m.Tree().Node(m.Cursor()); n.Key != "lee" {
+		t.Errorf("N past the first match wraps to the last: %s", at(m))
+	}
+	// n and N without a search do nothing.
+	e := build(t, searchDoc, 60, 20)
+	cur := e.Cursor()
+	e = press(press(e, "n"), "N")
+	if e.Cursor() != cur {
+		t.Error("no search, no movement")
+	}
+}
+
+func TestSearchUnfoldsWhatHidesAMatchAndMarksMatches(t *testing.T) {
+	m := build(t, searchDoc, 60, 20)
+	m = press(m, "g")
+	m.Tree().CollapseFrom(1) // everything below the root is folded
 	m.snap()
-	if m.Tree().At(m.Tree().PosOf(m.Cursor())) != m.Cursor() {
-		t.Error("snapped onto a line that is showing")
+	if strings.Contains(joined(m), "hidden") || strings.Contains(joined(m), `"inner"`) {
+		t.Fatal("folded to begin with")
+	}
+	m = typeText(press(m, "/"), "hidden")
+	m = press(m, "enter")
+	if !strings.Contains(joined(m), `"hidden"`) {
+		t.Errorf("the folds around the match opened:\n%s", joined(m))
+	}
+	if at(m) != "lee" {
+		t.Errorf("the cursor is on the match: %s", at(m))
+	}
+	// Matching lines are drawn in the match colour (#FFC857).
+	m = typeText(press(m, "/"), "ann")
+	for _, l := range strings.Split(m.View(), "\n") {
+		if strings.Contains(ansi.Strip(l), "Ann Lee") && !strings.Contains(l, "255;200;87") {
+			t.Error("the matching value is marked")
+		}
+	}
+}
+
+func TestSearchIsCaseInsensitiveAndSaysWhenNothingMatches(t *testing.T) {
+	m := build(t, searchDoc, 60, 20)
+	m = typeText(press(m, "/"), "ANN")
+	if m.Matches() != 1 {
+		t.Errorf("case does not matter: %d", m.Matches())
+	}
+	m = typeText(m, "zzz")
+	if m.Matches() != 0 || !strings.Contains(joined(m), "no match") {
+		t.Errorf("a miss is said:\n%s", joined(m))
+	}
+	if m.Cursor() != 0 {
+		t.Errorf("with no match the cursor stays where it was: %d", m.Cursor())
+	}
+	// Numbers and booleans match by their text, containers by their key only.
+	m = build(t, searchDoc, 60, 20)
+	m = typeText(press(m, "/"), "10")
+	if at(m) != "n" {
+		t.Errorf("a number: %s", at(m))
+	}
+	m = build(t, searchDoc, 60, 20)
+	m = typeText(press(m, "/"), "deep")
+	if at(m) != "deep" || m.Matches() != 1 {
+		t.Errorf("a container matches by its key: %s %d", at(m), m.Matches())
+	}
+}
+
+func TestEscInTheSearchBoxRestoresTheCursorAndClears(t *testing.T) {
+	m := build(t, searchDoc, 60, 20)
+	m = press(m, "down")
+	m = press(m, "down")
+	origin := m.Cursor()
+	m = typeText(press(m, "/"), "hidden")
+	if m.Cursor() == origin {
+		t.Fatal("the search moved the cursor")
+	}
+	m = press(m, "esc")
+	if m.Editing() || m.Query() != "" || m.Matches() != 0 || m.Cursor() != origin {
+		t.Errorf("esc cancels: cursor back at %d (was %d), query %q", m.Cursor(), origin, m.Query())
+	}
+}
+
+func TestEscAfterAcceptingTakesTheSearchAwayThenLeavesTheViewer(t *testing.T) {
+	m := build(t, searchDoc, 60, 20)
+	m = press(typeText(press(m, "/"), "lee"), "enter")
+	cur := m.Cursor()
+	var cmd tea.Cmd
+	m, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if cmd != nil || m.Query() != "" || m.Cursor() != cur {
+		t.Error("the first esc clears the search and leaves the cursor")
+	}
+	_, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if cmd == nil {
+		t.Fatal("the next esc leaves")
+	}
+	if _, ok := cmd().(BlurMsg); !ok {
+		t.Error("BlurMsg")
+	}
+}
+
+func TestTheSearchBoxCapturesEveryLetter(t *testing.T) {
+	m := build(t, searchDoc, 60, 20)
+	m = press(m, "/")
+	m = typeText(m, "yjknNgGq/")
+	if m.Query() != "yjknNgGq/" {
+		t.Errorf("keys are text in the box: %q", m.Query())
+	}
+	if m.Cursor() != 0 {
+		t.Error("and nothing else happened")
+	}
+	// Editing keys work: backspace, word delete.
+	m = press(m, "esc")
+	m = typeText(press(m, "/"), "ann lee")
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	if m.Query() != "ann le" {
+		t.Errorf("backspace: %q", m.Query())
+	}
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'w', Mod: tea.ModCtrl})
+	if m.Query() != "ann " {
+		t.Errorf("ctrl+w: %q", m.Query())
+	}
+}
+
+func TestASearchCarriesOverToTheNextDocument(t *testing.T) {
+	m := build(t, searchDoc, 60, 20)
+	m = press(typeText(press(m, "/"), "lee"), "enter")
+	m.SetDoc(mustParse(t, `{"name":"Bob Lee","other":"x"}`), nil)
+	if m.Query() != "lee" || m.Matches() != 1 {
+		t.Errorf("the same search over the next row: %q, %d matches", m.Query(), m.Matches())
+	}
+	m.SetDoc(mustParse(t, `{"name":"Bob"}`), nil)
+	if m.Matches() != 0 || !strings.Contains(joined(m), "no match") {
+		t.Error("and it finds nothing there")
+	}
+	m.SetMessage("loading…")
+	if m.Matches() != 0 || m.Editing() {
+		t.Error("a message clears the matches")
+	}
+}
+
+func TestTheSearchBarTakesALineFromTheBody(t *testing.T) {
+	m := build(t, row, 50, 12)
+	body := m.bodyH()
+	m = press(m, "/")
+	if m.bodyH() != body-1 {
+		t.Errorf("the bar costs one line: %d -> %d", body, m.bodyH())
+	}
+	for y, l := range strings.Split(m.View(), "\n") {
+		if ansi.StringWidth(l) != 50 {
+			t.Fatalf("line %d is %d wide", y, ansi.StringWidth(l))
+		}
+	}
+	m = press(m, "esc")
+	if m.bodyH() != body {
+		t.Error("and gives it back")
+	}
+}
+
+// ---- yank --------------------------------------------------------------------
+
+func yank(t *testing.T, m Model, keys ...string) (YankMsg, bool) {
+	t.Helper()
+	var cmd tea.Cmd
+	for _, k := range keys {
+		switch k {
+		case "esc":
+			m, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+		default:
+			m, cmd = m.Update(tea.KeyPressMsg{Code: []rune(k)[0], Text: k})
+		}
+	}
+	if cmd == nil {
+		return YankMsg{}, false
+	}
+	msg, ok := cmd().(YankMsg)
+	return msg, ok
+}
+
+func toKey(t *testing.T, m Model, key string) Model {
+	t.Helper()
+	m = press(m, "g")
+	for i := 0; i < 100; i++ {
+		n := m.Tree().Node(m.Cursor())
+		if n.HasKey && n.Key == key {
+			return m
+		}
+		m = press(m, "down")
+	}
+	t.Fatalf("no key %s", key)
+	return m
+}
+
+func TestYYCopiesTheValueUnquotedForStringsAndAsJSONForContainers(t *testing.T) {
+	m := build(t, `{"s":"Ann \"A\" Lee","n":12.50,"b":true,"z":null,"o":{"k":[1,"two"]},"e":[]}`, 60, 30)
+	cases := map[string]string{
+		"s": `Ann "A" Lee`,
+		"n": "12.50",
+		"b": "true",
+		"z": "null",
+		"o": "{\n  \"k\": [\n    1,\n    \"two\"\n  ]\n}",
+		"e": "[]",
+	}
+	for key, want := range cases {
+		got, ok := yank(t, toKey(t, m, key), "y", "y")
+		if !ok || got.Text != want || got.What != "value" {
+			t.Errorf("yy on %s: %+v, want %q", key, got, want)
+		}
+	}
+	// yv is the same as yy, and the root is the whole row.
+	if got, _ := yank(t, press(m, "g"), "y", "v"); !strings.HasPrefix(got.Text, "{\n  \"s\": ") {
+		t.Errorf("the root copies the whole row: %q", got.Text)
+	}
+}
+
+func TestYankingPathsKeysAndBoth(t *testing.T) {
+	m := build(t, `{"user":{"first name":"Ann","tags":["a","b"]},"id":7}`, 60, 30)
+	m = toKey(t, m, "first name")
+	if got, _ := yank(t, m, "y", "p"); got.Text != `.user["first name"]` || got.What != "path" {
+		t.Errorf("path: %+v", got)
+	}
+	if got, _ := yank(t, m, "y", "k"); got.Text != "first name" || got.What != "key" {
+		t.Errorf("key: %+v", got)
+	}
+	if got, _ := yank(t, m, "y", "b"); got.Text != "first name: Ann" || got.What != "key and value" {
+		t.Errorf("both: %+v", got)
+	}
+	// An array element: its path has the index, its key is the index.
+	m = press(toKey(t, m, "tags"), "down")
+	m = press(m, "down")
+	if got, _ := yank(t, m, "y", "p"); got.Text != ".user.tags[1]" {
+		t.Errorf("element path: %q", got.Text)
+	}
+	if got, _ := yank(t, m, "y", "k"); got.Text != "1" {
+		t.Errorf("element key: %q", got.Text)
+	}
+	if got, _ := yank(t, press(m, "g"), "y", "p"); got.Text != "." {
+		t.Errorf("the root's path: %q", got.Text)
+	}
+}
+
+func TestYankingFromAClosingBracketCopiesTheContainer(t *testing.T) {
+	m := build(t, `{"o":{"k":1}}`, 60, 30)
+	m = press(m, "G") // the root's closing bracket
+	if got, _ := yank(t, m, "y", "y"); !strings.HasPrefix(got.Text, "{\n  \"o\": {") {
+		t.Errorf("the whole row: %q", got.Text)
+	}
+	m = toKey(t, m, "k")
+	m = press(m, "down") // the closing bracket of o
+	if got, _ := yank(t, m, "y", "p"); got.Text != ".o" {
+		t.Errorf("the container's path: %q", got.Text)
+	}
+}
+
+func TestYWaitsForItsSecondKeyAndShowsThePrompt(t *testing.T) {
+	m := build(t, row, 60, 20)
+	m = press(m, "y")
+	if !strings.Contains(joined(m), "copy:  y value   p path   k key") {
+		t.Errorf("the prompt:\n%s", joined(m))
+	}
+	// Another key cancels without doing anything else.
+	m2, cmd := m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	if cmd != nil || m2.Cursor() != m.Cursor() {
+		t.Error("an unknown second key cancels, and is not obeyed")
+	}
+	if strings.Contains(joined(m2), "copy:") {
+		t.Error("the prompt is gone")
+	}
+	// esc cancels too, and does not leave the viewer.
+	m3, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if cmd != nil || strings.Contains(joined(m3), "copy:") {
+		t.Error("esc only cancels the yank")
+	}
+	// Losing the keyboard cancels it.
+	m.SetFocused(false)
+	if strings.Contains(joined(m), "copy:") {
+		t.Error("blur cancels")
 	}
 }

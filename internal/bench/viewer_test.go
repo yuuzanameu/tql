@@ -5,6 +5,7 @@ import (
 	"image"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -132,7 +133,7 @@ func TestTheKeyboardGoesToTheViewerWhenFocusedAndBlurBringsItBack(t *testing.T) 
 		t.Error("j is the viewer's while it has the keyboard")
 	}
 	// Table-only keys do not leak: a selection is not started, no filter box opens.
-	for _, k := range []string{"v", "V", "/", "y", "n", "s"} {
+	for _, k := range []string{"v", "V", "n", "s"} {
 		m = keyStr(m, k)
 	}
 	if tab.Table().Selecting() || m.Editing() {
@@ -392,4 +393,118 @@ func TestEveryLineIsExactlyTheBenchWidthWithTheViewerOpen(t *testing.T) {
 		}
 	}
 	_ = fmt.Sprint
+}
+
+// ---- search, yank and the divider ----------------------------------------------
+
+func TestTheViewerSearchBoxCapturesTheKeyboard(t *testing.T) {
+	m, tab := withViewer(t)
+	m.FocusViewer()
+	if m.Editing() {
+		t.Fatal("not until / is pressed")
+	}
+	m = keyStr(m, "/")
+	if !m.Editing() || !tab.Editing() {
+		t.Fatal("the bench reports the viewer's search box as capturing keys, so the shell leaves q and ? alone")
+	}
+	m = typeInto(m, "ann")
+	if tab.Viewer().Query() != "ann" || tab.Viewer().Matches() == 0 {
+		t.Errorf("searched %q (%d matches)", tab.Viewer().Query(), tab.Viewer().Matches())
+	}
+	m = special(m, tea.KeyEnter)
+	if m.Editing() {
+		t.Error("enter leaves the box")
+	}
+	// Moving the table's row re-runs the search on the next row, and blurring the
+	// viewer in the middle of typing drops the box.
+	m = keyStr(m, "/")
+	m.SetFocused(false)
+	if m.Editing() {
+		t.Error("an unfocused viewer is not capturing keys")
+	}
+}
+
+func clipOf(t *testing.T, cmd tea.Cmd) string {
+	t.Helper()
+	if cmd == nil {
+		t.Fatal("no command")
+	}
+	return clip(t, cmd)
+}
+
+func TestYankingFromTheViewerPutsTheTextOnTheClipboardAndSaysSo(t *testing.T) {
+	m, tab := withViewer(t)
+	m.FocusViewer()
+	var cmd tea.Cmd
+	for _, k := range []string{"j", "j", "y", "p"} { // root -> id -> name, then yp
+		m, cmd = m.Update(tea.KeyPressMsg{Code: []rune(k)[0], Text: k})
+	}
+	msg := cmd()
+	got, ok := msg.(viewer.YankMsg)
+	if !ok || got.Text != ".name" || got.What != "path" {
+		t.Fatalf("yp on name: %#v", msg)
+	}
+	// The Tab turns it into a clipboard command and a footer message.
+	cmd = tab.Update(got, true)
+	if text := clipOf(t, cmd); text != ".name" {
+		t.Errorf("clipboard %q", text)
+	}
+	if !strings.Contains(footerText(m), "copied path") {
+		t.Errorf("the footer says what was copied: %q", footerText(m))
+	}
+	// Through the bench the message reaches the active tab only.
+	other := NewTab("other", fake.New(5), 100)
+	m.AddTab(other)
+	m = pump(m, other.Init())
+	m.Activate(0)
+	before := other.status
+	m, cmd = m.Update(viewer.YankMsg{Text: "x", What: "value"})
+	if other.status != before || !strings.Contains(tab.status, "copied value") {
+		t.Errorf("the copy message went to the wrong tab: %q / %q", tab.status, other.status)
+	}
+	_ = cmd
+}
+
+func TestDoubleClickingTheDividerResetsTheViewerWidth(t *testing.T) {
+	m, tab := withViewer(t)
+	now := time.Unix(1000, 0)
+	tab.SetClock(func() time.Time { return now })
+	def := tab.ViewerRect().Dx()
+	dv := tab.DividerRect()
+	// Drag it somewhere else first.
+	m = send(m, tea.MouseClickMsg{X: dv.Min.X, Y: 5, Button: tea.MouseLeft})
+	m = send(m, tea.MouseMotionMsg{X: 70, Y: 5, Button: tea.MouseLeft})
+	m = send(m, tea.MouseReleaseMsg{X: 70, Y: 5})
+	if tab.ViewerRect().Dx() == def {
+		t.Fatal("it moved")
+	}
+	// Two clicks close together reset it.
+	dv = tab.DividerRect()
+	now = now.Add(2 * time.Second)
+	m = send(m, tea.MouseClickMsg{X: dv.Min.X, Y: 5, Button: tea.MouseLeft})
+	m = send(m, tea.MouseReleaseMsg{X: dv.Min.X, Y: 5})
+	now = now.Add(100 * time.Millisecond)
+	m = send(m, tea.MouseClickMsg{X: dv.Min.X, Y: 5, Button: tea.MouseLeft})
+	if tab.ViewerRect().Dx() != def {
+		t.Errorf("double click: viewer %d wide, default %d", tab.ViewerRect().Dx(), def)
+	}
+	// A double click does not start a drag afterwards.
+	m = send(m, tea.MouseMotionMsg{X: 50, Y: 5, Button: tea.MouseLeft})
+	if tab.ViewerRect().Dx() != def {
+		t.Error("the second click of a double click is not the start of a drag")
+	}
+	m = send(m, tea.MouseReleaseMsg{X: 50, Y: 5})
+	// Two slow clicks are two drags, not a reset.
+	dv = tab.DividerRect()
+	m = send(m, tea.MouseClickMsg{X: dv.Min.X, Y: 5, Button: tea.MouseLeft})
+	m = send(m, tea.MouseMotionMsg{X: 80, Y: 5, Button: tea.MouseLeft})
+	m = send(m, tea.MouseReleaseMsg{X: 80, Y: 5})
+	moved := tab.ViewerRect().Dx()
+	now = now.Add(time.Second)
+	dv = tab.DividerRect()
+	m = send(m, tea.MouseClickMsg{X: dv.Min.X, Y: 5, Button: tea.MouseLeft})
+	if tab.ViewerRect().Dx() != moved {
+		t.Error("slow clicks do not reset")
+	}
+	_ = m
 }

@@ -707,3 +707,74 @@ func TestFoldingFromTheClosingBracketThroughTheShell(t *testing.T) {
 		t.Error("and right on the folded root opens it again")
 	}
 }
+
+func TestSearchingTheViewerFromTheShell(t *testing.T) {
+	h := multi(t, 150, 30, jsonRows(t)...)
+	h.press('o', tea.ModCtrl) // the viewer has the keyboard
+	h.key("/")
+	if !h.m.Bench().Editing() {
+		t.Fatal("/ in the viewer opens its search box")
+	}
+	// q, ?, the chord keys and ctrl+b are text now.
+	for _, k := range []string{"q", "?", "]", "b"} {
+		h.key(k)
+	}
+	if h.quit || h.m.HelpOpen() {
+		t.Fatal("nothing but esc and enter escape the box")
+	}
+	if got := h.m.Bench().Tab().Viewer().Query(); got != "q?]b" {
+		t.Errorf("typed %q", got)
+	}
+	h.key("esc") // cancels the search
+	h.key("/")
+	h.typeText("bob") // there is no "bob" in row 1
+	h.wantText("no match")
+	h.key("esc")
+	h.key("esc") // the viewer's esc: back to the table
+	if h.m.Bench().ViewerFocused() {
+		t.Error("esc leaves the viewer once there is no search to clear")
+	}
+	// The search follows the table to the row that has a match.
+	h.press('o', tea.ModCtrl)
+	h.press('o', tea.ModCtrl) // closes
+	h.press('o', tea.ModCtrl) // opens again, focused
+	h.key("/")
+	h.typeText("bob")
+	h.key("enter")
+	h.key("esc") // clear the search for the next steps
+}
+
+func TestYankingFromTheViewerThroughTheShell(t *testing.T) {
+	h := multi(t, 150, 30, jsonRows(t)...)
+	h.press('o', tea.ModCtrl)
+	h.key("j")
+	h.key("j") // id, then name
+	h.key("y")
+	h.wantText("copy:  y value")
+	var clip string
+	queue := []tea.Cmd{h.deliverCmd(tea.KeyPressMsg{Code: 'y', Text: "y"})}
+	for len(queue) > 0 {
+		c := queue[0]
+		queue = queue[1:]
+		if c == nil {
+			continue
+		}
+		msg := c()
+		if b, ok := msg.(tea.BatchMsg); ok {
+			queue = append(queue, b...)
+			continue
+		}
+		if s, ok := clipboardText(msg); ok {
+			clip = s
+			continue
+		}
+		queue = append(queue, h.deliverCmd(msg))
+	}
+	if clip != "ann" {
+		t.Errorf("yy on name copies its value, unquoted: %q", clip)
+	}
+	h.wantText("copied value")
+	// The message goes with the next key.
+	h.key("j")
+	h.wantNoText("copied value")
+}

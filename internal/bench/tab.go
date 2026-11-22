@@ -15,6 +15,7 @@ import (
 	"tql/internal/source"
 	"tql/internal/source/window"
 	"tql/internal/table"
+	"tql/internal/textedit"
 	"tql/internal/viewer"
 )
 
@@ -45,18 +46,19 @@ type Tab struct {
 	focusView    bool         // the viewer, not the table, holds the keyboard
 	benchFocused bool         // the bench has the keyboard at all
 	dragDiv      bool         // the divider is being dragged
-	divHot       bool         // the pointer is over the divider
-	viewRow      int          // the data row the viewer shows (-1: none)
-	viewVer      int          // the window version it was built from
+	lastDivClick time.Time    // for telling a double click on the divider
+	now          func() time.Time
+	divHot       bool // the pointer is over the divider
+	viewRow      int  // the data row the viewer shows (-1: none)
+	viewVer      int  // the window version it was built from
 	viewPath     []jsontree.Part
 	tableR       image.Rectangle // where the table, the divider and the viewer are on screen
 	divR, viewR  image.Rectangle
 
-	filter     *table.Filter // the "/" filter over what the table shows (this page, or a local file)
-	filterText string        // what has been typed
-	editing    bool          // the filter box has the keyboard
-	filterPos  int           // the text cursor, in runes
-	focusMatch bool          // put the cursor on the first matching cell as soon as there is a row
+	filter     *table.Filter  // the "/" filter over what the table shows (this page, or a local file)
+	filterIn   textedit.Input // what has been typed into the filter box
+	editing    bool           // the filter box has the keyboard
+	focusMatch bool           // put the cursor on the first matching cell as soon as there is a row
 
 	schema   source.Schema // the source's columns, to turn sort clicks back into names
 	haveCols bool          // columns are sized once the first page has arrived
@@ -82,7 +84,7 @@ func (t *Tab) Key() (Key, bool) { return t.key, t.hasKey }
 
 // NewTab wires a source to a table. pageSize applies to non-local sources.
 func NewTab(title string, src source.Source, pageSize int) *Tab {
-	t := &Tab{title: title, viewer: viewer.New(), viewRow: -1}
+	t := &Tab{title: title, viewer: viewer.New(), viewRow: -1, now: time.Now}
 	var data table.Data
 	if src.Caps().Local {
 		t.win = window.New(src)
@@ -220,6 +222,9 @@ func (t *Tab) Update(msg tea.Msg, focused bool) tea.Cmd {
 		return t.applySort(msg.Keys)
 	case table.YankMsg:
 		return t.yank(msg)
+	case viewer.YankMsg:
+		t.status = "copied " + msg.What
+		return tea.SetClipboard(msg.Text)
 	case viewer.BlurMsg:
 		t.FocusTable()
 		return nil
@@ -244,12 +249,13 @@ func (t *Tab) Update(msg tea.Msg, focused bool) tea.Cmd {
 		}
 		switch msg.String() {
 		case "/":
-			t.editing, t.filterPos = true, len([]rune(t.filterText))
+			t.editing = true
+			t.filterIn.End()
 			return nil
 		case "esc":
 			// First esc clears a selection or a selected column (the table's own
 			// business); with neither, it clears the filter.
-			if _, col := t.table.SelectedColumn(); t.filterText != "" && !t.table.Selecting() && !col {
+			if _, col := t.table.SelectedColumn(); t.filterIn.Value() != "" && !t.table.Selecting() && !col {
 				t.setFilter("")
 				return t.Prefetch()
 			}
@@ -325,22 +331,25 @@ func (t *Tab) HelpGroups() [][]key.Binding {
 	if t.slice != nil {
 		extra = append(extra, Hint("n  p", "next / previous page"))
 	}
-	extra = append(extra, Hint("ctrl+o", "JSON viewer"), Hint("shift+←→", "fold/unfold all"))
+	extra = append(extra, Hint("ctrl+o", "JSON viewer"), Hint("shift+←→", "fold/unfold all"), Hint("/ n N", "search viewer"), Hint("yy yp yk", "copy in viewer"))
 	extra = append(extra, Hint("r", "retry a failed load"))
 	return append(groups, extra)
 }
 
 // Editing reports whether the filter box is capturing keys, in which case the
 // shell must leave them alone (q and ? are letters there).
-func (t *Tab) Editing() bool { return t.editing }
+func (t *Tab) Editing() bool {
+	return t.editing || (t.ViewerFocused() && t.viewer.Editing())
+}
 
 // FilterText is the standing filter ("" for none).
-func (t *Tab) FilterText() string { return t.filterText }
+func (t *Tab) FilterText() string { return t.filterIn.Value() }
 
 // setFilter changes the filter and puts the table back at the top of what is left.
 func (t *Tab) setFilter(q string) {
-	t.filterText = q
-	t.filterPos = min(t.filterPos, len([]rune(q)))
+	if t.filterIn.Value() != q {
+		t.filterIn.Set(q)
+	}
 	t.filter.SetQuery(q)
 	t.table.ToTop()
 	t.layout()
@@ -369,60 +378,21 @@ func (t *Tab) placeCursor() {
 // editFilter handles a key while the filter box has the keyboard: typing narrows
 // the rows as you go, enter keeps the filter and leaves the box, esc clears it.
 func (t *Tab) editFilter(msg tea.KeyPressMsg) tea.Cmd {
-	r := []rune(t.filterText)
-	pos := min(t.filterPos, len(r))
-	switch k := msg.String(); k {
-	case "enter":
+	switch t.filterIn.Key(msg) {
+	case textedit.Accept:
 		t.editing = false
 		return nil
-	case "esc":
+	case textedit.Cancel:
 		t.editing = false
+		t.filterIn.Set("")
 		t.setFilter("")
 		return t.Prefetch()
-	case "down", "up", "tab":
+	case textedit.Leave:
 		t.editing = false // hand the keyboard back to the table
 		return nil
-	case "left":
-		t.filterPos = max(pos-1, 0)
-		return nil
-	case "right":
-		t.filterPos = min(pos+1, len(r))
-		return nil
-	case "home", "ctrl+a":
-		t.filterPos = 0
-		return nil
-	case "end", "ctrl+e":
-		t.filterPos = len(r)
-		return nil
-	case "backspace":
-		if pos > 0 {
-			r = append(r[:pos-1:pos-1], r[pos:]...)
-			t.filterPos = pos - 1
-		}
-	case "delete":
-		if pos < len(r) {
-			r = append(r[:pos:pos], r[pos+1:]...)
-		}
-	case "ctrl+u":
-		r, t.filterPos = r[pos:], 0
-	case "ctrl+w", "alt+backspace", "ctrl+backspace", "ctrl+h":
-		start := pos
-		for start > 0 && r[start-1] == ' ' {
-			start--
-		}
-		for start > 0 && r[start-1] != ' ' {
-			start--
-		}
-		r = append(r[:start:start], r[pos:]...)
-		t.filterPos = start
-	default:
-		if msg.Text == "" {
-			return nil // some other key: not text
-		}
-		ins := []rune(msg.Text)
-		r = append(r[:pos:pos], append(ins, r[pos:]...)...)
-		t.filterPos = pos + len(ins)
+	case textedit.Edited:
+		t.setFilter(t.filterIn.Value())
+		return t.Prefetch()
 	}
-	t.setFilter(string(r))
-	return t.Prefetch()
+	return nil
 }

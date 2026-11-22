@@ -11,7 +11,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"regexp"
 	"sort"
+	"strconv"
+	"strings"
 )
 
 // Kind is what a line is.
@@ -51,6 +54,7 @@ func (n Node) Foldable() bool { return n.IsContainer() && n.N > 0 }
 type Tree struct {
 	nodes []Node
 	vis   []int32 // indexes of the lines that are showing, ascending
+	ver   int     // changes whenever the showing lines do
 }
 
 // Parse reads one JSON document. Key order and number text are kept as written.
@@ -164,6 +168,7 @@ func (t *Tree) Node(i int) Node { return t.nodes[i] }
 
 // rebuild recomputes which lines are showing.
 func (t *Tree) rebuild() {
+	t.ver++
 	t.vis = t.vis[:0]
 	for i := 0; i < len(t.nodes); {
 		t.vis = append(t.vis, int32(i))
@@ -174,6 +179,10 @@ func (t *Tree) rebuild() {
 		}
 	}
 }
+
+// Version changes whenever the set of lines showing does, so something worked out
+// from it (a layout) knows when to be worked out again.
+func (t *Tree) Version() int { return t.ver }
 
 // Visible is the number of lines showing.
 func (t *Tree) Visible() int { return len(t.vis) }
@@ -341,4 +350,162 @@ func (t *Tree) Container(i int) int {
 		return i
 	}
 	return -1
+}
+
+// ---- text of a line ----------------------------------------------------------
+
+func marshal(v any) string {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false) // this is for pasting, not for a web page
+	if err := enc.Encode(v); err != nil {
+		return "null"
+	}
+	return string(bytes.TrimRight(b.Bytes(), "\n"))
+}
+
+// JSON is the value at line i written as JSON, indented two spaces a level: a
+// container is its whole subtree. A closing bracket stands for its container.
+func (t *Tree) JSON(i int) string {
+	if c := t.Container(i); c >= 0 {
+		i = c
+	}
+	var b strings.Builder
+	t.write(&b, i, 0)
+	return b.String()
+}
+
+func (t *Tree) write(b *strings.Builder, i, depth int) {
+	n := t.nodes[i]
+	switch n.Kind {
+	case String:
+		b.WriteString(marshal(n.Text))
+	case Number, Bool, Null:
+		b.WriteString(n.Text)
+	default:
+		open, shut := "{", "}"
+		if n.Kind == Array {
+			open, shut = "[", "]"
+		}
+		if n.N == 0 {
+			b.WriteString(open + shut)
+			return
+		}
+		b.WriteString(open)
+		pad := strings.Repeat("  ", depth+1)
+		first := true
+		for c := i + 1; c < int(n.End); c = int(t.nodes[c].End) + 1 {
+			if !first {
+				b.WriteString(",")
+			}
+			first = false
+			b.WriteString("\n" + pad)
+			if t.nodes[c].HasKey {
+				b.WriteString(marshal(t.nodes[c].Key) + ": ")
+			}
+			t.write(b, c, depth+1)
+		}
+		b.WriteString("\n" + strings.Repeat("  ", depth) + shut)
+	}
+}
+
+// Value is the text a "copy the value" gives: a string as it is (no quotes), a
+// scalar as written, a container as JSON.
+func (t *Tree) Value(i int) string {
+	if c := t.Container(i); c >= 0 {
+		return t.JSON(c)
+	}
+	return t.nodes[i].Text
+}
+
+// KeyText is the line's key, or its position in its array; empty for the root.
+func (t *Tree) KeyText(i int) string {
+	if c := t.Container(i); c >= 0 {
+		i = c
+	}
+	switch n := t.nodes[i]; {
+	case n.HasKey:
+		return n.Key
+	case n.Idx >= 0:
+		return strconv.Itoa(int(n.Idx))
+	}
+	return ""
+}
+
+var identifier = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
+
+// PathText writes the path to line i the way jq and fx do: .a.b[2], with a key
+// that is not a plain identifier as ["a key"]. The root is ".".
+func (t *Tree) PathText(i int) string {
+	var b strings.Builder
+	for _, p := range t.Path(i) {
+		switch {
+		case p.Obj && identifier.MatchString(p.Key):
+			b.WriteString("." + p.Key)
+		case p.Obj:
+			b.WriteString("[" + marshal(p.Key) + "]")
+		default:
+			b.WriteString("[" + strconv.Itoa(p.Idx) + "]")
+		}
+	}
+	if b.Len() == 0 {
+		return "."
+	}
+	return b.String()
+}
+
+// ---- search ----------------------------------------------------------------------
+
+// ContainsFold reports whether s contains sub, ignoring case.
+func ContainsFold(s, sub string) bool {
+	if sub == "" {
+		return true
+	}
+	ascii := true
+	for i := 0; i < len(sub); i++ {
+		if sub[i] >= 0x80 {
+			ascii = false
+			break
+		}
+	}
+	if !ascii {
+		return strings.Contains(strings.ToLower(s), strings.ToLower(sub))
+	}
+	lower := func(c byte) byte {
+		if c >= 'A' && c <= 'Z' {
+			return c + 32
+		}
+		return c
+	}
+	n := len(sub)
+	for i := 0; i+n <= len(s); i++ {
+		j := 0
+		for j < n && lower(s[i+j]) == lower(sub[j]) {
+			j++
+		}
+		if j == n {
+			return true
+		}
+	}
+	return false
+}
+
+// Search lists, in document order, the lines whose key or value contains q,
+// ignoring case: keys of objects, and the text of strings, numbers, booleans and
+// null. (Closing brackets and the brackets of containers do not match.)
+func (t *Tree) Search(q string) []int {
+	if q == "" {
+		return nil
+	}
+	var out []int
+	for i := range t.nodes {
+		n := &t.nodes[i]
+		if n.Kind == Close {
+			continue
+		}
+		if (n.HasKey && ContainsFold(n.Key, q)) || (!n.IsContainer() && ContainsFold(n.Text, q)) {
+			out = append(out, i)
+		}
+	}
+	return out
 }

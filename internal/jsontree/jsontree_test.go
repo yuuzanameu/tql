@@ -266,3 +266,114 @@ func TestLargeDocumentFoldsQuickly(t *testing.T) {
 		t.Errorf("everything below the root folded: %d lines", tr.Visible())
 	}
 }
+
+func TestJSONOfAValueIsIndentedAndFaithful(t *testing.T) {
+	tr := mustParse(t, `{"a":1,"s":"x \"q\" <b>","n":null,"o":{"k":[1,{"z":true}],"e":{}},"arr":[]}`)
+	got := tr.JSON(0)
+	want := "{\n  \"a\": 1,\n  \"s\": \"x \\\"q\\\" <b>\",\n  \"n\": null,\n  \"o\": {\n    \"k\": [\n      1,\n      {\n        \"z\": true\n      }\n    ],\n    \"e\": {}\n  },\n  \"arr\": []\n}"
+	if got != want {
+		t.Errorf("\n got %q\nwant %q", got, want)
+	}
+	// A sub-tree is indented from its own root, and the result parses back.
+	o := find(tr, "o")
+	sub := tr.JSON(o)
+	if !strings.HasPrefix(sub, "{\n  \"k\": [") {
+		t.Errorf("sub-tree: %q", sub)
+	}
+	if _, err := Parse([]byte(sub)); err != nil {
+		t.Errorf("round trip: %v", err)
+	}
+	// A closing bracket stands for its container.
+	if tr.JSON(int(tr.Node(o).End)) != sub {
+		t.Error("the closing bracket yanks its container")
+	}
+}
+
+func TestValueKeyAndPathText(t *testing.T) {
+	tr := mustParse(t, `{"user":{"first name":"Ann","tags":["a","b"],"id":7},"1x":null}`)
+	first := -1
+	for i := 0; i < tr.Len(); i++ {
+		if tr.Node(i).Key == "first name" {
+			first = i
+		}
+	}
+	if tr.Value(first) != "Ann" {
+		t.Errorf("a string's value has no quotes: %q", tr.Value(first))
+	}
+	if tr.PathText(first) != `.user["first name"]` {
+		t.Errorf("path %q", tr.PathText(first))
+	}
+	if tr.KeyText(first) != "first name" {
+		t.Errorf("key %q", tr.KeyText(first))
+	}
+	b := -1
+	for i := 0; i < tr.Len(); i++ {
+		if tr.Node(i).Idx == 1 {
+			b = i
+		}
+	}
+	if tr.PathText(b) != ".user.tags[1]" || tr.KeyText(b) != "1" || tr.Value(b) != "b" {
+		t.Errorf("array element: %q %q %q", tr.PathText(b), tr.KeyText(b), tr.Value(b))
+	}
+	if got := tr.PathText(find(tr, "1x")); got != `["1x"]` {
+		t.Errorf("a key that is not an identifier: %q", got)
+	}
+	if tr.PathText(0) != "." || tr.KeyText(0) != "" {
+		t.Error("the root")
+	}
+	id := find(tr, "id")
+	if tr.Value(id) != "7" {
+		t.Errorf("number %q", tr.Value(id))
+	}
+	if v := tr.Value(find(tr, "tags")); v != "[\n  \"a\",\n  \"b\"\n]" {
+		t.Errorf("a container is JSON: %q", v)
+	}
+}
+
+func TestSearchMatchesKeysAndValuesIgnoringCase(t *testing.T) {
+	tr := mustParse(t, `{"Name":"Ann Lee","tags":["lee","Z"],"o":{"lee":null,"n":10,"flag":true}}`)
+	names := func(q string) []string {
+		var out []string
+		for _, i := range tr.Search(q) {
+			n := tr.Node(i)
+			switch {
+			case n.HasKey:
+				out = append(out, n.Key)
+			default:
+				out = append(out, n.Text)
+			}
+		}
+		return out
+	}
+	if got := strings.Join(names("LEE"), ","); got != "Name,lee,lee" {
+		t.Errorf("keys and values, in document order: %s", got)
+	}
+	if got := strings.Join(names("tru"), ","); got != "flag" {
+		t.Errorf("booleans match by text (the line is the key flag): %s", got)
+	}
+	if got := strings.Join(names("10"), ","); got != "n" {
+		t.Errorf("numbers: %s", got)
+	}
+	if len(tr.Search("")) != 0 || len(tr.Search("zzz")) != 0 {
+		t.Error("nothing for an empty query or a miss")
+	}
+	// A container matches by its key only, never by its brackets or its children's text.
+	if got := names("tags"); len(got) != 1 {
+		t.Errorf("%v", got)
+	}
+	u := mustParse(t, `{"café":"NAÏVE","名前":"x"}`)
+	if len(u.Search("CAFÉ")) != 1 || len(u.Search("naïve")) != 1 || len(u.Search("名")) != 1 {
+		t.Error("non-ASCII queries fold too")
+	}
+}
+
+func TestContainsFold(t *testing.T) {
+	for _, c := range []struct {
+		s, sub string
+		want   bool
+	}{{"Hello", "ell", true}, {"Hello", "LL", true}, {"Hello", "lo!", false}, {"", "a", false}, {"abc", "", true}, {"ab", "abc", false}} {
+		if got := ContainsFold(c.s, c.sub); got != c.want {
+			t.Errorf("ContainsFold(%q, %q) = %v", c.s, c.sub, got)
+		}
+	}
+}
