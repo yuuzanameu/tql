@@ -181,3 +181,99 @@ func TestHelpGroupsComeFromTheTab(t *testing.T) {
 		}
 	}
 }
+
+func TestCloseButton(t *testing.T) {
+	r := image.Rect(0, 0, 80, 20)
+	m := load(t, r)
+	plain := ansi.Strip(strings.Split(m.View(), "\n")[0])
+	if !strings.Contains(plain, " things  × ") {
+		t.Fatalf("tab bar: %q", plain)
+	}
+	x := ansi.StringWidth(plain[:strings.Index(plain, "×")]) // the × cell
+
+	// The × and the cell either side are the button; nothing else is.
+	zone := func(x int) bool { return m.inCloseZone(x, 0) }
+	if !zone(x-1) || !zone(x) || !zone(x+1) || zone(x-2) || zone(x+2) {
+		t.Errorf("close zone should be exactly [%d,%d]", x-1, x+1)
+	}
+	if m.inCloseZone(x, 1) || m.inCloseZone(x, -1) {
+		t.Error("the button is on the tab bar line only")
+	}
+
+	// Hovering recolours the × without moving anything.
+	idle := m.View()
+	hovered, _ := m.Update(tea.MouseMotionMsg{X: x, Y: 0})
+	if hovered.View() == idle || ansi.Strip(hovered.View()) != ansi.Strip(idle) {
+		t.Error("hovering the close button should change its colour only")
+	}
+	away, _ := hovered.Update(tea.MouseMotionMsg{X: 500, Y: 100}) // well off the bench (a table cell would get its own hover colour)
+	if away.View() != idle {
+		t.Error("the button returns to its idle colour")
+	}
+
+	// Near misses and other buttons do nothing.
+	for _, ev := range []tea.MouseClickMsg{
+		{X: x + 2, Y: 0, Button: tea.MouseLeft},
+		{X: x, Y: 1, Button: tea.MouseLeft},
+		{X: x, Y: 0, Button: tea.MouseRight},
+	} {
+		if m2, _ := m.Update(ev); m2.Tab() == nil {
+			t.Errorf("%+v must not close the tab", ev)
+		}
+	}
+
+	// A click on it unmounts the tab and the bench shows its empty state.
+	m, cmd := m.Update(tea.MouseClickMsg{X: x, Y: 0, Button: tea.MouseLeft})
+	if cmd != nil {
+		t.Error("closing needs no follow-up command")
+	}
+	if m.Tab() != nil {
+		t.Fatal("the tab should be gone")
+	}
+	view := ansi.Strip(m.View())
+	if !strings.Contains(view, "Nothing open") || !strings.Contains(view, "? help") {
+		t.Errorf("empty bench after closing:\n%s", view)
+	}
+	m.CloseTab() // closing again is harmless
+	if _, cmd := m.Update(tea.MouseClickMsg{X: x, Y: 0, Button: tea.MouseLeft}); cmd != nil {
+		t.Error("nothing is left to click")
+	}
+}
+
+func TestNoCloseButtonWhenThereIsNoRoom(t *testing.T) {
+	// 6 columns: one bar cell, then at most 5 for the tab, too little for title + ×.
+	m := load(t, image.Rect(0, 0, 6, 8))
+	line := ansi.Strip(strings.Split(m.View(), "\n")[0])
+	if strings.Contains(line, "×") {
+		t.Errorf("no room for a button: %q", line)
+	}
+	for x := 0; x < 6; x++ {
+		if m.inCloseZone(x, 0) {
+			t.Errorf("x=%d should not close a tab with no button", x)
+		}
+	}
+	if w := ansi.StringWidth(strings.Split(m.View(), "\n")[0]); w != 6 {
+		t.Errorf("tab bar is %d wide", w)
+	}
+	// 7 columns is the least that fits a one-character title and the button.
+	m = load(t, image.Rect(0, 0, 7, 8))
+	if line := ansi.Strip(strings.Split(m.View(), "\n")[0]); !strings.Contains(line, "×") {
+		t.Errorf("7 columns should fit the button: %q", line)
+	}
+}
+
+func TestLongTitlesLeaveRoomForTheButton(t *testing.T) {
+	m := New(NewTab(strings.Repeat("very-long-name-", 10), fake.New(10), 100))
+	m.SetRect(image.Rect(0, 0, 40, 10))
+	line := ansi.Strip(strings.Split(m.View(), "\n")[0])
+	if !strings.Contains(line, "…  × ") {
+		t.Errorf("a long title is cut, the button stays: %q", line)
+	}
+	if ansi.StringWidth(line) != 40 {
+		t.Errorf("width %d", ansi.StringWidth(line))
+	}
+	x := ansi.StringWidth(line[:strings.Index(line, "×")])
+	if !m.inCloseZone(x, 0) {
+		t.Error("the button still works with a cut title")
+	}
+}

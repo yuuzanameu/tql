@@ -1,34 +1,38 @@
 // Package rail is the narrow navigation strip on the far left. It has two
-// items, Tables and Connections; clicking one shows that view in the sidebar,
-// and clicking the active one collapses the sidebar.
+// items, Connections and Tables; clicking one shows that view in the sidebar,
+// and clicking the active one collapses the sidebar. A toggle at the very
+// bottom collapses and reopens the sidebar too, for anyone who does not guess
+// that the items do.
 package rail
 
 import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+
+	"tql/theme"
 )
 
 // Width is the rail's width in cells.
 const Width = 3
 
-// Item is one rail entry.
+// Item is one rail entry, in the order they appear from the top.
 type Item int
 
 const (
-	Tables Item = iota
-	Connections
+	Connections Item = iota
+	Tables
 	count
 )
 
-// Each item is a 3-row target: a blank row, the glyph, a blank row. The first
-// item starts one row down from the top.
+// Each item, and the toggle, is a 3-row target: a blank row, the glyph, a blank
+// row. The first item starts one row down from the top.
 const (
 	itemH    = 3
 	firstRow = 1
 )
 
-// Glyphs are single-width symbols (not emoji, which are two cells wide).
+// Glyph is a single-width symbol (not an emoji, which is two cells wide).
 func (i Item) Glyph() string {
 	if i == Connections {
 		return "⇄"
@@ -44,7 +48,26 @@ func (i Item) Label() string {
 	return "Tables"
 }
 
-// Styles for the rail.
+// ToggleGlyph points the way the sidebar will move: « collapses it, » brings it
+// back.
+func ToggleGlyph(sidebarOpen bool) string {
+	if sidebarOpen {
+		return "«"
+	}
+	return "»"
+}
+
+// ToggleLabel is the toggle's tooltip.
+func ToggleLabel(sidebarOpen bool) string {
+	if sidebarOpen {
+		return "Collapse sidebar"
+	}
+	return "Expand sidebar"
+}
+
+// Styles for the rail. Every glyph is bold in every state: terminals pick the
+// font for a symbol by its weight, so a glyph that is bold only when selected
+// can look like a different glyph from the unselected one.
 type Styles struct {
 	Idle   lipgloss.Style
 	Hover  lipgloss.Style
@@ -54,13 +77,13 @@ type Styles struct {
 }
 
 func DefaultStyles() Styles {
-	bg := lipgloss.Color("#00212A")
+	bold := lipgloss.NewStyle().Inline(true).Bold(true)
 	return Styles{
-		Idle:   lipgloss.NewStyle().Inline(true).Foreground(lipgloss.Color("#5F8791")).Background(bg),
-		Hover:  lipgloss.NewStyle().Inline(true).Foreground(lipgloss.Color("#9CC3CD")).Background(lipgloss.Color("#06303B")),
-		Active: lipgloss.NewStyle().Inline(true).Bold(true).Foreground(lipgloss.Color("#FFE08A")).Background(lipgloss.Color("#0F4A5A")),
+		Idle:   bold.Foreground(lipgloss.Color("#5F8791")).Background(theme.Background),
+		Hover:  bold.Foreground(lipgloss.Color("#9CC3CD")).Background(lipgloss.Color("#06303B")),
+		Active: bold.Foreground(lipgloss.Color("#FFE08A")).Background(lipgloss.Color("#0F4A5A")),
 		Accent: lipgloss.NewStyle().Inline(true).Foreground(lipgloss.Color("#FFB454")).Background(lipgloss.Color("#0F4A5A")),
-		Fill:   lipgloss.NewStyle().Inline(true).Background(bg),
+		Fill:   lipgloss.NewStyle().Inline(true).Background(theme.Background),
 	}
 }
 
@@ -70,8 +93,9 @@ type Model struct {
 	Current Item
 	Styles  Styles
 
-	hover Item
-	hot   bool // hover is valid
+	hover       Item
+	hot         bool // hover is valid
+	hoverToggle bool
 }
 
 // New returns a rail with Tables selected.
@@ -92,36 +116,56 @@ func ItemAt(x, y int) (Item, bool) {
 // GlyphY is the row of an item's glyph, for placing the tooltip beside it.
 func GlyphY(i Item) int { return firstRow + int(i)*itemH + 1 }
 
+// HasToggle reports whether a rail of this height has room for the toggle
+// without overlapping the items.
+func HasToggle(height int) bool { return height >= firstRow+int(count)*itemH+itemH }
+
+// ToggleAt reports whether a rail-local position is on the toggle.
+func ToggleAt(x, y, height int) bool {
+	return HasToggle(height) && x >= 0 && x < Width && y >= height-itemH && y < height
+}
+
+// ToggleGlyphY is the row of the toggle's glyph (the middle of its 3 rows).
+func ToggleGlyphY(height int) int { return height - 2 }
+
 // SetHover records which item the pointer is over (ok false: none).
 func (m *Model) SetHover(i Item, ok bool) { m.hover, m.hot = i, ok }
 
 // Hover returns the hovered item, if any.
 func (m Model) Hover() (Item, bool) { return m.hover, m.hot }
 
+// SetHoverToggle records whether the pointer is over the toggle.
+func (m *Model) SetHoverToggle(on bool) { m.hoverToggle = on }
+
+// HoverToggle reports whether the toggle is hovered.
+func (m Model) HoverToggle() bool { return m.hoverToggle }
+
 // View renders the rail, height rows tall and Width cells wide. sidebarOpen
 // says whether the current item should look active (when the sidebar is
-// collapsed no item does).
+// collapsed no item does) and which way the toggle points.
 func (m Model) View(height int, sidebarOpen bool) string {
 	lines := make([]string, height)
 	blank := m.Styles.Fill.Render(strings.Repeat(" ", Width))
 	for y := range lines {
 		lines[y] = blank
 	}
+	// row draws one row of a 3-row target.
+	row := func(y int, bar, glyph string, body, accent lipgloss.Style) {
+		if y >= 0 && y < height {
+			// [accent bar][glyph][pad]: the glyph sits in the middle cell
+			lines[y] = accent.Render(bar) + body.Render(glyph) + body.Render(" ")
+		}
+	}
 	for i := Item(0); i < count; i++ {
 		active := sidebarOpen && i == m.Current
-		hovered := m.hot && i == m.hover
 		body, accent := m.Styles.Idle, m.Styles.Idle
 		switch {
 		case active:
 			body, accent = m.Styles.Active, m.Styles.Accent
-		case hovered:
+		case m.hot && i == m.hover:
 			body, accent = m.Styles.Hover, m.Styles.Hover
 		}
 		for r := 0; r < itemH; r++ {
-			y := firstRow + int(i)*itemH + r
-			if y >= height {
-				break
-			}
 			bar, glyph := " ", " "
 			if active {
 				bar = "▎"
@@ -129,8 +173,20 @@ func (m Model) View(height int, sidebarOpen bool) string {
 			if r == 1 {
 				glyph = i.Glyph()
 			}
-			// [accent bar][glyph][pad]: the glyph sits in the middle cell
-			lines[y] = accent.Render(bar) + body.Render(glyph) + body.Render(" ")
+			row(firstRow+int(i)*itemH+r, bar, glyph, body, accent)
+		}
+	}
+	if HasToggle(height) {
+		body := m.Styles.Idle
+		if m.hoverToggle {
+			body = m.Styles.Hover
+		}
+		for r := 0; r < itemH; r++ {
+			glyph := " "
+			if r == 1 {
+				glyph = ToggleGlyph(sidebarOpen)
+			}
+			row(height-itemH+r, " ", glyph, body, body)
 		}
 	}
 	return strings.Join(lines, "\n")

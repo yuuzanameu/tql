@@ -60,6 +60,9 @@ func NewTab(title string, src source.Source, pageSize int) *Tab {
 	return t
 }
 
+// Close stops everything the tab has in flight. The tab is not used afterwards.
+func (t *Tab) Close() { t.win.Close() }
+
 // Init starts loading the source.
 func (t *Tab) Init() tea.Cmd { return t.win.Init() }
 

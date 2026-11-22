@@ -7,6 +7,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"tql/theme"
 )
 
 // Props describes what to draw.
@@ -17,9 +19,9 @@ type Props struct {
 }
 
 var (
-	fill    = lipgloss.NewStyle().Background(lipgloss.Color("#001A21"))
-	title   = lipgloss.NewStyle().Bold(true).Background(lipgloss.Color("#001A21"))
-	hintSty = lipgloss.NewStyle().Foreground(lipgloss.Color("#3F6671")).Background(lipgloss.Color("#001A21"))
+	fill    = lipgloss.NewStyle().Background(theme.Background)
+	title   = lipgloss.NewStyle().Bold(true).Background(theme.Background)
+	hintSty = lipgloss.NewStyle().Foreground(lipgloss.Color("#3F6671")).Background(theme.Background)
 )
 
 // View renders the sidebar exactly width cells wide and height lines tall.

@@ -8,6 +8,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"tql/theme"
 )
 
 // OpenHelpMsg is sent when the footer's "? help" button is clicked; the shell
@@ -15,19 +17,24 @@ import (
 type OpenHelpMsg struct{}
 
 var (
-	barFill      = lipgloss.NewStyle().Background(lipgloss.Color("#00212A"))
+	barFill      = lipgloss.NewStyle().Background(theme.Background)
 	tabActive    = lipgloss.NewStyle().Bold(true).Background(lipgloss.Color("#0C353E"))
 	tabFocusedFG = lipgloss.Color("#FFE08A")
 	tabIdleFG    = lipgloss.Color("#7FA6B0")
+	closeIdleFG  = lipgloss.Color("#5F8791")
+	closeHotFG   = lipgloss.Color("#E5A15B")
 )
+
+const closeGlyph = "×"
 
 // Model is the bench: tab bar on top, the active tab's content in the middle
 // and the footer at the bottom. All three are always drawn, which is what keeps
 // the bench usable when the sidebar is collapsed.
 type Model struct {
-	tab     *Tab // nil: nothing open
-	rect    image.Rectangle
-	focused bool
+	tab        *Tab // nil: nothing open
+	rect       image.Rectangle
+	focused    bool
+	hoverClose bool // the pointer is over the tab's close button
 }
 
 // New returns a bench showing tab (nil for the empty state).
@@ -100,8 +107,19 @@ func (m Model) onHelpButton(x, y int) bool {
 // Update routes a message to the bench. Clicking the footer's help button asks
 // the shell to open the help box; everything else is the tab's business.
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
-	if c, ok := msg.(tea.MouseClickMsg); ok && c.Button == tea.MouseLeft && m.onHelpButton(c.X, c.Y) {
-		return m, func() tea.Msg { return OpenHelpMsg{} }
+	switch ev := msg.(type) {
+	case tea.MouseMotionMsg:
+		m.hoverClose = m.inCloseZone(ev.X, ev.Y)
+	case tea.MouseClickMsg:
+		if ev.Button == tea.MouseLeft {
+			if m.inCloseZone(ev.X, ev.Y) {
+				m.CloseTab()
+				return m, nil
+			}
+			if m.onHelpButton(ev.X, ev.Y) {
+				return m, func() tea.Msg { return OpenHelpMsg{} }
+			}
+		}
 	}
 	if m.tab == nil {
 		return m, nil
@@ -156,18 +174,77 @@ func (m Model) View() string {
 	return strings.Join(lines, "\n")
 }
 
+// tabBarLayout is the one tab at the left of the bar:
+//
+//	[bar cell][ title  × ]
+//
+// closeX is the × cell's offset from the bench's left edge; hasClose is false
+// when the bench is too narrow to fit a title and the button.
+type tabBarLayout struct {
+	title    string
+	closeX   int
+	hasClose bool
+}
+
+func (m Model) tabLayout(w int) tabBarLayout {
+	avail := w - 1 // one cell of bar before the tab
+	if avail >= 6 {
+		title := ansi.Truncate(m.tab.title, avail-5, "…")
+		return tabBarLayout{title: title, closeX: 1 + 1 + ansi.StringWidth(title) + 2, hasClose: true}
+	}
+	return tabBarLayout{title: ansi.Truncate(m.tab.title, max(avail-2, 0), "…")}
+}
+
+// inCloseZone reports whether a screen position is on the tab's close button:
+// the × and the cell either side, so it is easy to hit.
+func (m Model) inCloseZone(x, y int) bool {
+	if m.tab == nil || y != m.rect.Min.Y {
+		return false
+	}
+	l := m.tabLayout(m.rect.Dx())
+	if !l.hasClose {
+		return false
+	}
+	cx := m.rect.Min.X + l.closeX
+	return x >= cx-1 && x <= cx+1
+}
+
+// CloseTab unmounts the open tab: for a file that just forgets the view, for a
+// server it simply stops browsing the collection. The bench shows its empty
+// state afterwards.
+func (m *Model) CloseTab() {
+	if m.tab == nil {
+		return
+	}
+	m.tab.Close()
+	m.tab, m.hoverClose = nil, false
+}
+
 // tabBar is the top line. For now it shows the one open tab.
 func (m Model) tabBar(w int) string {
 	if m.tab == nil {
 		return barFill.Render(strings.Repeat(" ", w))
 	}
-	label := ansi.Truncate(" "+m.tab.title+" ", max(w-1, 1), "…")
 	fg := tabIdleFG
 	if m.focused {
 		fg = tabFocusedFG
 	}
-	used := ansi.StringWidth(label)
-	return barFill.Render(" ") + tabActive.Foreground(fg).Render(label) + barFill.Render(strings.Repeat(" ", max(w-1-used, 0)))
+	l := m.tabLayout(w)
+	if !l.hasClose {
+		label := " " + l.title + " "
+		return barFill.Render(" ") + tabActive.Foreground(fg).Render(label) +
+			barFill.Render(strings.Repeat(" ", max(w-1-ansi.StringWidth(label), 0)))
+	}
+	closeFG := closeIdleFG
+	if m.hoverClose {
+		closeFG = closeHotFG
+	}
+	used := 1 + 1 + ansi.StringWidth(l.title) + 2 + 1 + 1 // bar, pad, title, gap, ×, pad
+	return barFill.Render(" ") +
+		tabActive.Foreground(fg).Render(" "+l.title+"  ") +
+		tabActive.Foreground(closeFG).Render(closeGlyph) +
+		tabActive.Render(" ") +
+		barFill.Render(strings.Repeat(" ", max(w-used, 0)))
 }
 
 // content is the middle: the table, or a hint when there is nothing to show.

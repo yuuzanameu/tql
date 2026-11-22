@@ -1,16 +1,19 @@
 package app
 
 import (
+	"image/color"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"tql/bench"
 	"tql/rail"
 	"tql/source/fake"
+	"tql/theme"
 )
 
 func fakeHarness(t *testing.T, w, h int) *harness { return start(t, fake.New(1000), w, h) }
@@ -427,4 +430,226 @@ func TestLoadingAndErrorStatesLiveInTheBench(t *testing.T) {
 	h.wantText("slow") // the tab bar is already there
 	h.wantText("? help")
 	h.wantText("⛁") // and so is the rail
+}
+
+// ---- phase 4 feedback: rail order, toggle, background, tab close ----------
+
+func TestRailOrderConnectionsFirst(t *testing.T) {
+	h := fakeHarness(t, 120, 40)
+	cx, cy := h.find("⇄")
+	tx, ty := h.find("⛁")
+	if cx != 1 || tx != 1 || cy >= ty {
+		t.Errorf("Connections (⇄) must sit above Tables (⛁): ⇄ at (%d,%d), ⛁ at (%d,%d)", cx, cy, tx, ty)
+	}
+	// Tables is still what is selected at start, now in second place.
+	if h.m.Rail().Current != rail.Tables {
+		t.Error("Tables is the default view")
+	}
+	h.wantText("Tables")
+}
+
+func TestSidebarToggleAtTheBottomOfTheRail(t *testing.T) {
+	const height = 40
+	h := fakeHarness(t, 120, height)
+	y := rail.ToggleGlyphY(height)
+	rowAt := func() string { return ansi.Cut(h.screen()[y], 0, 3) } // cells, not bytes: « is two bytes
+
+	if rowAt() != " « " {
+		t.Fatalf("toggle while open: %q", rowAt())
+	}
+	// Hovering names the action.
+	h.motion(1, y)
+	h.wantText(" Collapse sidebar ")
+	h.motion(60, 20)
+	h.wantNoText(" Collapse sidebar ")
+
+	before := h.m.Rail().Current
+	h.click(1, y)
+	if h.m.Shell().Visible() {
+		t.Fatal("the toggle collapses the sidebar")
+	}
+	if rowAt() != " » " {
+		t.Errorf("toggle while collapsed: %q", rowAt())
+	}
+	h.wantText("test") // the bench, tab bar and footer remain
+	h.wantText("? help")
+	h.motion(1, y)
+	h.wantText(" Expand sidebar ")
+
+	h.click(1, y)
+	if !h.m.Shell().Visible() {
+		t.Fatal("the toggle brings it back")
+	}
+	if rowAt() != " « " {
+		t.Errorf("toggle after reopening: %q", rowAt())
+	}
+	if h.m.Rail().Current != before {
+		t.Error("the toggle must not change which view the sidebar shows")
+	}
+
+	// Clicking a rail item still collapses and reopens it, as before.
+	h.click(1, rail.GlyphY(rail.Tables))
+	if h.m.Shell().Visible() {
+		t.Error("the active item still collapses")
+	}
+	h.click(1, rail.GlyphY(rail.Connections))
+	if !h.m.Shell().Visible() || h.m.Rail().Current != rail.Connections {
+		t.Error("another item still reopens on its own view")
+	}
+}
+
+func TestClosingTheTabFromItsButton(t *testing.T) {
+	h := fakeHarness(t, 120, 40)
+	line := h.screen()[h.geo().TabBarY]
+	bx := h.m.Shell().Rects().Bench.Min.X
+	x := ansi.StringWidth(line[:strings.Index(line, "×")])
+	if x < bx {
+		t.Fatalf("× at %d is outside the bench", x)
+	}
+
+	// Hovering recolours it only.
+	before := h.m.View().Content
+	h.motion(x, h.geo().TabBarY)
+	if h.m.View().Content == before || ansi.Strip(h.m.View().Content) != ansi.Strip(before) {
+		t.Error("hovering the × should change its colour only")
+	}
+
+	h.click(x, h.geo().TabBarY)
+	if h.m.Bench().Tab() != nil {
+		t.Fatal("clicking × unmounts the tab")
+	}
+	for _, want := range []string{"Nothing open", "? help", "⛁", "⇄"} {
+		h.wantText(want)
+	}
+	h.wantNoText("rows 1–100")
+	h.wantNoText("id int64")
+
+	// The shell keeps working around the empty bench.
+	h.click(1, rail.ToggleGlyphY(40))
+	h.click(1, rail.ToggleGlyphY(40))
+	h.clickText("? help")
+	h.wantText("Keys & mouse")
+	h.key("esc")
+	// Late messages from the closed tab's requests are ignored.
+	h.deliver(tea.WindowSizeMsg{Width: 100, Height: 30})
+	h.wantText("Nothing open")
+}
+
+func TestOpeningTheTabTitleIsTheFileName(t *testing.T) {
+	h := fakeHarness(t, 120, 40)
+	h.wantText(" test  ×") // the tab's label and its button
+}
+
+// painted fails the test if any cell of the rendered screen lacks a background.
+func painted(t *testing.T, what string, v tea.View, w, h int) {
+	t.Helper()
+	c := lipgloss.NewCanvas(w, h)
+	c.Compose(lipgloss.NewLayer(v.Content))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			cell := c.CellAt(x, y)
+			if cell != nil && cell.Width == 0 {
+				continue // second half of a wide character
+			}
+			if cell == nil || cell.Style.Bg == nil {
+				t.Fatalf("%s: cell (%d,%d) has no background", what, x, y)
+			}
+			if _, _, _, a := cell.Style.Bg.RGBA(); a != 0xffff {
+				t.Fatalf("%s: cell (%d,%d) background is not fully opaque (alpha %#x)", what, x, y, a)
+			}
+		}
+	}
+	// The terminal's own background must never be redefined: that makes the window
+	// translucent in terminals with opacity. Cells are painted explicitly instead.
+	if v.BackgroundColor != nil {
+		t.Errorf("%s: the view must not set the terminal background", what)
+	}
+}
+
+func sameColour(a, b color.Color) bool {
+	ar, ag, ab, aa := a.RGBA()
+	br, bg, bb, ba := b.RGBA()
+	return ar == br && ag == bg && ab == bb && aa == ba
+}
+
+func TestNoCellIsEverLeftUnpainted(t *testing.T) {
+	const w, hgt = 120, 40
+	states := map[string]func(h *harness){
+		"default":          func(h *harness) {},
+		"collapsed":        func(h *harness) { h.collapseSidebar() },
+		"narrow":           func(h *harness) { h.deliver(tea.WindowSizeMsg{Width: 45, Height: 20}) },
+		"too small":        func(h *harness) { h.deliver(tea.WindowSizeMsg{Width: 30, Height: 5}) },
+		"help box":         func(h *harness) { h.key("?") },
+		"rail tooltip":     func(h *harness) { h.motion(1, rail.GlyphY(rail.Connections)) },
+		"toggle tooltip":   func(h *harness) { h.motion(1, rail.ToggleGlyphY(hgt)) },
+		"divider hover":    func(h *harness) { h.motion(31, 10) },
+		"divider drag":     func(h *harness) { h.drag(31, 50, 10) },
+		"sidebar focused":  func(h *harness) { h.click(10, 10) },
+		"connections view": func(h *harness) { h.click(1, rail.GlyphY(rail.Connections)) },
+		"second page":      func(h *harness) { h.clickBar(" › ") },
+		"column selected": func(h *harness) {
+			h.deliver(tea.MouseClickMsg{X: h.geo().TableX + 12, Y: h.geo().TableTop, Button: tea.MouseLeft})
+		},
+		"tab close hover":   func(h *harness) { x, _ := h.find("×"); h.motion(x, h.geo().TabBarY) },
+		"tab closed":        func(h *harness) { x, _ := h.find("×"); h.click(x, h.geo().TabBarY) },
+		"closed + help box": func(h *harness) { x, _ := h.find("×"); h.click(x, h.geo().TabBarY); h.key("?") },
+	}
+	for name, setup := range states {
+		h := fakeHarness(t, w, hgt)
+		setup(h)
+		painted(t, name, h.m.View(), h.m.w, h.m.h)
+	}
+	// The loading screen and the empty bench too.
+	src := fake.New(1000)
+	src.Latency = time.Second
+	h := &harness{t: t, m: New(bench.NewTab("slow", src, 100))}
+	h.deliver(tea.WindowSizeMsg{Width: w, Height: hgt})
+	painted(t, "loading", h.m.View(), w, hgt)
+	e := &harness{t: t, m: New(nil)}
+	e.deliver(tea.WindowSizeMsg{Width: w, Height: hgt})
+	painted(t, "empty bench", e.m.View(), w, hgt)
+}
+
+func TestTheDividerAndSidebarShareOneBackground(t *testing.T) {
+	// The seam you noticed: between the sidebar's last column and the divider.
+	h := fakeHarness(t, 120, 40)
+	r := h.m.Shell().Rects()
+	c := lipgloss.NewCanvas(120, 40)
+	c.Compose(lipgloss.NewLayer(h.m.View().Content))
+	for y := 0; y < 40; y++ {
+		last := c.CellAt(r.Sidebar.Max.X-1, y)
+		div := c.CellAt(r.Divider.Min.X, y)
+		railCell := c.CellAt(0, y)
+		if last == nil || div == nil || railCell == nil || last.Style.Bg == nil || div.Style.Bg == nil || railCell.Style.Bg == nil {
+			t.Fatalf("row %d: a seam cell has no background", y)
+		}
+		if !sameColour(last.Style.Bg, div.Style.Bg) {
+			t.Fatalf("row %d: sidebar and divider backgrounds differ", y)
+		}
+	}
+	// Idle rail rows (the blank ones) use the same colour as the sidebar.
+	if !sameColour(c.CellAt(0, 0).Style.Bg, c.CellAt(r.Sidebar.Min.X+5, 20).Style.Bg) {
+		t.Error("the rail and the sidebar should share the app background")
+	}
+}
+
+func TestTheAppBackgroundIsTheDarkestThemeColour(t *testing.T) {
+	// One colour paints everything underneath: #00212A.
+	want := color.RGBA{R: 0x00, G: 0x21, B: 0x2A, A: 0xff}
+	r, g, b, a := theme.Background.RGBA()
+	if uint8(r>>8) != want.R || uint8(g>>8) != want.G || uint8(b>>8) != want.B || uint8(a>>8) != want.A {
+		t.Errorf("theme background is %02x%02x%02x, want 00212a", r>>8, g>>8, b>>8)
+	}
+	// Gaps between widgets show exactly that colour (the seam, margins, padding).
+	h := fakeHarness(t, 120, 40)
+	r0 := h.m.Shell().Rects()
+	c := lipgloss.NewCanvas(120, 40)
+	c.Compose(lipgloss.NewLayer(h.m.View().Content))
+	for _, p := range [][2]int{{r0.Divider.Min.X, 10}, {r0.Sidebar.Max.X - 1, 20}, {0, 0}, {119, 39}, {r0.Bench.Min.X, 30}} {
+		cell := c.CellAt(p[0], p[1])
+		cr, cg, cb, _ := cell.Style.Bg.RGBA()
+		if uint8(cr>>8) != 0x00 || uint8(cg>>8) != 0x21 || uint8(cb>>8) != 0x2a {
+			t.Errorf("cell %v has background %02x%02x%02x, want 00212a", p, cr>>8, cg>>8, cb>>8)
+		}
+	}
 }

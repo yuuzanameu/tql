@@ -383,6 +383,10 @@ func (w *Window) evict() {
 
 // ---- status ---------------------------------------------------------------
 
+// Close cancels everything in flight. The window is not used afterwards; it is
+// what closing a tab calls so its requests stop.
+func (w *Window) Close() { w.cancel() }
+
 // Caps returns the source's capabilities.
 func (w *Window) Caps() source.Caps { return w.src.Caps() }
 

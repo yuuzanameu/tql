@@ -359,3 +359,26 @@ func TestWindowsIgnoreEachOthersMessages(t *testing.T) {
 		t.Errorf("window b has %d rows, want 10 (it took a's page?)", n)
 	}
 }
+
+func TestCloseStopsRequestsInFlight(t *testing.T) {
+	src := fake.New(1000)
+	src.Latency = 5 * time.Second
+	w := New(src)
+	schema := w.Init()()
+	fetch := w.Update(schema) // the first page, which will take five seconds
+	if fetch == nil {
+		t.Fatal("expected a fetch")
+	}
+	done := make(chan tea.Msg, 1)
+	go func() { done <- fetch() }()
+	time.Sleep(20 * time.Millisecond)
+	w.Close()
+	select {
+	case msg := <-done:
+		if pm, ok := msg.(pageMsg); !ok || pm.err == nil {
+			t.Errorf("a cancelled fetch should report an error, got %+v", msg)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Close did not cancel the request in flight")
+	}
+}

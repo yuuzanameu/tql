@@ -13,6 +13,7 @@ import (
 	"tql/layout"
 	"tql/rail"
 	"tql/sidebar"
+	"tql/theme"
 )
 
 // Focus says which pane gets the keyboard.
@@ -30,9 +31,9 @@ const (
 
 var (
 	dim      = lipgloss.NewStyle().Foreground(lipgloss.Color("#3F6671"))
-	divIdle  = lipgloss.NewStyle().Foreground(lipgloss.Color("#1F4954"))
-	divHot   = lipgloss.NewStyle().Foreground(lipgloss.Color("#5F8791"))
-	divDrag  = lipgloss.NewStyle().Foreground(lipgloss.Color("#FFB454"))
+	divIdle  = lipgloss.NewStyle().Foreground(lipgloss.Color("#1F4954")).Background(theme.Background)
+	divHot   = lipgloss.NewStyle().Foreground(lipgloss.Color("#5F8791")).Background(theme.Background)
+	divDrag  = lipgloss.NewStyle().Foreground(lipgloss.Color("#FFB454")).Background(theme.Background)
 	tooltips = lipgloss.NewStyle().Foreground(lipgloss.Color("#D7E3E6")).Background(lipgloss.Color("#08323D"))
 )
 
@@ -191,8 +192,10 @@ func (m Model) mouse(msg tea.MouseMsg) (Model, tea.Cmd, bool) {
 			}
 		}
 		m.dividerHot = r.SidebarVisible && layout.In(r.Divider, ev.X, ev.Y)
+		inRail := layout.In(r.Rail, ev.X, ev.Y)
 		item, ok := rail.ItemAt(ev.X-r.Rail.Min.X, ev.Y)
-		m.rail.SetHover(item, ok && layout.In(r.Rail, ev.X, ev.Y))
+		m.rail.SetHover(item, ok && inRail)
+		m.rail.SetHoverToggle(inRail && rail.ToggleAt(ev.X-r.Rail.Min.X, ev.Y, m.h))
 		return m, nil, false // the bench also wants motion (hover, scrollbar drags)
 
 	case tea.MouseReleaseMsg:
@@ -206,8 +209,13 @@ func (m Model) mouse(msg tea.MouseMsg) (Model, tea.Cmd, bool) {
 }
 
 // clickRail switches the sidebar view, or collapses it when the active item is
-// clicked again.
+// clicked again. The toggle at the bottom of the rail collapses and reopens it.
 func (m *Model) clickRail(x, y int) {
+	if rail.ToggleAt(x, y, m.h) {
+		m.shell.Toggle()
+		m.relayout()
+		return
+	}
 	item, ok := rail.ItemAt(x, y)
 	if !ok {
 		return
@@ -227,14 +235,18 @@ func (m Model) View() tea.View {
 		out = "terminal too small"
 	} else {
 		out = m.compose()
-		if item, ok := m.rail.Hover(); ok && !m.modal {
-			out = m.withTooltip(out, item)
+		if !m.modal {
+			out = m.withTooltip(out)
 		}
 		if m.modal {
 			box, x, y := m.modalBox()
 			out = overlay(out, m.w, m.h, box, x, y)
 		}
 	}
+	// Whatever the widgets left unpainted gets the app background, cell by cell.
+	// The terminal's own background is deliberately left alone: redefining it would
+	// make the window translucent in terminals with opacity (see package theme).
+	out = theme.Apply(out, m.w, m.h)
 	v := tea.NewView(out)
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeAllMotion // hover needs motion events
@@ -275,8 +287,16 @@ func (m Model) compose() string {
 	return strings.Join(lines, "\n")
 }
 
-// withTooltip labels the hovered rail item with a small box beside it.
-func (m Model) withTooltip(base string, item rail.Item) string {
-	label := tooltips.Render(" " + item.Label() + " ")
-	return overlay(base, m.w, m.h, label, rail.Width, rail.GlyphY(item))
+// withTooltip labels the hovered rail item, or the toggle, with a small box
+// beside it.
+func (m Model) withTooltip(base string) string {
+	switch item, ok := m.rail.Hover(); {
+	case m.rail.HoverToggle():
+		label := tooltips.Render(" " + rail.ToggleLabel(m.shell.Visible()) + " ")
+		return overlay(base, m.w, m.h, label, rail.Width, rail.ToggleGlyphY(m.h))
+	case ok:
+		label := tooltips.Render(" " + item.Label() + " ")
+		return overlay(base, m.w, m.h, label, rail.Width, rail.GlyphY(item))
+	}
+	return base
 }
