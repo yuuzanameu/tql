@@ -448,7 +448,7 @@ func textOf(t *testing.T, m Model, key string) string {
 	return ""
 }
 
-func TestLongStringsWrapOntoFurtherLinesAlignedInsideTheQuote(t *testing.T) {
+func TestLongStringsWrapOntoFurtherLinesAlignedUnderTheKey(t *testing.T) {
 	long := strings.Repeat("abcdefghij", 12) // 120 characters
 	m := build(t, `{"s":"`+long+`","k":1}`, 40, 30)
 	lines := strings.Split(strings.TrimRight(textOf(t, m, "s"), "\n"), "\n")
@@ -458,18 +458,18 @@ func TestLongStringsWrapOntoFurtherLinesAlignedInsideTheQuote(t *testing.T) {
 	if !strings.HasPrefix(lines[0], `     "s": "abcdefghij`) {
 		t.Errorf("the first line carries the key: %q", lines[0])
 	}
-	// The value starts after the key: continuation lines start one cell inside the quote.
-	valueCol := strings.Index(lines[0], `"abc`)
+	// Continuation lines start under the key's opening quote, as in fx.
+	keyCol := strings.Index(lines[0], `"s"`)
 	for _, l := range lines[1:] {
-		if got := len(l) - len(strings.TrimLeft(l, " ")); got != valueCol+1 {
-			t.Errorf("continuation indent %d, want %d (under the first character inside the quote): %q", got, valueCol+1, l)
+		if got := len(l) - len(strings.TrimLeft(l, " ")); got != keyCol {
+			t.Errorf("continuation indent %d, want %d (under the start of the key): %q", got, keyCol, l)
 		}
 	}
 	// Nothing is lost: the pieces put back together are the string, quotes and all.
 	var got strings.Builder
 	for i, l := range lines {
 		if i == 0 {
-			l = l[valueCol:]
+			l = l[strings.Index(l, `"abc`):]
 		}
 		got.WriteString(strings.TrimLeft(l, " "))
 		if i > 0 {
@@ -950,5 +950,22 @@ func TestYWaitsForItsSecondKeyAndShowsThePrompt(t *testing.T) {
 	m.SetFocused(false)
 	if strings.Contains(joined(m), "copy:") {
 		t.Error("blur cancels")
+	}
+}
+
+func TestZTogglesWrapping(t *testing.T) {
+	long := strings.Repeat("abcdefghij", 12)
+	m := build(t, `{"s":"`+long+`","k":1}`, 40, 30)
+	wrapped := m.total()
+	m = press(m, "z")
+	if m.Wrapped() || m.total() >= wrapped {
+		t.Errorf("z cuts long strings to one line: wrapped=%v total %d (was %d)", m.Wrapped(), m.total(), wrapped)
+	}
+	if got := textOf(t, m, "s"); !strings.Contains(got, "…") || strings.Count(got, "\n") != 1 {
+		t.Errorf("an unwrapped string is one line ending in …: %q", got)
+	}
+	m = press(m, "z")
+	if !m.Wrapped() || m.total() != wrapped {
+		t.Errorf("z again wraps: %d, want %d", m.total(), wrapped)
 	}
 }

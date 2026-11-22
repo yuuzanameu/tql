@@ -94,7 +94,8 @@ type Model struct {
 	dragging bool
 	grab     int
 
-	lay *layoutCache
+	lay    *layoutCache
+	noWrap bool // long strings are cut with … on one line instead of wrapping
 
 	// Search.
 	searching bool // the search box has the keyboard
@@ -129,6 +130,9 @@ func (m *Model) SetFocused(f bool) {
 		m.searching, m.yankPending = false, false
 	}
 }
+
+// Wrapped reports whether long strings wrap (the default) rather than being cut.
+func (m Model) Wrapped() bool { return !m.noWrap }
 
 // Focused reports whether it does.
 func (m Model) Focused() bool { return m.focused }
@@ -383,6 +387,11 @@ func (m Model) key(ev tea.KeyPressMsg) (Model, tea.Cmd) {
 		m.stepMatch(1)
 	case is(keymap.ViewerPrevMatch):
 		m.stepMatch(-1)
+	case is(keymap.ViewerToggleWrap):
+		m.noWrap = !m.noWrap
+		m.lay.ok = false
+		m.clamp()
+		m.reveal()
 	case is(keymap.ViewerYank):
 		m.yankPending = true
 		m.clamp()
@@ -661,9 +670,9 @@ func (m Model) geom(n jsontree.Node, w int) geom {
 		g.key = clip(n.Key, max(w-g.valueStart-6, 4))
 		g.valueStart += 2 + ansi.StringWidth(g.key) + 2 // "key":␠
 	}
-	g.contIndent = g.valueStart + 1 // under the first character inside the quote
+	g.contIndent = g.indent + 2 // under the start of the key (as fx does), not the value
 	if w-g.contIndent < minWrap {
-		g.contIndent = min(g.indent+4, max(w-minWrap, 0))
+		g.contIndent = min(g.indent+2, max(w-minWrap, 0))
 	}
 	return g
 }
@@ -713,7 +722,7 @@ func wrapToken(tok string, c1, c2 int) []string {
 // height is how many display lines a showing line takes in a pane w cells wide:
 // one, unless it is a string too long for its line.
 func (m Model) height(n jsontree.Node, w int) int {
-	if n.Kind != jsontree.String {
+	if n.Kind != jsontree.String || m.noWrap {
 		return 1
 	}
 	g := m.geom(n, w)
@@ -820,6 +829,10 @@ func (m Model) nodeLines(i, w int) []string {
 	case jsontree.String:
 		fg, bold := pick(stringFG)
 		st := on(fg, bold)
+		if m.noWrap {
+			put(clip(token(n.Text), max(w-g.valueStart, 1)), st)
+			return []string{finish()}
+		}
 		pieces := wrapToken(token(n.Text), w-g.valueStart, w-g.contIndent)
 		put(pieces[0], st)
 		out := []string{finish()}

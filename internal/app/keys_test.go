@@ -829,7 +829,7 @@ func TestReboundTableKeysWorkAndTheOldOnesStop(t *testing.T) {
 
 func TestReboundViewerAndTabKeys(t *testing.T) {
 	h := withKeys(t, keymap.Overrides{
-		"viewer": {"fold": "z", "unfold": "x", "search": "f", "yank": "c", "yank_value": "v"},
+		"viewer": {"fold": "w", "unfold": "x", "search": "f", "yank": "c", "yank_value": "v"},
 		"shell":  {"next_tab": "alt+n alt+m", "toggle_viewer": "ctrl+e", "quit": "Q"},
 	}, jsonRows(t)...)
 	h.press('e', tea.ModCtrl)
@@ -840,9 +840,9 @@ func TestReboundViewerAndTabKeys(t *testing.T) {
 	h.key("j")
 	h.key("j")
 	h.key("j") // tags
-	h.key("z")
+	h.key("w")
 	if h.m.Bench().Tab().Viewer().Tree().Visible() >= full {
-		t.Error("z folds")
+		t.Error("w folds")
 	}
 	h.key("x")
 	if h.m.Bench().Tab().Viewer().Tree().Visible() != full {

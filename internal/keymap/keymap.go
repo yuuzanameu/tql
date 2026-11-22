@@ -100,24 +100,25 @@ const (
 	TableFilter     = "table.filter"
 	TableRetry      = "table.retry"
 
-	ViewerUp        = "viewer.up"
-	ViewerDown      = "viewer.down"
-	ViewerTop       = "viewer.top"
-	ViewerBottom    = "viewer.bottom"
-	ViewerPageUp    = "viewer.page_up"
-	ViewerPageDown  = "viewer.page_down"
-	ViewerUnfold    = "viewer.unfold"
-	ViewerFold      = "viewer.fold"
-	ViewerUnfoldAll = "viewer.unfold_all"
-	ViewerFoldAll   = "viewer.fold_all"
-	ViewerSearch    = "viewer.search"
-	ViewerNextMatch = "viewer.next_match"
-	ViewerPrevMatch = "viewer.prev_match"
-	ViewerYank      = "viewer.yank"
-	ViewerYankValue = "viewer.yank_value"
-	ViewerYankPath  = "viewer.yank_path"
-	ViewerYankKey   = "viewer.yank_key"
-	ViewerYankBoth  = "viewer.yank_both"
+	ViewerUp         = "viewer.up"
+	ViewerDown       = "viewer.down"
+	ViewerTop        = "viewer.top"
+	ViewerBottom     = "viewer.bottom"
+	ViewerPageUp     = "viewer.page_up"
+	ViewerPageDown   = "viewer.page_down"
+	ViewerUnfold     = "viewer.unfold"
+	ViewerFold       = "viewer.fold"
+	ViewerUnfoldAll  = "viewer.unfold_all"
+	ViewerFoldAll    = "viewer.fold_all"
+	ViewerSearch     = "viewer.search"
+	ViewerNextMatch  = "viewer.next_match"
+	ViewerPrevMatch  = "viewer.prev_match"
+	ViewerToggleWrap = "viewer.toggle_wrap"
+	ViewerYank       = "viewer.yank"
+	ViewerYankValue  = "viewer.yank_value"
+	ViewerYankPath   = "viewer.yank_path"
+	ViewerYankKey    = "viewer.yank_key"
+	ViewerYankBoth   = "viewer.yank_both"
 
 	SidebarUp       = "sidebar.up"
 	SidebarDown     = "sidebar.down"
@@ -189,6 +190,7 @@ var registry = []Spec{
 	{ID: ViewerSearch, Keys: []string{"/"}, Desc: "search keys and values"},
 	{ID: ViewerNextMatch, Keys: []string{"n"}, Desc: "next match"},
 	{ID: ViewerPrevMatch, Keys: []string{"N"}, Desc: "previous match"},
+	{ID: ViewerToggleWrap, Keys: []string{"z"}, Desc: "wrap or cut long strings"},
 	{ID: ViewerYank, Keys: []string{"y"}, Desc: "start a copy (then one of the keys below)"},
 	{ID: ViewerYankValue, Keys: []string{"y", "v"}, Desc: "after the copy key: the value", Scope: yankScope},
 	{ID: ViewerYankPath, Keys: []string{"p"}, Desc: "after the copy key: the path", Scope: yankScope},

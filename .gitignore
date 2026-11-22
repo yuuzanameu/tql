@@ -1,6 +1,6 @@
 bin
 *.csv
-PLAN.md
+CLAUDE.md
 __pycache__/
 example.json
 

@@ -339,7 +339,7 @@ func (t *Tab) HelpGroups() [][]key.Binding {
 	}
 	extra = append(extra,
 		Hint(k.Short(keymap.TableFilter), "filter the rows in view"),
-		Hint(k.Short(keymap.ToggleViewer), "JSON viewer"),
+		Hint(k.Short(keymap.ToggleViewer), "JSON viewer ("+k.Short(keymap.ViewerToggleWrap)+" wraps text)"),
 		Hint(k.Short(keymap.ViewerFoldAll), "fold all inside"),
 		Hint(k.Short(keymap.ViewerUnfoldAll), "unfold all beneath"),
 		Hint(k.Short(keymap.ViewerSearch)+" "+k.Short(keymap.ViewerNextMatch)+" "+k.Short(keymap.ViewerPrevMatch), "search viewer"),
