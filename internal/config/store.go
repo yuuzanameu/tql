@@ -66,6 +66,19 @@ func (s Store) Remove(name string) error {
 	})
 }
 
+// WriteKeys adds the given [keys.*] tables (as keymap.Map.TOML prints them) to the
+// file so that they can be edited there. It refuses when the file already has key
+// settings: those are the user's, and are never overwritten.
+func (s Store) WriteKeys(tables string) error {
+	return s.editWith(true, func(t *text, c Config) error {
+		if c.Keys != nil {
+			return errors.New("it already has [keys.*] settings; edit them there")
+		}
+		t.appendRaw(tables)
+		return nil
+	})
+}
+
 // ---- the file as lines ----------------------------------------------------------------
 
 // A line that opens a table, of any kind: [keys.table], [[connection]].
@@ -167,6 +180,21 @@ func (t *text) append(rendered []string) {
 	t.reset(out)
 }
 
+// appendRaw adds text at the end, after a blank line.
+func (t *text) appendRaw(block string) {
+	lines := t.lines
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	out := append([]string(nil), lines...)
+	if len(out) > 0 {
+		out = append(out, "")
+	}
+	out = append(out, strings.Split(strings.TrimRight(block, "\n"), "\n")...)
+	out = append(out, "")
+	t.reset(out)
+}
+
 func (t *text) reset(lines []string) {
 	n := parseText(strings.Join(lines, "\n"))
 	t.lines, t.spans = n.lines, n.spans
@@ -221,6 +249,10 @@ func anyEnv(string) string { return "x" }
 
 // edit reads the file, applies fn to its text, checks the result and writes it.
 func (s Store) edit(fn func(*text) error) error {
+	return s.editWith(false, func(t *text, _ Config) error { return fn(t) })
+}
+
+func (s Store) editWith(keysMayChange bool, fn func(*text, Config) error) error {
 	if s.Path == "" {
 		return errors.New("there is nowhere to save settings (no config location)")
 	}
@@ -243,7 +275,7 @@ func (s Store) edit(fn func(*text) error) error {
 	if len(t.spans) != len(before.Entries) {
 		return fmt.Errorf("%s: it defines connections in a form tql cannot edit in place (%d tables found for %d connections); edit it by hand", path, len(t.spans), len(before.Entries))
 	}
-	if err := fn(t); err != nil {
+	if err := fn(t, before); err != nil {
 		return err
 	}
 	updated := t.body()
@@ -256,7 +288,7 @@ func (s Store) edit(fn func(*text) error) error {
 	if err != nil {
 		return fmt.Errorf("%s: the result would not read back (%w); nothing was written", path, err)
 	}
-	if !reflect.DeepEqual(before.Keys, after.Keys) {
+	if !keysMayChange && !reflect.DeepEqual(before.Keys, after.Keys) {
 		return fmt.Errorf("%s: the edit would have changed the key settings; nothing was written", path)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

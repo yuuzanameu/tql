@@ -79,6 +79,12 @@ func build(w, h int, conns ...connection.Connection) Model {
 	m := New(conns)
 	m.SetRect(image.Rect(ox, oy, ox+w, oy+h))
 	m, _ = drive(m, m.Init())
+	// Servers only connect when opened; most tests want them listed.
+	for i, c := range conns {
+		if !connection.OneOff(c) {
+			m, _ = drive(m, m.Expand(i))
+		}
+	}
 	return m
 }
 
@@ -302,6 +308,7 @@ func TestLoadingErrorAndRetry(t *testing.T) {
 	bad := stub{name: "bad.json", err: errors.New("boom"), calls: &calls}
 	m := New([]connection.Connection{bad, stub{name: "ok", objs: objs("t")}})
 	m.SetRect(image.Rect(ox, oy, ox+30, oy+12))
+	open0, open1 := m.Expand(0), m.Expand(1) // opening them is what connects
 
 	// Before the listings arrive, both show a loading row.
 	text := strings.Join(screen(m), "\n")
@@ -309,7 +316,7 @@ func TestLoadingErrorAndRetry(t *testing.T) {
 		t.Errorf("loading state:\n%s", text)
 	}
 
-	m, _ = drive(m, m.Init())
+	m, _ = drive(m, m.Init(), open0, open1)
 	lines := screen(m)
 	if !strings.Contains(lines[3], "bad.json") || !strings.HasSuffix(strings.TrimRight(lines[3], " "), "!") || !strings.Contains(lines[4], "! boom") {
 		t.Fatalf("error state:\n%s", strings.Join(lines, "\n"))
@@ -965,7 +972,7 @@ func TestMountedObjectsAreMarkedLighterThanTheActiveOne(t *testing.T) {
 func TestAddReplaceAndRemoveChangeTheList(t *testing.T) {
 	m := build(30, 12, two()...)
 	cmd := m.Add(stub{name: "cities.csv", objs: []connection.Object{{Name: "cities.csv", Count: 9}}})
-	m, _ = drive(m, cmd)
+	m, _ = drive(m, cmd, m.Expand(2))
 	if v := strings.Join(screen(m), "\n"); !strings.Contains(v, "cities.csv") || !strings.Contains(v, "9") {
 		t.Errorf("an added connection is listed with its count:\n%s", v)
 	}
@@ -974,7 +981,7 @@ func TestAddReplaceAndRemoveChangeTheList(t *testing.T) {
 	}
 
 	old := m.UID(0)
-	m, _ = drive(m, m.Replace(0, stub{name: "renamed.csv", objs: []connection.Object{{Name: "renamed.csv", Count: 5}}}))
+	m, _ = drive(m, m.Replace(0, stub{name: "renamed.csv", objs: []connection.Object{{Name: "renamed.csv", Count: 5}}}), m.Expand(0))
 	if v := strings.Join(screen(m), "\n"); !strings.Contains(v, "renamed.csv") || strings.Contains(v, "people.csv") {
 		t.Errorf("replaced:\n%s", v)
 	}
@@ -996,7 +1003,7 @@ func TestAddReplaceAndRemoveChangeTheList(t *testing.T) {
 func TestAnAnswerForAReplacedEntryIsDropped(t *testing.T) {
 	m := build(30, 12, two()...)
 	stale := m.UID(0)
-	m, _ = drive(m, m.Replace(0, stub{name: "new.csv", objs: []connection.Object{{Name: "new.csv", Count: 1}}}))
+	m, _ = drive(m, m.Replace(0, stub{name: "new.csv", objs: []connection.Object{{Name: "new.csv", Count: 1}}}), m.Expand(0))
 	m, _ = m.Update(ObjectsMsg{UID: stale, Conn: 0, Objects: objs("ghost")})
 	if strings.Contains(strings.Join(screen(m), "\n"), "ghost") {
 		t.Error("the late answer for the old connection was applied")
@@ -1053,5 +1060,47 @@ func TestEveryHighlightedStateUsesTheTableCellColour(t *testing.T) {
 		if strings.Contains(v, old) {
 			t.Errorf("%s: still draws the old #1E4951", name)
 		}
+	}
+}
+
+func TestAServerDoesNotConnectUntilItIsOpened(t *testing.T) {
+	calls := 0
+	srv := stub{name: "prod", objs: objs("books", "authors"), calls: &calls}
+	file := stub{name: "a.csv", kind: "file", objs: objs("a.csv")}
+	m := New([]connection.Connection{srv, file})
+	m.SetRect(image.Rect(ox, oy, ox+30, oy+12))
+	m, _ = drive(m, m.Init())
+	if calls != 0 {
+		t.Fatalf("starting up listed the server (%d calls)", calls)
+	}
+	lines := screen(m)
+	if !strings.Contains(lines[3], "▸ prod") || strings.Contains(strings.Join(lines, "\n"), "loading") || strings.Contains(strings.Join(lines, "\n"), "books") {
+		t.Errorf("collapsed and quiet:\n%s", strings.Join(lines, "\n"))
+	}
+	if !strings.Contains(strings.Join(lines, "\n"), "a.csv") {
+		t.Error("files load at once")
+	}
+	// A filter does not connect it either.
+	m = typeText(func() Model { m, _ = key(m, "/"); return m }(), "pro")
+	if calls != 0 {
+		t.Error("filtering must not connect")
+	}
+	m, _ = key(m, "esc")
+	m, _ = key(m, "esc")
+	// The first expansion connects, once.
+	m, cmd := key(m, "enter")
+	if cmd == nil {
+		t.Fatal("opening it connects")
+	}
+	m, _ = drive(m, cmd)
+	if calls != 1 || !strings.Contains(strings.Join(screen(m), "\n"), "books") {
+		t.Errorf("calls %d:\n%s", calls, strings.Join(screen(m), "\n"))
+	}
+	// Collapsing and expanding again does not reconnect.
+	m, _ = key(m, "left")
+	m, cmd = key(m, "right")
+	m, _ = drive(m, cmd)
+	if calls != 1 {
+		t.Errorf("%d calls", calls)
 	}
 }

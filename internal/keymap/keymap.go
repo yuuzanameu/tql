@@ -143,7 +143,7 @@ var registry = []Spec{
 	{ID: Quit, Keys: []string{"q"}, Desc: "quit"},
 	{ID: Help, Keys: []string{"?"}, Desc: "show the keys and the mouse"},
 	{ID: FocusSidebar, Keys: []string{"alt+left"}, Desc: "focus the sidebar (revealing it); from the viewer, the table"},
-	{ID: FocusBench, Keys: []string{"alt+right"}, Desc: "focus the bench; from the table, the JSON viewer"},
+	{ID: FocusBench, Keys: []string{"alt+right"}, Desc: "focus the bench; from the table, the JSON viewer if it is open"},
 	{ID: CloseTab, Keys: []string{"ctrl+w"}, Desc: "close the active tab"},
 	{ID: ToggleSidebar, Keys: []string{"ctrl+b", "ctrl+\\"}, Desc: "collapse or reveal the sidebar"},
 	{ID: NewConnection, Keys: []string{"ctrl+n"}, Desc: "open or put away the new-connection pop-up"},

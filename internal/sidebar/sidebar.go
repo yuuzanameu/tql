@@ -62,6 +62,10 @@ const (
 	loading state = iota
 	ready
 	failed
+	// idle is a server that has not been asked for anything yet: it is listed
+	// collapsed, and connects the first time it is expanded. Files are cheap and
+	// local, so they load at once.
+	idle
 )
 
 // nextUID gives every entry a unique identity for as long as the program runs.
@@ -130,7 +134,20 @@ func New(conns []connection.Connection) Model {
 }
 
 func newEntry(c connection.Connection) *entry {
-	return &entry{uid: int(nextUID.Add(1)), conn: c, oneOff: connection.OneOff(c), state: loading, expanded: true}
+	e := &entry{uid: int(nextUID.Add(1)), conn: c, oneOff: connection.OneOff(c), state: loading, expanded: true}
+	if !e.oneOff {
+		e.state, e.expanded = idle, false // no network traffic until the user opens it
+	}
+	return e
+}
+
+// wake starts listing entry i if it is a server nobody has connected to yet.
+func (m Model) wake(i int) tea.Cmd {
+	if e := m.entries[i]; e.state == idle {
+		e.state = loading
+		return m.list(i)
+	}
+	return nil
 }
 
 // SetKeymap changes what the sidebar's keys do.
@@ -148,7 +165,7 @@ func (m Model) UID(i int) int {
 // Add lists a new connection after the others and starts loading its objects.
 func (m *Model) Add(c connection.Connection) tea.Cmd {
 	m.entries = append(m.entries, newEntry(c))
-	return m.list(len(m.entries) - 1)
+	return m.listIfFile(len(m.entries) - 1)
 }
 
 // Replace swaps the connection at i for an edited one (back to loading, and
@@ -159,7 +176,26 @@ func (m *Model) Replace(i int, c connection.Connection) tea.Cmd {
 	}
 	m.entries[i] = newEntry(c)
 	m.clamp()
-	return m.list(i)
+	return m.listIfFile(i)
+}
+
+// Expand opens connection i, connecting to it if it never has (what a click or the
+// right arrow on it does).
+func (m *Model) Expand(i int) tea.Cmd {
+	if i < 0 || i >= len(m.entries) {
+		return nil
+	}
+	m.entries[i].expanded = true
+	m.clamp()
+	return m.wake(i)
+}
+
+// listIfFile lists a file at once; a server waits until it is expanded.
+func (m Model) listIfFile(i int) tea.Cmd {
+	if m.entries[i].oneOff {
+		return m.list(i)
+	}
+	return nil
 }
 
 // Remove drops the connection at i; those after it move up one.
@@ -179,11 +215,11 @@ func (m *Model) Remove(i int) {
 	m.clamp()
 }
 
-// Init starts listing every connection's objects.
+// Init starts listing the files. Servers are left alone until they are expanded.
 func (m Model) Init() tea.Cmd {
 	cmds := make([]tea.Cmd, len(m.entries))
 	for i := range m.entries {
-		cmds[i] = m.list(i)
+		cmds[i] = m.listIfFile(i)
 	}
 	return tea.Batch(cmds...)
 }
@@ -312,6 +348,8 @@ func (m Model) rows() []row {
 			continue
 		}
 		switch {
+		case e.state == idle:
+			// nothing to show until it connects
 		case e.state == loading:
 			out = append(out, row{kind: rowLoading, conn: i})
 		case e.state == failed:
@@ -512,6 +550,9 @@ func (m Model) activate(i int) (Model, tea.Cmd) {
 	case rowConn:
 		e.expanded = !e.expanded
 		m.clamp()
+		if e.expanded {
+			return m, m.wake(r.conn) // the first expansion is what connects
+		}
 	case rowFlat:
 		switch {
 		case e.state == failed: // clicking a file that failed tries it again
@@ -782,7 +823,7 @@ func (m Model) renderRow(r row, idx, cw int) string {
 	switch r.kind {
 	case rowConn:
 		chev := "▸"
-		if e.expanded || strings.TrimSpace(m.filter) != "" {
+		if e.state != idle && (e.expanded || strings.TrimSpace(m.filter) != "") {
 			chev = "▾"
 		}
 		left, leftStyle = chev+" "+e.conn.Name(), on(connStyle)

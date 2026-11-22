@@ -355,3 +355,37 @@ func TestAddedTablesComeOutInTheOrderAdded(t *testing.T) {
 		t.Errorf("tidy:\n%q", read(t, path))
 	}
 }
+
+func TestWriteKeysAddsTheDefaultsOnceAndKeepsTheRest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	_ = os.WriteFile(path, []byte(hand), 0o600)
+	t.Setenv("STAGING_KEY", "x")
+	// hand already has [keys.table]: refused, untouched.
+	err := (Store{Path: path}).WriteKeys("[keys.shell]\nquit = [\"q\"]\n")
+	if err == nil || !strings.Contains(err.Error(), "already has [keys.*]") || read(t, path) != hand {
+		t.Fatalf("%v", err)
+	}
+	// A file with only connections gets the tables, and nothing else moves.
+	only := "# mine\n[[connection]]\nname = \"a\"\nkind = \"typesense\"\nhost = \"h\"\napi_key = \"k\"\n"
+	_ = os.WriteFile(path, []byte(only), 0o600)
+	tables := "[keys.shell]\nquit = [\"x\"]\n\n[keys.table]\nup = [\"up\"]\n"
+	if err := (Store{Path: path}).WriteKeys(tables); err != nil {
+		t.Fatal(err)
+	}
+	got := read(t, path)
+	if !strings.HasPrefix(got, only) || !strings.Contains(got, "[keys.table]\nup = [\"up\"]") {
+		t.Errorf("%s", got)
+	}
+	cfg, err := Load(path, true)
+	if err != nil || len(cfg.Entries) != 1 {
+		t.Fatalf("%v", err)
+	}
+	if km, err := cfg.Keymap(); err != nil || km.Keys("shell.quit")[0] != "x" {
+		t.Errorf("%v", err)
+	}
+	// A missing file is created with just the keys.
+	fresh := filepath.Join(t.TempDir(), "n", "config.toml")
+	if err := (Store{Path: fresh}).WriteKeys(tables); err != nil || read(t, fresh) != tables {
+		t.Errorf("%v %q", err, read(t, fresh))
+	}
+}

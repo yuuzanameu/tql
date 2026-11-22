@@ -45,13 +45,19 @@ func TestAltArrowsHopBetweenSidebarAndBench(t *testing.T) {
 		t.Error("alt+right goes back to the bench")
 	}
 	h.press(tea.KeyRight, tea.ModAlt)
-	if h.m.Focus() != FocusBench || !h.m.Bench().ViewerFocused() {
-		t.Error("one more hop right from the table is the JSON viewer")
+	if h.m.Focus() != FocusBench || h.m.Bench().ViewerFocused() || h.m.Bench().ViewerOpen() {
+		t.Error("alt+right from the table does not open or enter the JSON viewer")
 	}
+	h.press('o', tea.ModCtrl)
 	h.press(tea.KeyLeft, tea.ModAlt)
 	if h.m.Focus() != FocusBench || h.m.Bench().ViewerFocused() {
 		t.Error("one hop left from the viewer is the table, not the sidebar")
 	}
+	h.press(tea.KeyRight, tea.ModAlt)
+	if !h.m.Bench().ViewerFocused() || !h.m.Bench().ViewerOpen() {
+		t.Error("with the viewer still open, alt+right from the table hops back into it")
+	}
+	h.press(tea.KeyLeft, tea.ModAlt)
 	// A collapsed sidebar is revealed when you ask to go there.
 	h.press('b', tea.ModCtrl)
 	if h.m.Shell().Visible() {
@@ -572,9 +578,13 @@ func TestCtrlOShowsAndHidesTheViewerBesideTheTable(t *testing.T) {
 
 func TestAltArrowsHopSidebarTableViewerAndBack(t *testing.T) {
 	h := multi(t, 140, 30, jsonRows(t)...)
-	h.press(tea.KeyRight, tea.ModAlt) // table -> viewer (opening it)
-	if !h.m.Bench().ViewerFocused() || !h.m.Bench().ViewerOpen() {
-		t.Fatal("alt+right from the table enters the viewer")
+	h.press(tea.KeyRight, tea.ModAlt)
+	if h.m.Bench().ViewerFocused() || h.m.Bench().ViewerOpen() {
+		t.Fatal("alt+right from the table never opens the viewer")
+	}
+	h.press('o', tea.ModCtrl)
+	if !h.m.Bench().ViewerFocused() {
+		t.Fatal("ctrl+o opens and enters it")
 	}
 	h.press(tea.KeyRight, tea.ModAlt)
 	if !h.m.Bench().ViewerFocused() {
@@ -596,7 +606,7 @@ func TestAltArrowsHopSidebarTableViewerAndBack(t *testing.T) {
 
 func TestViewerKeysFoldAndEscReturnsToTheTable(t *testing.T) {
 	h := multi(t, 140, 30, jsonRows(t)...)
-	h.press(tea.KeyRight, tea.ModAlt)
+	h.press('o', tea.ModCtrl)
 	v := h.m.Bench().Tab().Viewer()
 	full := v.Tree().Visible()
 	for _, k := range []string{"j", "j", "j"} { // root -> id -> name -> tags
@@ -791,6 +801,7 @@ func withKeys(t *testing.T, o keymap.Overrides, conns ...connection.Connection) 
 	h := &harness{t: t, m: New(Options{Connections: conns, PageSize: 100, OpenFirst: true, Keymap: km})}
 	h.deliver(tea.WindowSizeMsg{Width: 150, Height: 40})
 	h.run(h.m.Init())
+	h.expandServers()
 	return h
 }
 

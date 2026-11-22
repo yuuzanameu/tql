@@ -69,6 +69,7 @@ func main() {
 	pageSize := flag.Int("page-size", bench.DefaultPageSize, "rows per page for non-local sources (10-500)")
 	latency := flag.Duration("latency", 0, "artificial per-request latency for -fake, e.g. 150ms")
 	printKeys := flag.Bool("print-keys", false, "print every key binding in force, as settings-file tables to copy and edit, and exit")
+	writeKeys := flag.Bool("write-keys", false, "write the default key bindings into the settings file, where they can be edited, and exit")
 	configPath := flag.String("config", "", "settings file with saved connections (default: $XDG_CONFIG_HOME/tql/config.toml)")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "%s\n\n", usageHeader(os.Args[0]))
@@ -83,7 +84,7 @@ func main() {
 	// With no file the app simply opens, empty; the usage text is only for -h and
 	// -help (the flag package prints it and exits).
 	files := flag.Args()
-	cfg, err := loadConfig(*configPath, *configPath != "")
+	cfg, err := loadConfig(*configPath, *configPath != "" && !*writeKeys) // -write-keys may create the file
 	if err != nil {
 		fatal(err)
 	}
@@ -93,6 +94,17 @@ func main() {
 	}
 	if *printKeys {
 		fmt.Print(km.TOML())
+		return
+	}
+	if *writeKeys {
+		path := *configPath
+		if path == "" {
+			path = config.DefaultPath()
+		}
+		if err := (config.Store{Path: path}).WriteKeys(km.TOML()); err != nil {
+			fatal(err)
+		}
+		fmt.Printf("tql: key bindings written to %s; edit them there\n", path)
 		return
 	}
 	saved := cfg.Connections(os.Getenv)

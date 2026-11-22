@@ -321,13 +321,14 @@ func (m *Model) applyForm(msg tea.Msg) tea.Cmd {
 		if msg.Index < 0 || msg.Index >= len(m.conns) {
 			m.conns = append(m.conns, msg.Conn)
 			m.listed = append(m.listed, nil)
-			cmd = m.tree.Add(msg.Conn)
+			// Adding it is the user's own act, so it connects now (checking what was typed).
+			cmd = tea.Batch(m.tree.Add(msg.Conn), m.tree.Expand(len(m.conns)-1))
 		} else {
 			// Whatever the old settings had open is no longer what is shown.
 			m.bench.CloseConn(msg.Index)
 			m.conns[msg.Index] = msg.Conn
 			m.listed[msg.Index] = nil
-			cmd = m.tree.Replace(msg.Index, msg.Conn)
+			cmd = tea.Batch(m.tree.Replace(msg.Index, msg.Conn), m.tree.Expand(msg.Index))
 		}
 	case connform.RemoveMsg:
 		if msg.Index >= 0 && msg.Index < len(m.conns) {
@@ -627,8 +628,8 @@ func (m *Model) shellKeyAlone(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		m.relayout()
 		return m.bench.Prefetch(), true
 	case m.keys.Is(keymap.FocusBench, msg):
-		if m.focus == FocusBench && m.bench.Tab() != nil {
-			m.bench.FocusViewer() // from the table, one hop right is the viewer (opened if need be)
+		if m.focus == FocusBench && m.bench.ViewerOpen() && !m.bench.ViewerFocused() {
+			m.bench.FocusViewer() // one hop right from the table is the viewer, but only if it is already open
 			return m.bench.Prefetch(), true
 		}
 		m.setFocus(FocusBench)

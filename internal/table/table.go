@@ -57,6 +57,7 @@ type Model struct {
 
 	// Computed by layout().
 	viewW, bodyH int
+	fillW        int // width to the right of the last column that is painted like a continuation of its rows
 	gutterW      int // width of the frozen line-number column
 	vbar, hbar   bool
 
@@ -337,7 +338,7 @@ func (m Model) Width() int {
 	if m.viewW <= 0 {
 		return 0
 	}
-	return m.gutterW + m.viewW + b2i(m.vbar)
+	return m.gutterW + m.viewW + m.fillW + b2i(m.vbar)
 }
 
 func (m Model) Height() int {
@@ -379,6 +380,13 @@ func (m *Model) layout() {
 	m.hbar, m.vbar = hbar, vbar
 	m.fitTo(availW - b2i(vbar))
 	m.viewW = max(min(m.totalW, availW-b2i(vbar)), 0)
+	// When the columns do not fill the pane, the space after the last one is painted
+	// like the rows and the header, as if that column simply went on (it is not part of
+	// the column: hover, clicks and the sort arrow stay within its real width).
+	m.fillW = 0
+	if m.viewW > 0 {
+		m.fillW = max(availW-b2i(vbar)-m.viewW, 0)
+	}
 	m.bodyH = max(min(n, bodyMax-b2i(hbar)), 0)
 	m.clampOffsets()
 }
@@ -651,7 +659,7 @@ func (m Model) View() string {
 			hs, hl = m.viewW, 0 // nothing to scroll: just the empty track
 		}
 		bar := strip(m.thinStyle(m.styles.Gutter), m.gutterW) + // the gutter doesn't scroll
-			strip(track, hs) + strip(thumb, hl) + strip(track, m.viewW-hs-hl)
+			strip(track, hs) + strip(thumb, hl) + strip(track, m.viewW+m.fillW-hs-hl)
 		if m.vbar {
 			bar += track.Render(hBarChar)
 		}
@@ -706,7 +714,29 @@ func (m Model) renderLine(r int) string {
 	if !any {
 		return ""
 	}
+	if m.fillW > 0 {
+		sb.WriteString(m.fill(r))
+	}
 	return sb.String()
+}
+
+// fill paints the space after the last column for line r (-1 = header) in the colour
+// the line's other cells have: the header's, the highlight of the active or selected
+// row, or the even/odd row colour.
+func (m Model) fill(r int) string {
+	if r < 0 {
+		return m.styles.Header.Render(spaces(m.fillW))
+	}
+	base := lookRow
+	switch {
+	case m.rowMode && r == m.active.Row:
+		base = lookActive
+	case m.rowSelected(r):
+		base = lookSelected
+	case r%2 != 0:
+		base = lookAltRow
+	}
+	return m.paints.get(m.styles, base, fgNone).wrap(spaces(m.fillW))
 }
 
 // renderCell renders one cell, reading its row from the data.

@@ -38,7 +38,18 @@ func multi(t *testing.T, w, h int, conns ...connection.Connection) *harness {
 	hs := &harness{t: t, m: New(Options{Connections: conns, PageSize: 100, OpenFirst: true})}
 	hs.deliver(tea.WindowSizeMsg{Width: w, Height: h})
 	hs.run(hs.m.Init())
+	hs.expandServers()
 	return hs
+}
+
+// expandServers opens every saved connection, which is what connects it: servers
+// stay idle until then.
+func (h *harness) expandServers() {
+	for i, c := range h.m.conns {
+		if !connection.OneOff(c) {
+			h.run(h.m.tree.Expand(i))
+		}
+	}
 }
 
 // files is two one-off files: people.csv (3 rows) and books.json (2 rows).
@@ -565,13 +576,17 @@ func TestTheWheelOverTheSidebarScrollsTheListNotTheTable(t *testing.T) {
 
 // listing is a saved connection with a fixed list of objects that cannot be opened.
 type listing struct {
-	name string
-	objs []connection.Object
+	name  string
+	objs  []connection.Object
+	calls *int // listings made, when a test wants to count them
 }
 
 func (l *listing) Name() string { return l.name }
 func (l *listing) Kind() string { return "typesense" }
 func (l *listing) Objects(context.Context) ([]connection.Object, error) {
+	if l.calls != nil {
+		*l.calls++
+	}
 	return l.objs, nil
 }
 func (l *listing) Open(context.Context, connection.Object) (source.Source, error) {
@@ -647,4 +662,23 @@ func TestHoveringTheListChangesColourOnly(t *testing.T) {
 	if h.m.View().Content != before {
 		t.Error("leaving the sidebar removes the hover")
 	}
+}
+
+func TestNoServerIsContactedUntilTheUserOpensIt(t *testing.T) {
+	calls := 0
+	srv := openable{listing: &listing{name: "prod", objs: []connection.Object{{Name: "books", Count: 3}}, calls: &calls}, src: fakeSource(t)}
+	f := connection.File(writeTemp(t, "a.csv", threePeopleCSV), "")
+	h := &harness{t: t, m: New(Options{Connections: []connection.Connection{srv, f}, PageSize: 100, OpenFirst: true})}
+	h.deliver(tea.WindowSizeMsg{Width: 120, Height: 40})
+	h.run(h.m.Init())
+	if calls != 0 {
+		t.Fatalf("launching connected to the server (%d)", calls)
+	}
+	h.wantSidebar("prod")
+	h.wantSidebar("a.csv") // the file still opens by itself
+	h.clickTreeRow(0)      // expanding the server is what connects
+	if calls != 1 {
+		t.Errorf("one connection after opening it, got %d", calls)
+	}
+	h.wantSidebar("books")
 }

@@ -50,7 +50,7 @@ type drag struct {
 func (m Model) barAt(sx, sy int) (a axis, pos int, ok bool) {
 	x, y := sx-m.originX-m.gutterW, sy-m.originY-1 // y: 0 = first body line
 	switch {
-	case m.vbar && x == m.viewW && y >= 0 && y < m.bodyH:
+	case m.vbar && x == m.viewW+m.fillW && y >= 0 && y < m.bodyH:
 		return axisV, y, true
 	case m.hbar && y == m.bodyH && x >= 0 && x < m.viewW:
 		return axisH, x, true

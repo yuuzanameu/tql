@@ -427,7 +427,7 @@ func TestHugeTable(t *testing.T) {
 	m.SetOrigin(0, 0)
 
 	// Drag the vertical thumb to the very bottom.
-	bx := m.gutterW + m.viewW
+	bx := m.gutterW + m.viewW + m.fillW
 	m, _ = m.Update(tea.MouseClickMsg{X: bx, Y: 1, Button: tea.MouseLeft})
 	m, _ = m.Update(tea.MouseMotionMsg{X: bx, Y: 1000, Button: tea.MouseLeft})
 	m, _ = m.Update(tea.MouseReleaseMsg{X: bx, Y: 1000, Button: tea.MouseLeft})
@@ -468,7 +468,7 @@ func TestFooterStripAlwaysPresent(t *testing.T) {
 	}
 	lines := strings.Split(m.View(), "\n")
 	last := lines[len(lines)-1]
-	if got := strings.Count(ansi.Strip(last), hBarChar); got != m.viewW+b2i(m.vbar)+m.gutterW {
+	if got := strings.Count(ansi.Strip(last), hBarChar); got != m.Width() {
 		t.Errorf("footer has %d strip cells, want the full table width %d", got, m.Width())
 	}
 	// With nothing to scroll it is all track: no thumb colour is used.
@@ -585,5 +585,84 @@ func TestThinScrollbarRowTakesTheFooterColour(t *testing.T) {
 	m.SetStyles(st)
 	if bare := strings.Split(m.View(), "\n"); strings.Contains(bare[len(bare)-1], chrome) {
 		t.Error("with no StripBG the strip must not invent a background")
+	}
+}
+
+func TestSpaceAfterTheLastColumnIsPaintedLikeTheRows(t *testing.T) {
+	m := sample(4, 2)
+	m.SetSize(120, 20)
+	m.SetOrigin(0, 0)
+	if m.fillW <= 0 || m.totalW+m.gutterW+m.fillW != 120 {
+		t.Fatalf("fill %d total %d gutter %d", m.fillW, m.totalW, m.gutterW)
+	}
+	if m.Width() != 120 {
+		t.Errorf("the table spans the whole pane: %d", m.Width())
+	}
+	st := m.styles
+	lines := strings.Split(m.View(), "\n")
+	for i, l := range lines[:1+m.bodyH] {
+		if w := ansi.StringWidth(l); w != 120 {
+			t.Errorf("line %d is %d wide", i, w)
+		}
+	}
+	// The header and the zebra rows carry on to the edge in their own colours.
+	if !strings.HasSuffix(lines[0], st.Header.Render(strings.Repeat(" ", m.fillW))) {
+		t.Error("the header runs to the edge")
+	}
+	// row 1 is odd: alt colour; the active cell's row is not highlighted outside the cell
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	lines = strings.Split(m.View(), "\n")
+	odd, even := prefixOf(st.AltRow), prefixOf(st.Row)
+	if !strings.Contains(lines[2], odd+strings.Repeat(" ", m.fillW)) || !strings.Contains(lines[1], even+strings.Repeat(" ", m.fillW)) {
+		t.Error("each row's fill matches its colour")
+	}
+	// The fill is not a cell: no hover, no click, no sort arrow.
+	m.SetOrigin(0, 0)
+	x := m.gutterW + m.viewW + 2
+	if _, ok := m.cellAt(x, 2); ok {
+		t.Error("the fill is not a cell")
+	}
+	if _, _, ok := m.headerZone(x, 0); ok {
+		t.Error("nor a header")
+	}
+	before := m.active
+	m, _ = m.Update(tea.MouseClickMsg{X: x, Y: 2, Button: tea.MouseLeft})
+	if m.active != before {
+		t.Error("clicking the fill selects nothing")
+	}
+}
+
+func TestRowModeAndSelectionExtendThroughTheFill(t *testing.T) {
+	m := sample(4, 2)
+	m.SetSize(120, 20)
+	m.SetRowMode(true)
+	st := m.styles
+	lines := strings.Split(m.View(), "\n")
+	if !strings.Contains(lines[1], prefixOf(st.Active)+strings.Repeat(" ", m.fillW)) {
+		t.Error("the active row's highlight reaches the edge in row mode")
+	}
+}
+
+func TestNoFillWhenTheColumnsFillThePane(t *testing.T) {
+	m := sample(4, 20)
+	m.SetSize(80, 20)
+	if m.fillW != 0 {
+		t.Errorf("fill %d", m.fillW)
+	}
+	for i, l := range strings.Split(m.View(), "\n") {
+		if w := ansi.StringWidth(l); w != m.Width() {
+			t.Errorf("line %d is %d, want %d", i, w, m.Width())
+		}
+	}
+	// With a vertical scrollbar the fill leaves room for it.
+	n := sample(100, 2)
+	n.SetSize(120, 10)
+	if !n.vbar || n.Width() != 120 {
+		t.Errorf("vbar %v width %d", n.vbar, n.Width())
+	}
+	for i, l := range strings.Split(n.View(), "\n") {
+		if w := ansi.StringWidth(l); w != 120 {
+			t.Errorf("line %d is %d", i, w)
+		}
 	}
 }
