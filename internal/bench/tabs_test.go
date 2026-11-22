@@ -20,11 +20,11 @@ func pump(m Model, cmds ...tea.Cmd) Model {
 		if c == nil {
 			continue
 		}
-		if b, ok := c().(tea.BatchMsg); ok {
+		msg := c() // once: a command is run exactly one time
+		if b, ok := msg.(tea.BatchMsg); ok {
 			cmds = append(cmds, b...)
 			continue
 		}
-		msg := c()
 		var cmd tea.Cmd
 		m, cmd = m.Update(msg)
 		cmds = append(cmds, cmd)

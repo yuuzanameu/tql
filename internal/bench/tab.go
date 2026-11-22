@@ -39,6 +39,8 @@ type Tab struct {
 	schema   source.Schema // the source's columns, to turn sort clicks back into names
 	haveCols bool          // columns are sized once the first page has arrived
 
+	status string // a short message in the footer ("copied 3 rows"), until the next key or click
+
 	area   image.Rectangle // where the table goes, in screen coordinates
 	footer image.Rectangle // the footer row
 }
@@ -169,12 +171,32 @@ func (t *Tab) Update(msg tea.Msg, focused bool) tea.Cmd {
 	switch msg := msg.(type) {
 	case table.SortMsg:
 		return t.applySort(msg.Keys)
+	case table.YankMsg:
+		return t.yank(msg)
+	case tea.MouseClickMsg:
+		t.status = ""
 	case tea.KeyPressMsg:
 		if !focused {
 			return nil
 		}
-		if msg.String() == "r" {
+		t.status = ""
+		switch msg.String() {
+		case "r":
 			cmds = append(cmds, t.win.Retry())
+		case "n", "p":
+			// Next and previous page, for sources that are paginated. These keys
+			// are the table's only while it has the keyboard: the shell routes keys
+			// to the focused pane, so a future query editor would get them as text.
+			if t.slice != nil {
+				d := 1
+				if msg.String() == "p" {
+					d = -1
+				}
+				if t.pager.SetPage(t.pager.Page + d) {
+					t.slice.SetRange(t.pager.Start(), t.pager.PerPage)
+					t.table.ToTop()
+				}
+			}
 		}
 	}
 
@@ -216,6 +238,9 @@ func (t *Tab) HelpGroups() [][]key.Binding {
 	var extra []key.Binding
 	if t.slice != nil {
 		extra = append(extra, Hint("click ‹ 3 ›", "change page"))
+	}
+	if t.slice != nil {
+		extra = append(extra, Hint("n  p", "next / previous page"))
 	}
 	extra = append(extra, Hint("r", "retry a failed load"))
 	return append(groups, extra)

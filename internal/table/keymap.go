@@ -10,6 +10,9 @@ type KeyMap struct {
 	RowStart, RowEnd      key.Binding
 	Top, Bottom           key.Binding
 	ClearColumn           key.Binding
+	Select, SelectRows    key.Binding // v, V: start a selection
+	Yank, YankRow         key.Binding // y, Y: copy as JSON
+	Sort, SortAdd         key.Binding // s, S: cycle the active column's sort
 
 	// Display-only entries: they exist so mouse gestures show up in help.
 	// Their key names never match a real key press.
@@ -29,7 +32,13 @@ func DefaultKeyMap() KeyMap {
 		Top:      key.NewBinding(key.WithKeys("g", "ctrl+home"), key.WithHelp("g", "first row")),
 		Bottom:   key.NewBinding(key.WithKeys("G", "ctrl+end"), key.WithHelp("G", "last row")),
 
-		ClearColumn: key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "deselect column")),
+		ClearColumn: key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "deselect")),
+		Select:      key.NewBinding(key.WithKeys("v"), key.WithHelp("v", "select cells")),
+		SelectRows:  key.NewBinding(key.WithKeys("V"), key.WithHelp("V", "select rows")),
+		Yank:        key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "copy cell / selection")),
+		YankRow:     key.NewBinding(key.WithKeys("Y"), key.WithHelp("Y", "copy row / selection")),
+		Sort:        key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "sort column")),
+		SortAdd:     key.NewBinding(key.WithKeys("S"), key.WithHelp("S", "add sort column")),
 
 		clickHint:      key.NewBinding(key.WithKeys("·click"), key.WithHelp("click", "select cell")),
 		dragHint:       key.NewBinding(key.WithKeys("·drag"), key.WithHelp("drag bar", "scroll")),
@@ -52,6 +61,7 @@ func (k KeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.Left, k.Right},
 		{k.JumpUp, k.JumpDown, k.Top, k.Bottom, k.RowStart, k.RowEnd},
+		{k.Select, k.SelectRows, k.Yank, k.YankRow, k.Sort, k.SortAdd},
 		{k.clickHint, k.headerHint, k.sortHint, k.multiSortHint, k.unsortHint, k.wheelHint, k.shiftWheelHint, k.dragHint, k.ClearColumn},
 	}
 }

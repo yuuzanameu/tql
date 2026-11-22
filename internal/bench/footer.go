@@ -39,6 +39,9 @@ func (t *Tab) label() (text string, style lipgloss.Style) {
 	if err := t.viewErr(); err != nil {
 		return "error: " + err.Error() + "  (r: retry)", warn
 	}
+	if t.status != "" {
+		return t.status, keyStyle
+	}
 	n, exact := t.win.Len()
 	approx := ""
 	if !exact {

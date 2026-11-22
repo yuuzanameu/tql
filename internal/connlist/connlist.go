@@ -48,6 +48,7 @@ type Model struct {
 	rect     image.Rectangle
 	focused  bool
 	offset   int // the first visible row
+	cursor   int // the keyboard's row
 	hover    int // the row under the pointer, or -1
 	hoverAdd bool
 }
@@ -59,6 +60,7 @@ func New() Model { return Model{hover: -1} }
 func (m *Model) SetItems(items []Item) {
 	m.items = items
 	m.hover = -1
+	m.cursor = min(m.cursor, max(len(items)-1, 0))
 	m.clamp()
 }
 
@@ -89,6 +91,18 @@ func (m *Model) clamp() {
 	m.offset = min(max(m.offset, 0), max(len(m.items)-m.visible(), 0))
 }
 
+// move puts the keyboard cursor on row i and scrolls it into view.
+func (m *Model) move(i int) {
+	m.cursor = min(max(i, 0), max(len(m.items)-1, 0))
+	if v := m.visible(); v > 0 {
+		m.offset = min(max(m.offset, m.cursor-v+1), m.cursor)
+	}
+	m.clamp()
+}
+
+// Cursor is the keyboard's row (tests, mostly).
+func (m Model) Cursor() int { return m.cursor }
+
 // RowY is the screen line of connection i, or -1 when it is scrolled out of view.
 func (m Model) RowY(i int) int {
 	y := i - m.offset
@@ -116,9 +130,26 @@ func (m *Model) point(x, y int) {
 	m.hoverAdd = in(m.AddButton(), x, y)
 }
 
-// Update handles the mouse: hover, the wheel, and clicks.
+// Update handles keys (move, enter to edit) and the mouse (hover, the wheel,
+// clicks). Keys only matter while the list has the keyboard.
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	switch ev := msg.(type) {
+	case tea.KeyPressMsg:
+		switch ev.String() {
+		case "down", "j":
+			m.move(m.cursor + 1)
+		case "up", "k":
+			m.move(m.cursor - 1)
+		case "g", "home":
+			m.move(0)
+		case "G", "end":
+			m.move(len(m.items) - 1)
+		case "enter", "space", " ":
+			if m.cursor < len(m.items) {
+				idx := m.items[m.cursor].Index
+				return m, func() tea.Msg { return EditMsg{Index: idx} }
+			}
+		}
 	case tea.MouseMotionMsg:
 		m.point(ev.X, ev.Y)
 	case tea.MouseWheelMsg:
@@ -193,7 +224,7 @@ func (m Model) View() string {
 // highlighted, like the Tables view, so no colour touches the divider.
 func (m Model) row(i, w int) string {
 	bg := theme.Chrome
-	if i == m.hover {
+	if i == m.hover || (m.focused && i == m.cursor) {
 		bg = lipgloss.Color(theme.HexHover)
 	}
 	it := m.items[i]

@@ -166,3 +166,61 @@ func TestEditReportsTheItemsOwnIndex(t *testing.T) {
 		t.Errorf("the second row is connection 9 in the shell's list, got %v", msgOf(cmd))
 	}
 }
+
+func TestKeysMoveTheCursorAndEnterEdits(t *testing.T) {
+	m := New()
+	m.SetItems([]Item{{Index: 3, Name: "a"}, {Index: 7, Name: "b"}, {Index: 8, Name: "c"}})
+	m.SetRect(image.Rect(0, 0, 30, 8))
+	m.SetFocused(true)
+	press := func(s string) {
+		m, _ = m.Update(tea.KeyPressMsg{Code: []rune(s)[0], Text: s})
+	}
+	press("j")
+	press("j")
+	press("j") // stops at the last row
+	if m.Cursor() != 2 {
+		t.Errorf("cursor %d", m.Cursor())
+	}
+	press("k")
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if got, ok := msgOf(cmd).(EditMsg); !ok || got.Index != 7 {
+		t.Errorf("enter edits the cursor's connection (shell index 7): %v", msgOf(cmd))
+	}
+	press("g")
+	if m.Cursor() != 0 {
+		t.Error("g goes to the top")
+	}
+	press("G")
+	if m.Cursor() != 2 {
+		t.Error("G goes to the bottom")
+	}
+	// The cursor row is highlighted only while the list has the keyboard.
+	focused := m.View()
+	m.SetFocused(false)
+	if m.View() == focused || ansi.Strip(m.View()) != ansi.Strip(focused) {
+		t.Error("the cursor row is coloured only when focused")
+	}
+	// Enter with nothing listed does nothing.
+	e := New()
+	e.SetRect(image.Rect(0, 0, 30, 8))
+	if _, cmd := e.Update(tea.KeyPressMsg{Code: tea.KeyEnter}); cmd != nil {
+		t.Error("nothing to edit")
+	}
+}
+
+func TestTheCursorScrollsIntoView(t *testing.T) {
+	m := build(30, 5, 20) // 3 rows visible
+	m.SetFocused(true)
+	for range 10 {
+		m, _ = m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	}
+	if y := m.RowY(m.Cursor()); y < 0 {
+		t.Errorf("the cursor row %d is out of view (offset %d)", m.Cursor(), m.offset)
+	}
+	for range 10 {
+		m, _ = m.Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
+	}
+	if m.Cursor() != 0 || m.RowY(0) < 0 {
+		t.Error("and back")
+	}
+}

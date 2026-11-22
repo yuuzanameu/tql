@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -612,4 +613,14 @@ func TestHelpBoxFitsATypicalTerminalAndMentionsTheSidebar(t *testing.T) {
 			}
 		}
 	}
+}
+
+// clipboardText recognises Bubble Tea's set-clipboard message (an unexported
+// string type) and returns its text.
+func clipboardText(msg tea.Msg) (string, bool) {
+	v := reflect.ValueOf(msg)
+	if v.Kind() == reflect.String {
+		return v.String(), true
+	}
+	return "", false
 }

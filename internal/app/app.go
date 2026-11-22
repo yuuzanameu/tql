@@ -52,7 +52,8 @@ type Model struct {
 	form     connform.Model // the add/edit pop-up, while formOpen
 	formOpen bool
 	focus    Focus
-	modal    bool // the keys & mouse help box is open
+	pending  string // a key that starts a two-key command ("[" or "]"), waiting for the next
+	modal    bool   // the keys & mouse help box is open
 	w, h     int
 
 	conns     []connection.Connection
@@ -382,6 +383,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.tree, cmd = m.tree.Update(msg)
 			return m, cmd
 		}
+		if cmd, handled := m.shellKey(msg); handled {
+			return m, cmd
+		}
 		switch msg.String() {
 		case "q", "ctrl+c":
 			return m, tea.Quit
@@ -395,7 +399,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.tree, cmd = m.tree.Update(msg)
 				return m, cmd
 			}
-			return m, nil // the Connections view is a placeholder for now: no keys
+			if m.connsShowing() {
+				var cmd tea.Cmd
+				m.list, cmd = m.list.Update(msg)
+				return m, cmd
+			}
+			return m, nil
 		}
 
 	case tea.PasteMsg:
@@ -416,6 +425,58 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.bench, cmd = m.bench.Update(msg)
 	m.syncMarks() // a tab may have been selected or closed
 	return m, tea.Batch(cmd, m.bench.Prefetch())
+}
+
+// The shell's own keys. They work from any pane, and never while something is
+// capturing the keyboard (the help box, the form, the sidebar's filter box).
+const (
+	keyToSidebar  = "alt+left"  // focus the sidebar (revealing it if it is collapsed)
+	keyToBench    = "alt+right" // focus the bench
+	keyCloseTab   = "ctrl+w"    // close the active tab
+	keyToggleSide = "ctrl+b"    // collapse or reveal the sidebar (full-screens the bench)
+)
+
+// shellKey handles the keys above plus the two-key tab commands ]b and [b (next
+// and previous tab, as in Neovim). It reports whether it used the key.
+func (m *Model) shellKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	k := msg.String()
+	if p := m.pending; p != "" {
+		m.pending = "" // whatever comes next, the prefix has been spent
+		if k == "b" {
+			if p == "]" {
+				m.bench.CycleTab(1)
+			} else {
+				m.bench.CycleTab(-1)
+			}
+			m.syncMarks()
+			return m.bench.Prefetch(), true
+		}
+		// Not a tab command after all: the key is an ordinary key.
+	}
+	switch k {
+	case "[", "]":
+		m.pending = k
+		return nil, true
+	case keyToSidebar:
+		if !m.shell.Visible() {
+			m.shell.SetOpen(true)
+		}
+		m.setFocus(FocusSidebar)
+		m.relayout()
+		return m.bench.Prefetch(), true
+	case keyToBench:
+		m.setFocus(FocusBench)
+		return nil, true
+	case keyCloseTab:
+		m.bench.CloseTab()
+		m.syncMarks()
+		return m.bench.Prefetch(), true
+	case keyToggleSide:
+		m.shell.Toggle()
+		m.relayout()
+		return m.bench.Prefetch(), true
+	}
+	return nil, false
 }
 
 // mouse handles what belongs to the shell: the help box, the rail, the

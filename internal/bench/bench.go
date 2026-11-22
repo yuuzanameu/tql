@@ -151,7 +151,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, nil
 	}
 	switch msg.(type) {
-	case tea.KeyPressMsg, tea.MouseMsg, table.SortMsg:
+	case tea.KeyPressMsg, tea.MouseMsg, table.SortMsg, table.YankMsg:
 		return m, m.Tab().Update(msg, m.focused)
 	}
 	cmds := make([]tea.Cmd, len(m.tabs))

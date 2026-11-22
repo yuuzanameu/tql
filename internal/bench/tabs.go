@@ -254,6 +254,14 @@ func (m *Model) Activate(i int) {
 	m.reveal()
 }
 
+// CycleTab activates the next tab (d = 1) or the previous one (d = -1), wrapping
+// around at the ends.
+func (m *Model) CycleTab(d int) {
+	if n := len(m.tabs); n > 1 {
+		m.Activate((m.active + d + n) % n)
+	}
+}
+
 // CloseAt unmounts tab i: its requests are cancelled and it leaves the strip.
 // Closing the active tab activates its right neighbour, else its left.
 func (m *Model) CloseAt(i int) {

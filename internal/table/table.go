@@ -79,6 +79,11 @@ type Model struct {
 	colSel    bool
 	colSelIdx int
 
+	// sel is a selection in progress (v or V) and anchor where it began; the other
+	// corner is the active cell.
+	sel    selMode
+	anchor Pos
+
 	drag drag // scrollbar thumb being dragged, if any
 
 	originX, originY int // screen position of the table's top-left corner
@@ -149,6 +154,7 @@ func (m *Model) SetColumns(c []Column) {
 func (m *Model) SetData(d Data) {
 	m.data = d
 	m.active, m.hasHover = Pos{}, false
+	m.sel = selNone
 	m.xOff, m.yOff = 0, 0
 	m.layout()
 }
@@ -178,6 +184,7 @@ func (m Model) rowBase() int {
 // the active column, the horizontal scroll and any selected column. Use it
 // after switching pages.
 func (m *Model) ToTop() {
+	m.sel = selNone // the rows it covered are not the rows on screen any more
 	m.active.Row = 0
 	m.yOff = 0
 	m.refreshHover()
@@ -360,6 +367,12 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	var cmd tea.Cmd
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
+		if c, ok := m.handleSelectKey(msg); ok {
+			return m, c
+		}
+		if c, ok := m.handleSortKey(msg); ok {
+			return m, c
+		}
 		a := m.active
 		switch {
 		case key.Matches(msg, m.KeyMap.Up):
@@ -384,6 +397,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			m.moveTo(a.Row, len(m.cols)-1)
 		case key.Matches(msg, m.KeyMap.ClearColumn):
 			m.colSel = false
+			m.sel = selNone
 		}
 		m.refreshHover()
 
@@ -431,6 +445,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 					m.colSelIdx = col
 				}
 			} else if c, ok := m.cellAt(msg.X, msg.Y); ok {
+				m.sel = selNone // a click ends a selection and lands where it points
 				m.moveTo(c.Row, c.Col)
 				m.colSel = false
 			}
@@ -521,7 +536,7 @@ func (m Model) gutter(r int) string {
 		return m.styles.Header.Render(strings.Repeat(" ", m.gutterW))
 	}
 	style := m.styles.Gutter
-	if r == m.active.Row {
+	if r == m.active.Row || m.rowSelected(r) {
 		style = m.styles.GutterActive
 	}
 	num := strconv.Itoa(m.rowBase() + r + 1)
@@ -592,6 +607,8 @@ func (m Model) renderCellIn(cells []Cell, loaded bool, r, c int) string {
 	switch {
 	case active:
 		style = m.styles.Active
+	case m.inSelection(r, c):
+		style = m.styles.Selected
 	case m.hasHover && m.hover == (Pos{r, c}):
 		style = m.styles.Hover
 	case m.colSel && m.colSelIdx == c:

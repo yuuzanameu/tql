@@ -18,7 +18,13 @@ func (m Model) helpGroups() [][]key.Binding {
 		bench.Hint("click a name", "open it, or expand"),
 		bench.Hint("/", "filter the tree"),
 		bench.Hint("↑↓ ←→ enter", "move in the tree"),
-		bench.Hint("Connections: +", "add; click one to edit"),
+		bench.Hint("Connections: +", "add; click or enter to edit"),
+	})
+	groups = append(groups, []key.Binding{
+		bench.Hint("alt+←  alt+→", "focus sidebar / bench"),
+		bench.Hint("]b  [b", "next / previous tab"),
+		bench.Hint("ctrl+w", "close tab"),
+		bench.Hint("ctrl+b", "collapse sidebar"),
 	})
 	return append(groups, []key.Binding{
 		bench.Hint("?", "this help"),

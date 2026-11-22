@@ -44,6 +44,9 @@ type Styles struct {
 	ColHeader   lipgloss.Style
 	ColSelected lipgloss.Style
 
+	// Selected is a cell inside a v / V selection (the active cell keeps Active).
+	Selected lipgloss.Style
+
 	// StripBG fills the empty half of the row that holds the thin horizontal
 	// scrollbar: set it to the colour of what is directly below the table.
 	StripBG color.Color
@@ -105,6 +108,7 @@ func DefaultStyles() Styles {
 		// Faint column tint + amber header.
 		ColHeader:   cell("#FFD479", theme.HexRaised).Bold(true),
 		ColSelected: cell(colText, "#073A46"),
+		Selected:    cell("#EEE8D5", "#0A4455"),
 
 		StripBG: theme.Chrome,
 
