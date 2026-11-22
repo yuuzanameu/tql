@@ -2,6 +2,7 @@ package bench
 
 import (
 	"encoding/json"
+	"fmt"
 	"image"
 	"os"
 	"path/filepath"
@@ -272,5 +273,271 @@ func TestYankOnALaterPageCopiesThatPagesRows(t *testing.T) {
 	got := clip(t, tab.yank(table.YankMsg{Kind: table.YankCell, Rows: [2]int{0, 0}, Cols: [2]int{0, 0}}))
 	if got != want[0].Text {
 		t.Errorf("row 0 of page 2 is row 100 of the data: copied %q, want %q", got, want[0].Text)
+	}
+}
+
+// ---- the / filter ----
+
+func typeInto(m Model, s string) Model {
+	for _, r := range s {
+		var cmd tea.Cmd
+		m, cmd = m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		m = pump(m, cmd)
+	}
+	return m
+}
+
+func special(m Model, code rune) Model {
+	var cmd tea.Cmd
+	m, cmd = m.Update(tea.KeyPressMsg{Code: code})
+	return pump(m, cmd)
+}
+
+func footerText(m Model) string {
+	lines := strings.Split(ansi.Strip(m.View()), "\n")
+	return lines[len(lines)-1]
+}
+
+func TestSlashFiltersALocalFileAsYouType(t *testing.T) {
+	m, tab := jsonTab(t)
+	m = typeInto(m, "/")
+	if !m.Editing() {
+		t.Fatal("/ opens the filter box")
+	}
+	if !strings.Contains(footerText(m), "/ ▏") {
+		t.Errorf("the box is in the footer: %q", footerText(m))
+	}
+	m = typeInto(m, "cy")
+	if n, _ := tab.Table().RowCount(); n != 1 {
+		t.Errorf("typing narrows as you go: %d rows", n)
+	}
+	if !strings.Contains(footerText(m), "/ cy▏") {
+		t.Errorf("footer %q", footerText(m))
+	}
+	m = special(m, tea.KeyEnter)
+	if m.Editing() || tab.FilterText() != "cy" {
+		t.Error("enter leaves the box and keeps the filter")
+	}
+	if f := footerText(m); !strings.Contains(f, `filter "cy": 1 of 3 rows`) || strings.Contains(f, "on this page") {
+		t.Errorf("a local file filters the whole table: %q", f)
+	}
+	m = special(m, tea.KeyEscape)
+	if tab.FilterText() != "" {
+		t.Error("esc clears a standing filter")
+	}
+	if n, _ := tab.Table().RowCount(); n != 3 {
+		t.Errorf("all rows are back: %d", n)
+	}
+}
+
+func TestEscInTheBoxClearsAndBackspaceEdits(t *testing.T) {
+	m, tab := jsonTab(t)
+	m = typeInto(m, "/ann")
+	m = special(m, tea.KeyBackspace)
+	m = special(m, tea.KeyBackspace)
+	if tab.FilterText() != "a" {
+		t.Errorf("backspace: %q", tab.FilterText())
+	}
+	m = special(m, tea.KeyEscape)
+	if m.Editing() || tab.FilterText() != "" {
+		t.Error("esc in the box clears the filter and leaves")
+	}
+	// Word delete.
+	m = typeInto(m, "/ann lee")
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'w', Mod: tea.ModCtrl})
+	if tab.FilterText() != "ann " {
+		t.Errorf("ctrl+w deletes a word: %q", tab.FilterText())
+	}
+}
+
+func TestTheFilterBoxCapturesLettersTheTableUses(t *testing.T) {
+	m, tab := jsonTab(t)
+	m = typeInto(m, "/jnpsvyVYG")
+	if tab.FilterText() != "jnpsvyVYG" {
+		t.Errorf("table keys are letters in the box: %q", tab.FilterText())
+	}
+	if tab.Table().Selecting() {
+		t.Error("v did not start a selection")
+	}
+}
+
+func TestFilteringOnlyThePageOfAPaginatedSource(t *testing.T) {
+	m := New(NewTab("things", fake.New(1000), 100))
+	m.SetRect(image.Rect(0, 0, 120, 14))
+	m.SetFocused(true)
+	m = pump(m, m.Init())
+	tab := m.Tab()
+	// Pick text that is in some rows of page 1.
+	first, _ := tab.Window().Values(0)
+	needle := first[1].Text
+	m = typeInto(m, "/"+needle)
+	m = special(m, tea.KeyEnter)
+	shown, _ := tab.Table().RowCount()
+	if shown == 0 || shown > 100 {
+		t.Fatalf("the filter works within one page: %d rows", shown)
+	}
+	if f := footerText(m); !strings.Contains(f, "on this page") {
+		t.Errorf("says it is only this page: %q", f)
+	}
+	// Moving to the next page applies the same filter to that page's rows.
+	var cmd tea.Cmd
+	m, cmd = m.Update(tea.KeyPressMsg{Code: 'n', Text: "n"})
+	m = pump(m, cmd)
+	if tab.Pager().Page != 1 || tab.FilterText() != needle {
+		t.Fatalf("page %d, filter %q", tab.Pager().Page, tab.FilterText())
+	}
+	second, _ := tab.Window().Values(100)
+	want := 0
+	for i := 100; i < 200; i++ {
+		vals, ok := tab.Window().Values(i)
+		if !ok {
+			t.Fatalf("row %d not loaded", i)
+		}
+		for _, v := range vals {
+			if strings.Contains(strings.ToLower(v.Text), strings.ToLower(needle)) {
+				want++
+				break
+			}
+		}
+	}
+	_ = second
+	if got, _ := tab.Table().RowCount(); got != want {
+		t.Errorf("page 2 shows the rows of page 2 that match: %d, want %d", got, want)
+	}
+}
+
+func TestYankingWhileFilteredCopiesTheRowsYouSee(t *testing.T) {
+	m, tab := jsonTab(t)
+	m = typeInto(m, "/cy")
+	m = special(m, tea.KeyEnter)
+	out := clip(t, tab.yank(table.YankMsg{Kind: table.YankRow, Rows: [2]int{0, 0}, Cols: [2]int{0, 5}}))
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(out), &obj); err != nil || obj["name"] != "cy" {
+		t.Errorf("the first visible row is cy's, not the first row of the file: %v\n%s", err, out)
+	}
+}
+
+func TestAClickEndsTypingInTheBox(t *testing.T) {
+	m, _ := jsonTab(t)
+	m = typeInto(m, "/a")
+	m, _ = m.Update(tea.MouseClickMsg{X: 20, Y: 4, Button: tea.MouseLeft})
+	if m.Editing() {
+		t.Error("clicking the table leaves the box")
+	}
+}
+
+func TestOnlyTheActiveTabCanBeTyping(t *testing.T) {
+	m, _ := jsonTab(t)
+	other := NewTab("other", fake.New(10), 100)
+	m = typeInto(m, "/a")
+	m.AddTab(other)
+	if m.Editing() {
+		t.Error("the new active tab is not typing")
+	}
+	m.Activate(0)
+	if m.Editing() {
+		t.Error("and the first one stopped when it was left")
+	}
+}
+
+// ---- the cursor goes to the matching cell ----
+
+func wideTab(t *testing.T, rows string) (Model, *Tab) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "wide.json")
+	if err := os.WriteFile(p, []byte(rows), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src, err := memory.Open(p, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab := NewTab("wide", src, 100)
+	m := New(tab)
+	m.SetRect(image.Rect(0, 0, 60, 12)) // narrow: the far columns are off screen
+	m.SetFocused(true)
+	return pump(m, m.Init()), tab
+}
+
+func wideRow(vals map[int]string) string {
+	var parts []string
+	for c := 0; c < 12; c++ {
+		v := "filler-text"
+		if s, ok := vals[c]; ok {
+			v = s
+		}
+		parts = append(parts, fmt.Sprintf("%q:%q", fmt.Sprintf("col%02d", c), v))
+	}
+	return "{" + strings.Join(parts, ",") + "}"
+}
+
+func TestFilterFocusesTheMatchingCellAndScrollsToIt(t *testing.T) {
+	m, tab := wideTab(t, "["+wideRow(map[int]string{10: "needle here"})+","+wideRow(map[int]string{4: "other"})+"]")
+	if strings.Contains(ansi.Strip(m.View()), "needle here") {
+		t.Fatal("the match starts off screen")
+	}
+	m = typeInto(m, "/needle")
+	pos, ok := tab.Table().Active()
+	if !ok || pos.Row != 0 || pos.Col != 10 {
+		t.Fatalf("the cursor is on the matching cell (row 0, col 10): %+v", pos)
+	}
+	if !strings.Contains(ansi.Strip(m.View()), "needle here") {
+		t.Errorf("and it is scrolled into view:\n%s", ansi.Strip(m.View()))
+	}
+	// Refining keeps it there; clearing leaves the cursor where it was.
+	m = typeInto(m, " he")
+	if pos, _ := tab.Table().Active(); pos.Col != 10 {
+		t.Errorf("refining: %+v", pos)
+	}
+	m = special(m, tea.KeyEscape)
+	if pos, _ := tab.Table().Active(); pos.Col != 10 {
+		t.Errorf("after clearing the cursor stays on that column: %+v", pos)
+	}
+}
+
+func TestTheLeftmostMatchGetsTheCursorAndTheOthersAreMarked(t *testing.T) {
+	m, tab := wideTab(t, "["+wideRow(map[int]string{2: "needle one", 3: "needle two"})+"]")
+	plain := m.View()
+	m = typeInto(m, "/needle")
+	if pos, _ := tab.Table().Active(); pos.Col != 2 {
+		t.Fatalf("the first matching cell: %+v", pos)
+	}
+	if !strings.Contains(m.View(), "255;200;87") { // MatchFG #FFC857 on the second match
+		t.Error("the other matching cell is marked")
+	}
+	_ = plain
+	// Something that matches nothing marks nothing.
+	m = special(m, tea.KeyEscape)
+	m = typeInto(m, "/zzzz")
+	if strings.Contains(m.View(), "255;200;87") {
+		t.Error("no matches, no marks")
+	}
+}
+
+func TestFilterFocusWaitsForAPageThatIsStillLoading(t *testing.T) {
+	m := New(NewTab("things", fake.New(1000), 100))
+	m.SetRect(image.Rect(0, 0, 120, 14))
+	m.SetFocused(true)
+	m = pump(m, m.Init())
+	tab := m.Tab()
+	first, _ := tab.Window().Values(0)
+	needle := first[1].Text // a name: the second column
+	m = typeInto(m, "/"+needle)
+	m = special(m, tea.KeyEnter)
+	if pos, _ := tab.Table().Active(); pos.Col != 1 {
+		t.Errorf("page 1: cursor on the name column, got %+v", pos)
+	}
+	// Move the cursor away, change page: the new page's first match gets it, once loaded.
+	var cmd tea.Cmd
+	m, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	m = pump(m, cmd)
+	m, cmd = m.Update(tea.KeyPressMsg{Code: 'n', Text: "n"})
+	m = pump(m, cmd)
+	if n, _ := tab.Table().RowCount(); n > 0 {
+		wantCol, ok := tab.filter.MatchCol(0)
+		pos, _ := tab.Table().Active()
+		if !ok || pos.Row != 0 || pos.Col != wantCol {
+			t.Errorf("page 2: first match at col %d, cursor %+v", wantCol, pos)
+		}
 	}
 }

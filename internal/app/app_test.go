@@ -290,8 +290,11 @@ func TestHelpModal(t *testing.T) {
 
 	h.key("?")
 	h.deliver(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
-	if !h.quit {
-		t.Error("ctrl+c must always quit")
+	if h.quit {
+		t.Error("ctrl+c does not quit, even from the help box")
+	}
+	if h.m.HelpOpen() {
+		t.Error("it is escape: the box closes")
 	}
 }
 

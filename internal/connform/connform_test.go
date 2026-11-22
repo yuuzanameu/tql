@@ -156,8 +156,8 @@ func TestCancelAndEscape(t *testing.T) {
 	if _, cmd := m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft}); msgOf(cmd) != (CancelMsg{}) {
 		t.Error("Cancel cancels")
 	}
-	if _, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape}); msgOf(cmd) != (CancelMsg{}) {
-		t.Error("esc cancels")
+	if _, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape}); msgOf(cmd) != (HideMsg{}) {
+		t.Error("esc hides the form, keeping what was typed")
 	}
 	// Clicks that hit nothing do nothing (the shell decides about the outside).
 	for _, ev := range []tea.MouseClickMsg{

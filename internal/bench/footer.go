@@ -39,8 +39,21 @@ func (t *Tab) label() (text string, style lipgloss.Style) {
 	if err := t.viewErr(); err != nil {
 		return "error: " + err.Error() + "  (r: retry)", warn
 	}
+	if t.editing {
+		r := []rune(t.filterText)
+		pos := min(t.filterPos, len(r))
+		return "/ " + string(r[:pos]) + "▏" + string(r[pos:]), keyStyle
+	}
 	if t.status != "" {
 		return t.status, keyStyle
+	}
+	if t.filterText != "" {
+		shown, _ := t.filter.Len()
+		where := ""
+		if t.slice != nil {
+			where = " on this page"
+		}
+		return fmt.Sprintf("filter %q: %s of %s rows%s  (esc clears)", t.filterText, commas(shown), commas(t.filter.Total()), where), keyStyle
 	}
 	n, exact := t.win.Len()
 	approx := ""

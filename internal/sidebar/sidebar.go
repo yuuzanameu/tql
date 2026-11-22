@@ -765,7 +765,7 @@ func (m Model) renderRow(r row, idx, cw int) string {
 	case isOpen:
 		rowBG = theme.Raised
 	case hot:
-		rowBG = lipgloss.Color(theme.HexHover)
+		rowBG = lipgloss.Color(theme.HexHighlight)
 	}
 	on := func(s lipgloss.Style) lipgloss.Style { return s.Background(rowBG) }
 

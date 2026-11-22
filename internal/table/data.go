@@ -50,6 +50,10 @@ func (d *StaticData) Row(i int) ([]Cell, bool) {
 
 func (*StaticData) Want(int, int) tea.Cmd { return nil }
 
+// Matcher is optionally implemented by a Data that is showing the result of a
+// text search: the table marks the cells whose text it says match.
+type Matcher interface{ Matches(text string) bool }
+
 // Numbered is optionally implemented by a Data whose first row is not row 1,
 // such as one page of a larger result. The line-number gutter then shows
 // global numbers (page 2 of 100-row pages starts at 101).

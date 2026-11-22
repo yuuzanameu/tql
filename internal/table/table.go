@@ -190,6 +190,12 @@ func (m *Model) ToTop() {
 	m.refreshHover()
 }
 
+// Goto moves the active cell, scrolling it into view (a no-op without rows).
+func (m *Model) Goto(row, col int) {
+	m.moveTo(row, col)
+	m.refreshHover()
+}
+
 // RowCount returns the number of rows and whether that figure is exact.
 func (m Model) RowCount() (n int, exact bool) {
 	if m.data == nil {
@@ -367,6 +373,14 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	var cmd tea.Cmd
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
+		// Ctrl is often held by habit while arrowing about: ctrl+arrow is just the
+		// arrow. (shift+arrow keeps its own meaning, and alt+arrow belongs to the shell.)
+		if msg.Mod&tea.ModCtrl != 0 && msg.Mod&(tea.ModShift|tea.ModAlt) == 0 {
+			switch msg.Code {
+			case tea.KeyUp, tea.KeyDown, tea.KeyLeft, tea.KeyRight:
+				msg.Mod &^= tea.ModCtrl
+			}
+		}
 		if c, ok := m.handleSelectKey(msg); ok {
 			return m, c
 		}
@@ -623,6 +637,10 @@ func (m Model) renderCellIn(cells []Cell, loaded bool, r, c int) string {
 		style = style.Foreground(m.styles.PlaceholderFG)
 	case null && !active:
 		style = style.Foreground(m.styles.NullFG)
+	case !active && !m.inSelection(r, c):
+		if mt, ok := m.data.(Matcher); ok && mt.Matches(text) {
+			style = style.Foreground(m.styles.MatchFG).Bold(true) // this is what the filter matched
+		}
 	}
 
 	text = ansi.Truncate(oneLine.Replace(text), w, ellipsis)

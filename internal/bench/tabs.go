@@ -211,6 +211,18 @@ func (m *Model) clickTabBar(ev tea.MouseClickMsg) bool {
 
 // ---- the set of tabs --------------------------------------------------------
 
+// Editing reports whether the active tab's filter box is capturing the keyboard.
+func (m Model) Editing() bool { return m.Tab() != nil && m.Tab().Editing() }
+
+// settle makes sure only the active tab can be typing in a filter box.
+func (m *Model) settle() {
+	for i, t := range m.tabs {
+		if i != m.active {
+			t.editing = false
+		}
+	}
+}
+
 // Tabs returns the open tabs in strip order.
 func (m Model) Tabs() []*Tab { return m.tabs }
 
@@ -242,6 +254,7 @@ func (m Model) Mounted() []Key {
 func (m *Model) AddTab(t *Tab) {
 	m.tabs = append(m.tabs, t)
 	m.active, m.hoverClose = len(m.tabs)-1, -1
+	m.settle()
 	m.SetRect(m.rect)
 }
 
@@ -251,6 +264,7 @@ func (m *Model) Activate(i int) {
 		return
 	}
 	m.active = i
+	m.settle()
 	m.reveal()
 }
 
@@ -279,6 +293,7 @@ func (m *Model) CloseAt(i int) {
 	case i == m.active:
 		m.active = min(i, len(m.tabs)-1) // the right neighbour slid into i; none: the left one
 	}
+	m.settle()
 	m.reveal()
 }
 

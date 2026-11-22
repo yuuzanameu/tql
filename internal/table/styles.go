@@ -44,6 +44,9 @@ type Styles struct {
 	ColHeader   lipgloss.Style
 	ColSelected lipgloss.Style
 
+	// MatchFG colours the text of a cell that matches a standing filter.
+	MatchFG color.Color
+
 	// Selected is a cell inside a v / V selection (the active cell keeps Active).
 	Selected lipgloss.Style
 
@@ -109,6 +112,7 @@ func DefaultStyles() Styles {
 		ColHeader:   cell("#FFD479", theme.HexRaised).Bold(true),
 		ColSelected: cell(colText, "#073A46"),
 		Selected:    cell("#EEE8D5", "#0A4455"),
+		MatchFG:     lipgloss.Color("#FFC857"),
 
 		StripBG: theme.Chrome,
 

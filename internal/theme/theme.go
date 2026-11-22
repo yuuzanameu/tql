@@ -26,7 +26,8 @@ const (
 	HexContent    = "#002B36" // the active tab and the table's even rows (Solarized base03)
 	HexHeader     = "#0C343E" // the table header and the line numbers
 	HexRaised     = "#1E4951" // what stands out on a panel: tooltips, the open item, selection
-	HexHover      = "#0E3B47" // the row under the pointer on a panel
+	HexHover      = "#0E3B47" // (older) the row under the pointer on a panel
+	HexHighlight  = "#0F4A5A" // the highlighted row of a panel: pointer or keyboard cursor; the table's active cell colour
 )
 
 var (

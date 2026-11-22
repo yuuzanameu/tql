@@ -195,9 +195,9 @@ func TestTheFormIsModalAndAClickOutsideClosesIt(t *testing.T) {
 		t.Error("Cancel closes it")
 	}
 	h.clickPlus()
-	h.key("ctrl+c")
-	if !h.quit {
-		t.Error("ctrl+c still quits")
+	h.press('c', tea.ModCtrl)
+	if h.quit || h.m.FormOpen() {
+		t.Error("ctrl+c is escape in the form: it closes it")
 	}
 }
 

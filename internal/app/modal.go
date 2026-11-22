@@ -24,7 +24,8 @@ func (m Model) helpGroups() [][]key.Binding {
 		bench.Hint("alt+←  alt+→", "focus sidebar / bench"),
 		bench.Hint("]b  [b", "next / previous tab"),
 		bench.Hint("ctrl+w", "close tab"),
-		bench.Hint("ctrl+b", "collapse sidebar"),
+		bench.Hint("ctrl+b  ctrl+\\", "collapse sidebar"),
+		bench.Hint("ctrl+n", "new connection"),
 	})
 	return append(groups, []key.Binding{
 		bench.Hint("?", "this help"),

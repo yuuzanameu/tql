@@ -339,8 +339,11 @@ func TestTheFilterBox(t *testing.T) {
 		t.Errorf("filter %q", h.m.Tree().Filter())
 	}
 	h.deliver(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
-	if !h.quit {
-		t.Error("ctrl+c always quits")
+	if h.quit {
+		t.Error("ctrl+c does not quit from the filter box")
+	}
+	if h.m.Tree().Filter() != "" || h.m.Tree().Editing() {
+		t.Error("ctrl+c is escape: it clears the filter and leaves the box")
 	}
 }
 

@@ -225,7 +225,7 @@ func (m Model) View() string {
 func (m Model) row(i, w int) string {
 	bg := theme.Chrome
 	if i == m.hover || (m.focused && i == m.cursor) {
-		bg = lipgloss.Color(theme.HexHover)
+		bg = lipgloss.Color(theme.HexHighlight)
 	}
 	it := m.items[i]
 	inner := w - 1

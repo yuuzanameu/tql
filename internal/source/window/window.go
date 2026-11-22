@@ -72,6 +72,7 @@ type Window struct {
 	failed    map[int]error
 	err       error
 	stamp     int
+	ver       int // changes whenever the cached rows do (see Version)
 
 	// Debounce state for Want.
 	wantSeq   int
@@ -213,6 +214,7 @@ func (w *Window) Update(msg tea.Msg) tea.Cmd {
 		}
 		w.stamp++
 		w.pages[msg.idx] = &page{rows: rows, raw: msg.page.Rows, stamp: w.stamp}
+		w.ver++
 		w.total, w.loaded = msg.page.Total, true
 		if len(w.failed) == 0 {
 			w.err = nil
@@ -242,6 +244,7 @@ func (w *Window) SetQuery(q source.Query) tea.Cmd {
 	w.gen++
 	w.query = source.Query{Sort: q.Sort}
 	w.pages = map[int]*page{}
+	w.ver++
 	w.inflight = map[int]struct{}{}
 	w.failed = map[int]error{}
 	w.err = nil // loaded and total are kept, see above
@@ -292,6 +295,11 @@ func (w *Window) Row(i int) ([]table.Cell, bool) {
 	}
 	return p.rows[i%w.pageSize], true
 }
+
+// Version changes whenever the rows the window holds do (a page arrived, was
+// evicted, or the query changed), so something derived from the rows, such as a
+// filtered view, knows when to be rebuilt.
+func (w *Window) Version() int { return w.ver }
 
 // Values returns row i as the source returned it, with nested values intact
 // (source.Value.Raw), for anything that inspects a row beyond its display text.
@@ -393,6 +401,7 @@ func (w *Window) evict() {
 			return // everything left is wanted; allow the overshoot
 		}
 		delete(w.pages, victim)
+		w.ver++
 	}
 }
 

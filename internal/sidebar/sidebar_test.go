@@ -1020,3 +1020,17 @@ func TestRemovingTheOpenConnectionClearsTheMark(t *testing.T) {
 		t.Error("removing the open connection clears the mark")
 	}
 }
+
+func TestTheHighlightedRowUsesTheTableCellColour(t *testing.T) {
+	m := build(30, 12, two()...)
+	m.focused = true
+	m.cursor = 0
+	if !strings.Contains(m.View(), "48;2;15;74;90") { // #0F4A5A
+		t.Error("the keyboard cursor row is #0F4A5A, like the table's active cell")
+	}
+	m.focused = false
+	m.hover = 1
+	if !strings.Contains(m.View(), "48;2;15;74;90") {
+		t.Error("so is the row under the pointer")
+	}
+}

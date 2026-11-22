@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
 	"tql/internal/connection"
@@ -243,4 +244,293 @@ func TestSelectAndYankFromTheKeyboard(t *testing.T) {
 		t.Errorf("only the selected rows:\n%s", clip)
 	}
 	h.wantText("copied 2 rows × 2 columns")
+}
+
+func TestClosingTheLastTabMovesTheFocusToTheSidebar(t *testing.T) {
+	for name, closeIt := range map[string]func(h *harness){
+		"ctrl+w": func(h *harness) { h.press('w', tea.ModCtrl) },
+		"×":      func(h *harness) { h.click(h.xOfClose(), h.geo().TabBarY) },
+		"middle-click": func(h *harness) {
+			h.deliver(tea.MouseClickMsg{X: h.geo().TableX + 3, Y: h.geo().TabBarY, Button: tea.MouseMiddle})
+		},
+	} {
+		h := multi(t, 120, 40, files(t)[:1]...)
+		if h.m.Focus() != FocusBench || len(h.m.Bench().Tabs()) != 1 {
+			t.Fatalf("%s: starts on the bench with one tab", name)
+		}
+		closeIt(h)
+		if len(h.m.Bench().Tabs()) != 0 {
+			t.Fatalf("%s: the tab closed", name)
+		}
+		if h.m.Focus() != FocusSidebar {
+			t.Errorf("%s: closing the last tab focuses the sidebar", name)
+		}
+	}
+	// A collapsed sidebar is revealed.
+	h := multi(t, 120, 40, files(t)[:1]...)
+	h.press('b', tea.ModCtrl)
+	h.press('w', tea.ModCtrl)
+	if !h.m.Shell().Visible() || h.m.Focus() != FocusSidebar {
+		t.Error("the sidebar comes back with the focus")
+	}
+	// Other tabs left: the focus stays where it was.
+	h2 := threeTabs(t)
+	h2.press('w', tea.ModCtrl)
+	if h2.m.Focus() != FocusBench {
+		t.Error("closing one of several tabs keeps the focus on the bench")
+	}
+	// An app that starts with nothing open is not yanked anywhere.
+	if e := multi(t, 120, 40); e.m.Focus() != FocusBench {
+		t.Error("empty at start: no focus change")
+	}
+}
+
+func (h *harness) xOfClose() int {
+	x, _ := h.find("×")
+	return x
+}
+
+func TestCtrlBackslashAlsoTogglesTheSidebar(t *testing.T) {
+	h := multi(t, 120, 40, files(t)...)
+	h.deliver(tea.KeyPressMsg{Code: '\\', Mod: tea.ModCtrl})
+	if h.m.Shell().Visible() {
+		t.Fatal("ctrl+\\ collapses it")
+	}
+	h.deliver(tea.KeyPressMsg{Code: '\\', Mod: tea.ModCtrl})
+	if !h.m.Shell().Visible() {
+		t.Error("and reveals it")
+	}
+	h.press('b', tea.ModCtrl)
+	if h.m.Shell().Visible() {
+		t.Error("ctrl+b still works")
+	}
+}
+
+func TestCtrlNOpensTheNewConnectionPopup(t *testing.T) {
+	h := multi(t, 120, 40, files(t)...)
+	h.press('n', tea.ModCtrl)
+	if !h.m.FormOpen() || !h.m.Form().Adding() {
+		t.Fatal("ctrl+n opens the add form")
+	}
+	h.wantText("Add connection")
+	// While the form is open ctrl+n is just a key for the form: no second form, no crash.
+	h.press('n', tea.ModCtrl)
+	h.key("esc")
+	if h.m.FormOpen() {
+		t.Error("esc closes it")
+	}
+	// Not while a filter box is capturing the keyboard.
+	h.key("/")
+	h.press('n', tea.ModCtrl)
+	if h.m.FormOpen() {
+		t.Error("ctrl+n must not interrupt typing in a filter box")
+	}
+}
+
+func TestTheShellKeysCanBeReplaced(t *testing.T) {
+	k := DefaultKeys()
+	k.ToggleSidebar = key.NewBinding(key.WithKeys("ctrl+t"))
+	k.CloseTab = key.NewBinding(key.WithKeys("ctrl+q"))
+	m := New(Options{Keys: k, PageSize: 100})
+	h := &harness{t: t, m: m}
+	h.deliver(tea.WindowSizeMsg{Width: 120, Height: 40})
+	h.press('b', tea.ModCtrl)
+	if !h.m.Shell().Visible() {
+		t.Error("the old toggle no longer works")
+	}
+	h.press('t', tea.ModCtrl)
+	if h.m.Shell().Visible() {
+		t.Error("the configured one does")
+	}
+}
+
+func TestTheTableFilterFromTheShell(t *testing.T) {
+	h := multi(t, 120, 40, files(t)...) // people.csv: ann, bob, cy
+	h.key("/")
+	if !h.m.Bench().Editing() {
+		t.Fatal("/ opens the table's filter box when the bench has the focus")
+	}
+	// The shell's keys and q are text now.
+	for _, k := range []string{"q", "?", "]", "b", "["} {
+		h.key(k)
+	}
+	h.press('b', tea.ModCtrl)
+	if h.quit || h.m.HelpOpen() || !h.m.Shell().Visible() {
+		t.Fatal("nothing escapes the box but esc and enter")
+	}
+	if got := h.m.Bench().Tab().FilterText(); got != "q?]b[" {
+		t.Errorf("typed %q", got)
+	}
+	h.key("esc")
+	h.key("/")
+	h.typeText("bo")
+	h.wantText("bob")
+	h.wantNoText("ann")
+	h.key("esc")
+	h.wantText("ann")
+	// From the sidebar, / is the sidebar's filter, not the table's.
+	h.press(tea.KeyLeft, tea.ModAlt)
+	h.key("/")
+	if h.m.Bench().Editing() || !h.m.Tree().Editing() {
+		t.Error("each pane has its own filter")
+	}
+	h.press('c', tea.ModCtrl)
+	if h.quit {
+		t.Error("ctrl+c does not quit")
+	}
+}
+
+func TestCtrlCIsEscapeAndNeverQuits(t *testing.T) {
+	h := multi(t, 120, 40, files(t)...)
+	h.press('c', tea.ModCtrl)
+	h.press('z', tea.ModCtrl)
+	if h.quit {
+		t.Fatal("neither ctrl+c nor ctrl+z quits")
+	}
+	// In the table's filter box it clears the filter, like esc.
+	h.key("/")
+	h.typeText("ab")
+	h.press('c', tea.ModCtrl)
+	if h.m.Bench().Editing() || h.m.Bench().Tab().FilterText() != "" {
+		t.Error("ctrl+c in the filter box clears it and leaves, like esc")
+	}
+	// A standing filter, then a selection: each ctrl+c undoes one thing.
+	h.key("/")
+	h.typeText("bo")
+	h.key("enter")
+	h.key("V")
+	h.press('c', tea.ModCtrl)
+	tab := h.m.Bench().Tab()
+	if tab.Table().Selecting() || tab.FilterText() != "bo" {
+		t.Error("the first ctrl+c ends the selection and keeps the filter")
+	}
+	h.press('c', tea.ModCtrl)
+	if tab.FilterText() != "" {
+		t.Error("the second clears the filter")
+	}
+	h.key("?")
+	h.press('c', tea.ModCtrl)
+	if h.m.HelpOpen() || h.quit {
+		t.Error("it closes the help box")
+	}
+	h.key("q")
+	if !h.quit {
+		t.Error("q quits")
+	}
+}
+
+func TestCtrlBracketIsEscape(t *testing.T) {
+	h := multi(t, 120, 40, files(t)...)
+	// In the table: it clears a selection, then a filter.
+	h.key("V")
+	h.press('[', tea.ModCtrl)
+	if h.m.Bench().Tab().Table().Selecting() {
+		t.Error("ctrl+[ ends a selection like esc")
+	}
+	h.key("/")
+	h.typeText("bo")
+	h.press('[', tea.ModCtrl)
+	if h.m.Bench().Editing() || h.m.Bench().Tab().FilterText() != "" {
+		t.Error("ctrl+[ in the filter box clears it like esc")
+	}
+	// In the help box and the form.
+	h.key("?")
+	h.press('[', tea.ModCtrl)
+	if h.m.HelpOpen() {
+		t.Error("ctrl+[ closes the help box")
+	}
+	h.press('n', tea.ModCtrl)
+	h.press('[', tea.ModCtrl)
+	if h.m.FormOpen() {
+		t.Error("ctrl+[ closes the form")
+	}
+	// ctrl+c is the same key as far as every pane can tell.
+	h.key("?")
+	h.press('c', tea.ModCtrl)
+	if h.m.HelpOpen() {
+		t.Error("ctrl+c closes the help box")
+	}
+	// It is not the `[` of the previous-tab chord.
+	h2 := threeTabs(t)
+	h2.press('[', tea.ModCtrl)
+	h2.key("b")
+	if h2.m.Bench().ActiveIndex() != 2 {
+		t.Error("ctrl+[ then b is not [b")
+	}
+}
+
+func TestTheAddFormKeepsItsContentsForTheSession(t *testing.T) {
+	h := multi(t, 120, 40, files(t)...)
+	h.press('n', tea.ModCtrl)
+	h.typeText("/some/where.csv")
+	h.deliver(tea.KeyPressMsg{Code: tea.KeyTab}) // cycles the format: csv
+	if h.m.Form().Format() != "csv" {
+		t.Fatalf("format %q", h.m.Form().Format())
+	}
+	// ctrl+n puts it away...
+	h.press('n', tea.ModCtrl)
+	if h.m.FormOpen() {
+		t.Fatal("the same key that opened it closes it")
+	}
+	// ...and brings it back as it was.
+	h.press('n', tea.ModCtrl)
+	if !h.m.FormOpen() || h.m.Form().Path() != "/some/where.csv" || h.m.Form().Format() != "csv" {
+		t.Fatalf("restored: open=%v path=%q format=%q", h.m.FormOpen(), h.m.Form().Path(), h.m.Form().Format())
+	}
+	// The same through esc and through a click outside.
+	h.key("esc")
+	h.press('n', tea.ModCtrl)
+	if h.m.Form().Path() != "/some/where.csv" {
+		t.Error("esc keeps the draft")
+	}
+	h.click(1, 38)
+	if h.m.FormOpen() {
+		t.Fatal("a click outside closes it")
+	}
+	h.press('n', tea.ModCtrl)
+	if h.m.Form().Path() != "/some/where.csv" {
+		t.Error("a click outside keeps the draft")
+	}
+	// And through the + button in the Connections view.
+	h.key("esc")
+	h.toConnections()
+	h.clickPlus()
+	if h.m.Form().Path() != "/some/where.csv" {
+		t.Error("+ reopens the same draft")
+	}
+	// The Cancel button throws it away.
+	h.formButton("Cancel")
+	h.press('n', tea.ModCtrl)
+	if h.m.Form().Path() != "" || h.m.Form().Format() != "" {
+		t.Errorf("after Cancel the form starts empty: %q", h.m.Form().Path())
+	}
+	// Saving uses the draft up too.
+	h.typeText(newFile(t, "kept.csv", "id\n1\n"))
+	h.key("enter")
+	if h.m.FormOpen() {
+		t.Fatalf("saved: %q", h.m.Form().Err())
+	}
+	h.press('n', tea.ModCtrl)
+	if h.m.Form().Path() != "" {
+		t.Error("a saved draft is gone: the next form is empty")
+	}
+}
+
+func TestAnEditFormIsNotAKeptDraft(t *testing.T) {
+	a := newFile(t, "a.csv", "id\n1\n")
+	h := multi(t, 120, 40, newSaved(a))
+	h.toConnections()
+	h.clickListRow(0)
+	if h.m.Form().Adding() {
+		t.Fatal("an edit form")
+	}
+	h.typeText("xyz")
+	h.press('n', tea.ModCtrl) // ctrl+n closes whatever form is open
+	if h.m.FormOpen() {
+		t.Fatal("closed")
+	}
+	h.press('n', tea.ModCtrl)
+	if !h.m.Form().Adding() || h.m.Form().Path() != "" {
+		t.Error("ctrl+n opens the add form, never a leftover edit form")
+	}
 }

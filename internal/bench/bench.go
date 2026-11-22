@@ -167,7 +167,7 @@ func (m Model) Prefetch() tea.Cmd {
 	if m.Tab() == nil {
 		return nil
 	}
-	return m.Tab().table.Prefetch()
+	return m.Tab().Prefetch()
 }
 
 // HelpGroups lists the bench's keys and mouse gestures for the help box.

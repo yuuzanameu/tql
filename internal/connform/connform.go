@@ -29,8 +29,11 @@ type SaveMsg struct {
 // RemoveMsg asks the shell to remove a connection.
 type RemoveMsg struct{ Index int }
 
-// CancelMsg closes the form without changing anything.
+// CancelMsg closes the form and throws away what was typed (the Cancel button).
 type CancelMsg struct{}
+
+// HideMsg closes the form but keeps what was typed, to come back to (esc).
+type HideMsg struct{}
 
 const (
 	maxBoxW  = 60
@@ -321,7 +324,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		switch ev.String() {
 		case "esc":
-			return m.do(cancel)
+			return m, func() tea.Msg { return HideMsg{} }
 		case "enter":
 			return m.do(save)
 		case "tab", "shift+tab", "down", "up":

@@ -15,6 +15,9 @@ import (
 // absRow turns one of the table's row indexes into a row of the data window: on a
 // paginated source the table shows one page, so its row 0 is the page's first.
 func (t *Tab) absRow(rel int) int {
+	if src, ok := t.filter.Source(rel); ok { // the table may be showing a filtered view
+		rel = src
+	}
 	if t.slice != nil {
 		return t.pager.Start() + rel
 	}

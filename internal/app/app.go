@@ -4,6 +4,8 @@ package app
 
 import (
 	"context"
+
+	"charm.land/bubbles/v2/key"
 	"strings"
 	"time"
 
@@ -50,10 +52,14 @@ type Model struct {
 	bench    bench.Model
 	list     connlist.Model // the Connections view of the sidebar
 	form     connform.Model // the add/edit pop-up, while formOpen
+	draft    connform.Model // the add form as it was left, kept for the session
+	hasDraft bool
 	formOpen bool
 	focus    Focus
-	pending  string // a key that starts a two-key command ("[" or "]"), waiting for the next
-	modal    bool   // the keys & mouse help box is open
+	pending  string // the first key of a two-key chord (see Keys), waiting for the second
+	keys     Keys
+	lastTabs int  // how many tabs there were at the last sync: closing the last one moves the focus
+	modal    bool // the keys & mouse help box is open
 	w, h     int
 
 	conns     []connection.Connection
@@ -77,6 +83,8 @@ type Options struct {
 	// OpenFirst opens the first object that loads, so `tql file` shows the file at
 	// once instead of waiting for a click.
 	OpenFirst bool
+	// Keys replaces the shell's key bindings (the zero value means DefaultKeys).
+	Keys Keys
 	// Tab is a tab that is open from the start (for tests and simple setups).
 	Tab *bench.Tab
 }
@@ -86,7 +94,12 @@ func New(o Options) Model {
 	if o.PageSize <= 0 {
 		o.PageSize = bench.DefaultPageSize
 	}
+	keys := o.Keys
+	if len(keys.ToggleSidebar.Keys()) == 0 {
+		keys = DefaultKeys()
+	}
 	m := Model{
+		keys:      keys,
 		shell:     layout.New(layout.DefaultConfig()),
 		rail:      rail.New(),
 		tree:      sidebar.New(o.Connections),
@@ -182,10 +195,31 @@ func (m *Model) openForm(f connform.Model) {
 	m.placeForm()
 }
 
+// openAdd shows the add-connection form: empty the first time, and afterwards as
+// it was left (the draft lasts as long as the app runs).
+func (m *Model) openAdd() {
+	if m.hasDraft {
+		m.openForm(m.draft)
+		return
+	}
+	m.openForm(connform.NewAdd())
+}
+
+// hideForm closes the pop-up without losing an add form's contents: esc, a click
+// outside and the toggle key all come here. (An edit form is rebuilt from its
+// connection each time, so there is nothing to keep.)
+func (m *Model) hideForm() {
+	if m.formOpen && m.form.Adding() {
+		m.draft, m.hasDraft = m.form, true
+	}
+	m.formOpen = false
+}
+
 // applyForm carries out what the pop-up asked for. Connections live for the
 // session only: nothing is written anywhere.
 func (m *Model) applyForm(msg tea.Msg) tea.Cmd {
 	m.formOpen = false
+	m.hasDraft = false // saved or removed: the draft has been used
 	var cmd tea.Cmd
 	switch msg := msg.(type) {
 	case connform.SaveMsg:
@@ -243,6 +277,16 @@ func (m Model) openCmd(i int, o connection.Object) tea.Cmd {
 
 // syncMarks tells the sidebar which objects have tabs and which one is active.
 func (m *Model) syncMarks() {
+	// Closing the last tab leaves the bench with nothing to hold the keyboard for:
+	// the focus moves to the sidebar (revealed if it was collapsed), where the
+	// next thing to open is picked.
+	n := len(m.bench.Tabs())
+	if m.lastTabs > 0 && n == 0 && m.focus == FocusBench {
+		m.shell.SetOpen(true)
+		m.setFocus(FocusSidebar)
+		m.relayout()
+	}
+	m.lastTabs = n
 	var ms []sidebar.Mount
 	for _, k := range m.bench.Mounted() {
 		ms = append(ms, sidebar.Mount{Conn: k.Conn, Object: k.Object})
@@ -278,6 +322,15 @@ func (m *Model) show(msg openedMsg) tea.Cmd {
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	// ctrl+[ is escape for people who type vim (most terminals send the very same
+	// byte for both; the ones that tell them apart get them treated alike), and
+	// ctrl+c is escape too: a habitual ctrl+c means "cancel", never "quit". Done
+	// here so every pane below sees an ordinary esc.
+	if k, ok := msg.(tea.KeyPressMsg); ok {
+		if s := k.String(); s == "ctrl+[" || s == "ctrl+c" {
+			msg = tea.KeyPressMsg{Code: tea.KeyEscape}
+		}
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
@@ -330,7 +383,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.openCmd(msg.Conn, msg.Object)
 
 	case connlist.AddMsg:
-		m.openForm(connform.NewAdd())
+		m.openAdd()
 		return m, nil
 
 	case connlist.EditMsg:
@@ -343,7 +396,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.applyForm(msg)
 
 	case connform.CancelMsg:
+		if m.form.Adding() {
+			m.hasDraft = false // Cancel means it: the next + starts empty
+		}
 		m.formOpen = false
+		return m, nil
+
+	case connform.HideMsg:
+		m.hideForm()
 		return m, nil
 
 	case openedMsg:
@@ -357,9 +417,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.show(msg)
 
 	case tea.KeyPressMsg:
+		// ctrl+z does not suspend (and ctrl+c, now escape, does not quit): only q
+		// leaves, so a habit never loses the session.
+		if msg.String() == "ctrl+z" {
+			return m, nil
+		}
 		if m.formOpen {
-			if msg.String() == "ctrl+c" {
-				return m, tea.Quit
+			if key.Matches(msg, m.keys.NewConnection) {
+				m.hideForm() // the same key that opened it puts it away, contents kept
+				return m, nil
 			}
 			var cmd tea.Cmd
 			m.form, cmd = m.form.Update(msg)
@@ -367,8 +433,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.modal {
 			switch msg.String() {
-			case "ctrl+c":
-				return m, tea.Quit
 			case "esc", "?", "q", "enter":
 				m.modal = false
 			}
@@ -376,18 +440,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.focus == FocusSidebar && m.treeShowing() && m.tree.Editing() {
 			// The filter box is capturing keys: q, ? and r are letters here.
-			if msg.String() == "ctrl+c" {
-				return m, tea.Quit
-			}
 			var cmd tea.Cmd
 			m.tree, cmd = m.tree.Update(msg)
 			return m, cmd
+		}
+		if m.focus == FocusBench && m.bench.Editing() {
+			// The table's filter box is capturing keys: q, ? and the shell's keys are
+			// ordinary input here.
+			var cmd tea.Cmd
+			m.bench, cmd = m.bench.Update(msg)
+			return m, tea.Batch(cmd, m.bench.Prefetch())
 		}
 		if cmd, handled := m.shellKey(msg); handled {
 			return m, cmd
 		}
 		switch msg.String() {
-		case "q", "ctrl+c":
+		case "q":
 			return m, tea.Quit
 		case "?":
 			m.modal = true
@@ -427,54 +495,55 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmd, m.bench.Prefetch())
 }
 
-// The shell's own keys. They work from any pane, and never while something is
-// capturing the keyboard (the help box, the form, the sidebar's filter box).
-const (
-	keyToSidebar  = "alt+left"  // focus the sidebar (revealing it if it is collapsed)
-	keyToBench    = "alt+right" // focus the bench
-	keyCloseTab   = "ctrl+w"    // close the active tab
-	keyToggleSide = "ctrl+b"    // collapse or reveal the sidebar (full-screens the bench)
-)
-
-// shellKey handles the keys above plus the two-key tab commands ]b and [b (next
-// and previous tab, as in Neovim). It reports whether it used the key.
+// shellKey handles the shell's own keys (see Keys). They work from any pane, and
+// never while something is capturing the keyboard (the help box, the form, a
+// filter box). It reports whether it used the key.
 func (m *Model) shellKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	k := msg.String()
 	if p := m.pending; p != "" {
-		m.pending = "" // whatever comes next, the prefix has been spent
-		if k == "b" {
-			if p == "]" {
-				m.bench.CycleTab(1)
-			} else {
-				m.bench.CycleTab(-1)
-			}
-			m.syncMarks()
-			return m.bench.Prefetch(), true
+		m.pending = "" // whatever comes next, the first key of the chord has been spent
+		switch {
+		case p == m.keys.NextTab[0] && k == m.keys.NextTab[1]:
+			m.bench.CycleTab(1)
+		case p == m.keys.PrevTab[0] && k == m.keys.PrevTab[1]:
+			m.bench.CycleTab(-1)
+		default:
+			// Not a chord after all: the key is judged on its own (it may start one).
+			return m.shellKey(msg)
 		}
-		// Not a tab command after all: the key is an ordinary key.
+		m.syncMarks()
+		return m.bench.Prefetch(), true
 	}
-	switch k {
-	case "[", "]":
+	if k == m.keys.NextTab[0] || k == m.keys.PrevTab[0] {
 		m.pending = k
 		return nil, true
-	case keyToSidebar:
+	}
+	return m.shellKeyAlone(msg)
+}
+
+func (m *Model) shellKeyAlone(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	switch {
+	case key.Matches(msg, m.keys.ToSidebar):
 		if !m.shell.Visible() {
 			m.shell.SetOpen(true)
 		}
 		m.setFocus(FocusSidebar)
 		m.relayout()
 		return m.bench.Prefetch(), true
-	case keyToBench:
+	case key.Matches(msg, m.keys.ToBench):
 		m.setFocus(FocusBench)
 		return nil, true
-	case keyCloseTab:
+	case key.Matches(msg, m.keys.CloseTab):
 		m.bench.CloseTab()
 		m.syncMarks()
 		return m.bench.Prefetch(), true
-	case keyToggleSide:
+	case key.Matches(msg, m.keys.ToggleSidebar):
 		m.shell.Toggle()
 		m.relayout()
 		return m.bench.Prefetch(), true
+	case key.Matches(msg, m.keys.NewConnection):
+		m.openAdd()
+		return nil, true
 	}
 	return nil, false
 }
@@ -487,7 +556,7 @@ func (m Model) mouse(msg tea.MouseMsg) (Model, tea.Cmd, bool) {
 		// The form is modal: a click outside it closes it, like the help box. Inside,
 		// the form handles the click itself.
 		if c, ok := msg.(tea.MouseClickMsg); ok && !m.inForm(c.X, c.Y) {
-			m.formOpen = false
+			m.hideForm()
 			return m, nil, true
 		}
 		var cmd tea.Cmd

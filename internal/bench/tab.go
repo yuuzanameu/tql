@@ -36,6 +36,12 @@ type Tab struct {
 	slice  *table.Slice
 	pager  pager.Model
 
+	filter     *table.Filter // the "/" filter over what the table shows (this page, or a local file)
+	filterText string        // what has been typed
+	editing    bool          // the filter box has the keyboard
+	filterPos  int           // the text cursor, in runes
+	focusMatch bool          // put the cursor on the first matching cell as soon as there is a row
+
 	schema   source.Schema // the source's columns, to turn sort clicks back into names
 	haveCols bool          // columns are sized once the first page has arrived
 
@@ -73,8 +79,27 @@ func NewTab(title string, src source.Source, pageSize int) *Tab {
 		t.pager = pager.New(size)
 		data = t.slice
 	}
-	t.table = table.New(table.WithData(data))
+	// The filter sits between the table and its data, and is transparent until a
+	// query is set. Its rows change when the window's do or the page moves.
+	t.filter = table.NewFilter(data, func() int {
+		start := 0
+		if t.slice != nil {
+			start = t.pager.Start()
+		}
+		return t.win.Version()*1_000_003 + start
+	})
+	t.table = table.New(table.WithData(t.filter))
 	return t
+}
+
+// Prefetch asks the data for whatever is on screen. While a filter is in force it
+// asks for the whole page instead: a filtered table with no matches yet has no
+// rows on screen to ask for, but the rows it has not seen are what it must load.
+func (t *Tab) Prefetch() tea.Cmd {
+	if t.filter.Active() {
+		return t.filter.Want(0, 0)
+	}
+	return t.table.Prefetch()
 }
 
 // Close stops everything the tab has in flight. The tab is not used afterwards.
@@ -159,7 +184,7 @@ func (t *Tab) applySort(keys []table.SortKey) tea.Cmd {
 	}
 	t.table.ToTop()
 	t.layout()
-	cmds = append(cmds, t.table.Prefetch())
+	cmds = append(cmds, t.Prefetch())
 	return tea.Batch(cmds...)
 }
 
@@ -175,12 +200,26 @@ func (t *Tab) Update(msg tea.Msg, focused bool) tea.Cmd {
 		return t.yank(msg)
 	case tea.MouseClickMsg:
 		t.status = ""
+		t.editing = false // a click elsewhere ends typing in the filter box
 	case tea.KeyPressMsg:
 		if !focused {
 			return nil
 		}
 		t.status = ""
+		if t.editing {
+			return t.editFilter(msg)
+		}
 		switch msg.String() {
+		case "/":
+			t.editing, t.filterPos = true, len([]rune(t.filterText))
+			return nil
+		case "esc":
+			// First esc clears a selection or a selected column (the table's own
+			// business); with neither, it clears the filter.
+			if _, col := t.table.SelectedColumn(); t.filterText != "" && !t.table.Selecting() && !col {
+				t.setFilter("")
+				return t.Prefetch()
+			}
 		case "r":
 			cmds = append(cmds, t.win.Retry())
 		case "n", "p":
@@ -195,6 +234,7 @@ func (t *Tab) Update(msg tea.Msg, focused bool) tea.Cmd {
 				if t.pager.SetPage(t.pager.Page + d) {
 					t.slice.SetRange(t.pager.Start(), t.pager.PerPage)
 					t.table.ToTop()
+					t.focusMatch = t.filter.Active() // the new page's first match
 				}
 			}
 		}
@@ -221,8 +261,9 @@ func (t *Tab) Update(msg tea.Msg, focused bool) tea.Cmd {
 	var cmd tea.Cmd
 	t.table, cmd = t.table.Update(msg)
 	cmds = append(cmds, cmd)
-	t.layout()                              // size, page and row count may all have changed
-	cmds = append(cmds, t.table.Prefetch()) // ask for whatever is now on screen
+	t.placeCursor()                   // rows that were still loading may have arrived
+	t.layout()                        // size, page and row count may all have changed
+	cmds = append(cmds, t.Prefetch()) // ask for whatever is now on screen
 	return tea.Batch(cmds...)
 }
 
@@ -244,4 +285,100 @@ func (t *Tab) HelpGroups() [][]key.Binding {
 	}
 	extra = append(extra, Hint("r", "retry a failed load"))
 	return append(groups, extra)
+}
+
+// Editing reports whether the filter box is capturing keys, in which case the
+// shell must leave them alone (q and ? are letters there).
+func (t *Tab) Editing() bool { return t.editing }
+
+// FilterText is the standing filter ("" for none).
+func (t *Tab) FilterText() string { return t.filterText }
+
+// setFilter changes the filter and puts the table back at the top of what is left.
+func (t *Tab) setFilter(q string) {
+	t.filterText = q
+	t.filterPos = min(t.filterPos, len([]rune(q)))
+	t.filter.SetQuery(q)
+	t.table.ToTop()
+	t.layout()
+	t.focusMatch = q != ""
+	t.placeCursor()
+}
+
+// placeCursor puts the active cell on the first cell that matches the filter, in
+// the first row, scrolling sideways if that column is out of view. It waits
+// (focusMatch stays set) until the rows have loaded.
+func (t *Tab) placeCursor() {
+	if !t.focusMatch || !t.filter.Active() {
+		t.focusMatch = false
+		return
+	}
+	if n, _ := t.filter.Len(); n == 0 {
+		return // nothing yet: rows still loading, or nothing matches
+	}
+	if col, ok := t.filter.MatchCol(0); ok {
+		t.table.Goto(0, col)
+	}
+	t.focusMatch = false
+}
+
+// editFilter handles a key while the filter box has the keyboard: typing narrows
+// the rows as you go, enter keeps the filter and leaves the box, esc clears it.
+func (t *Tab) editFilter(msg tea.KeyPressMsg) tea.Cmd {
+	r := []rune(t.filterText)
+	pos := min(t.filterPos, len(r))
+	switch k := msg.String(); k {
+	case "enter":
+		t.editing = false
+		return nil
+	case "esc":
+		t.editing = false
+		t.setFilter("")
+		return t.Prefetch()
+	case "down", "up", "tab":
+		t.editing = false // hand the keyboard back to the table
+		return nil
+	case "left":
+		t.filterPos = max(pos-1, 0)
+		return nil
+	case "right":
+		t.filterPos = min(pos+1, len(r))
+		return nil
+	case "home", "ctrl+a":
+		t.filterPos = 0
+		return nil
+	case "end", "ctrl+e":
+		t.filterPos = len(r)
+		return nil
+	case "backspace":
+		if pos > 0 {
+			r = append(r[:pos-1:pos-1], r[pos:]...)
+			t.filterPos = pos - 1
+		}
+	case "delete":
+		if pos < len(r) {
+			r = append(r[:pos:pos], r[pos+1:]...)
+		}
+	case "ctrl+u":
+		r, t.filterPos = r[pos:], 0
+	case "ctrl+w", "alt+backspace", "ctrl+backspace", "ctrl+h":
+		start := pos
+		for start > 0 && r[start-1] == ' ' {
+			start--
+		}
+		for start > 0 && r[start-1] != ' ' {
+			start--
+		}
+		r = append(r[:start:start], r[pos:]...)
+		t.filterPos = start
+	default:
+		if msg.Text == "" {
+			return nil // some other key: not text
+		}
+		ins := []rune(msg.Text)
+		r = append(r[:pos:pos], append(ins, r[pos:]...)...)
+		t.filterPos = pos + len(ins)
+	}
+	t.setFilter(string(r))
+	return t.Prefetch()
 }

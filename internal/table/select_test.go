@@ -251,3 +251,23 @@ func TestSortKeysDoNothingWhereSortingIsOff(t *testing.T) {
 	m2.moveTo(0, 0)
 	_ = m2
 }
+
+func TestCtrlArrowsAreJustArrows(t *testing.T) {
+	m := ready(10, 5)
+	m.moveTo(3, 2)
+	for _, c := range []struct {
+		code     rune
+		row, col int
+	}{{tea.KeyDown, 4, 2}, {tea.KeyRight, 4, 3}, {tea.KeyUp, 3, 3}, {tea.KeyLeft, 3, 2}} {
+		m, _ = m.Update(tea.KeyPressMsg{Code: c.code, Mod: tea.ModCtrl})
+		if p, _ := m.Active(); p.Row != c.row || p.Col != c.col {
+			t.Fatalf("ctrl+arrow %v should move like the arrow: at (%d,%d), want (%d,%d)", c.code, p.Row, p.Col, c.row, c.col)
+		}
+	}
+	// shift+arrow keeps its own meaning (a half page).
+	before, _ := m.Active()
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown, Mod: tea.ModShift})
+	if after, _ := m.Active(); after.Row <= before.Row+1 {
+		t.Error("shift+down still jumps")
+	}
+}
