@@ -55,12 +55,18 @@ func (m Model) Selection() (rows, cols [2]int, ok bool) {
 
 // inSelection reports whether cell (r, c) is inside the selection.
 func (m Model) inSelection(r, c int) bool {
+	if m.sel == selNone {
+		return false // the common case, asked once per cell
+	}
 	rows, cols, ok := m.Selection()
 	return ok && r >= rows[0] && r <= rows[1] && c >= cols[0] && c <= cols[1]
 }
 
 // rowSelected reports whether row r is part of the selection.
 func (m Model) rowSelected(r int) bool {
+	if m.sel == selNone {
+		return false
+	}
 	rows, _, ok := m.Selection()
 	return ok && r >= rows[0] && r <= rows[1]
 }

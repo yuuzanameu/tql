@@ -11,6 +11,7 @@ import (
 
 	"tql/internal/table"
 	"tql/internal/theme"
+	"tql/internal/viewer"
 )
 
 // OpenHelpMsg is sent when the footer's "? help" button is clicked; the shell
@@ -67,7 +68,12 @@ func (m Model) Tab() *Tab {
 }
 
 // SetFocused marks whether the bench has keyboard focus.
-func (m *Model) SetFocused(f bool) { m.focused = f }
+func (m *Model) SetFocused(f bool) {
+	m.focused = f
+	if t := m.Tab(); t != nil {
+		t.setBenchFocus(f)
+	}
+}
 
 // Geometry says where the parts of the bench are on screen.
 type Geometry struct {
@@ -121,6 +127,39 @@ func (m Model) onHelpButton(x, y int) bool {
 	return f.HelpX0 >= 0 && y == g.FooterY && x >= g.FooterX+f.HelpX0 && x < g.FooterX+f.HelpX1
 }
 
+func (m Model) onViewerButton(x, y int) bool {
+	f, g := m.footer(), m.Geometry()
+	return m.Tab() != nil && f.ViewerX0 >= 0 && y == g.FooterY && x >= g.FooterX+f.ViewerX0 && x < g.FooterX+f.ViewerX1
+}
+
+// ViewerFocused reports whether the active tab's JSON viewer holds the keyboard.
+func (m Model) ViewerFocused() bool { return m.Tab() != nil && m.Tab().ViewerFocused() }
+
+// ViewerOpen reports whether the active tab's JSON viewer is open.
+func (m Model) ViewerOpen() bool { return m.Tab() != nil && m.Tab().ViewerOpen() }
+
+// FocusViewer gives the keyboard to the viewer, opening it if it is closed.
+func (m *Model) FocusViewer() {
+	if t := m.Tab(); t != nil {
+		t.OpenViewer(true)
+	}
+}
+
+// FocusTable gives the keyboard back to the table.
+func (m *Model) FocusTable() {
+	if t := m.Tab(); t != nil {
+		t.FocusTable()
+	}
+}
+
+// ToggleViewer opens or closes the active tab's JSON viewer.
+func (m *Model) ToggleViewer() {
+	if t := m.Tab(); t != nil {
+		t.ToggleViewer()
+		t.syncViewer()
+	}
+}
+
 // Update routes a message to the bench. The tab bar and the footer's help
 // button are the bench's own; keys and the mouse go to the active tab; anything
 // else (a page of data arriving) goes to every tab, since a background tab is
@@ -135,6 +174,10 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		if ev.Button == tea.MouseLeft && m.onHelpButton(ev.X, ev.Y) {
 			return m, func() tea.Msg { return OpenHelpMsg{} }
+		}
+		if ev.Button == tea.MouseLeft && m.onViewerButton(ev.X, ev.Y) {
+			m.ToggleViewer()
+			return m, nil
 		}
 	case tea.MouseWheelMsg:
 		if ev.Y == m.rect.Min.Y && m.rect.Dx() > 0 && ev.X >= m.rect.Min.X && ev.X < m.rect.Max.X {
@@ -151,7 +194,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, nil
 	}
 	switch msg.(type) {
-	case tea.KeyPressMsg, tea.MouseMsg, table.SortMsg, table.YankMsg:
+	case tea.KeyPressMsg, tea.MouseMsg, table.SortMsg, table.YankMsg, viewer.BlurMsg, viewer.CloseMsg:
 		return m, m.Tab().Update(msg, m.focused)
 	}
 	cmds := make([]tea.Cmd, len(m.tabs))
@@ -231,12 +274,7 @@ func (m Model) content(w, h int) []string {
 			centre("loading…", dim)
 		}
 	default:
-		for i, l := range strings.Split(m.Tab().table.View(), "\n") {
-			if i >= h {
-				break
-			}
-			lines[i] = padTo(l, w)
-		}
+		lines = m.Tab().contentLines(w, h)
 	}
 	return lines
 }

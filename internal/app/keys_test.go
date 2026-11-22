@@ -45,8 +45,12 @@ func TestAltArrowsHopBetweenSidebarAndBench(t *testing.T) {
 		t.Error("alt+right goes back to the bench")
 	}
 	h.press(tea.KeyRight, tea.ModAlt)
-	if h.m.Focus() != FocusBench {
-		t.Error("nothing is further right: it stays")
+	if h.m.Focus() != FocusBench || !h.m.Bench().ViewerFocused() {
+		t.Error("one more hop right from the table is the JSON viewer")
+	}
+	h.press(tea.KeyLeft, tea.ModAlt)
+	if h.m.Focus() != FocusBench || h.m.Bench().ViewerFocused() {
+		t.Error("one hop left from the viewer is the table, not the sidebar")
 	}
 	// A collapsed sidebar is revealed when you ask to go there.
 	h.press('b', tea.ModCtrl)
@@ -532,5 +536,138 @@ func TestAnEditFormIsNotAKeptDraft(t *testing.T) {
 	h.press('n', tea.ModCtrl)
 	if !h.m.Form().Adding() || h.m.Form().Path() != "" {
 		t.Error("ctrl+n opens the add form, never a leftover edit form")
+	}
+}
+
+// ---- the JSON viewer from the shell ----
+
+func jsonRows(t *testing.T) []connection.Connection {
+	t.Helper()
+	p := newFile(t, "rows.json", `[{"id":1,"name":"ann","tags":["a","b"],"meta":{"k":1}},{"id":2,"name":"bob","tags":[],"meta":{"k":2}}]`)
+	return []connection.Connection{connection.File(p, "")}
+}
+
+func TestCtrlOShowsAndHidesTheViewerBesideTheTable(t *testing.T) {
+	h := multi(t, 140, 30, jsonRows(t)...)
+	h.wantNoText("Row 1")
+	h.press('o', tea.ModCtrl)
+	h.wantText("Row 1")
+	h.wantText(`"name": "ann"`)
+	if !h.m.Bench().ViewerOpen() || h.m.Bench().ViewerFocused() || h.m.Focus() != FocusBench {
+		t.Error("open, the table keeps the keyboard")
+	}
+	h.key("j")
+	h.wantText("Row 2") // it follows the table's cursor
+	h.press('o', tea.ModCtrl)
+	h.wantNoText("Row 2")
+	// From the sidebar it brings the focus to the bench, since that is where it acts.
+	h.press(tea.KeyLeft, tea.ModAlt)
+	h.press('o', tea.ModCtrl)
+	if h.m.Focus() != FocusBench || !h.m.Bench().ViewerOpen() {
+		t.Error("ctrl+o from the sidebar opens it and goes to the bench")
+	}
+}
+
+func TestAltArrowsHopSidebarTableViewerAndBack(t *testing.T) {
+	h := multi(t, 140, 30, jsonRows(t)...)
+	h.press(tea.KeyRight, tea.ModAlt) // table -> viewer (opening it)
+	if !h.m.Bench().ViewerFocused() || !h.m.Bench().ViewerOpen() {
+		t.Fatal("alt+right from the table enters the viewer")
+	}
+	h.press(tea.KeyRight, tea.ModAlt)
+	if !h.m.Bench().ViewerFocused() {
+		t.Error("nothing is further right: it stays")
+	}
+	h.press(tea.KeyLeft, tea.ModAlt)
+	if h.m.Bench().ViewerFocused() || h.m.Focus() != FocusBench {
+		t.Error("alt+left from the viewer is the table")
+	}
+	h.press(tea.KeyLeft, tea.ModAlt)
+	if h.m.Focus() != FocusSidebar {
+		t.Error("and once more is the sidebar")
+	}
+	h.press(tea.KeyRight, tea.ModAlt)
+	if h.m.Focus() != FocusBench || h.m.Bench().ViewerFocused() {
+		t.Error("alt+right from the sidebar is the table, not the viewer")
+	}
+}
+
+func TestViewerKeysFoldAndEscReturnsToTheTable(t *testing.T) {
+	h := multi(t, 140, 30, jsonRows(t)...)
+	h.press(tea.KeyRight, tea.ModAlt)
+	v := h.m.Bench().Tab().Viewer()
+	full := v.Tree().Visible()
+	for _, k := range []string{"j", "j", "j"} { // root -> id -> name -> tags
+		h.key(k)
+	}
+	h.deliver(tea.KeyPressMsg{Code: tea.KeyLeft}) // fold tags
+	if h.m.Bench().Tab().Viewer().Tree().Visible() >= full {
+		t.Error("left folds the container under the cursor")
+	}
+	h.deliver(tea.KeyPressMsg{Code: tea.KeyRight})
+	if h.m.Bench().Tab().Viewer().Tree().Visible() != full {
+		t.Error("right unfolds it")
+	}
+	h.key("g") // the root
+	h.deliver(tea.KeyPressMsg{Code: tea.KeyLeft, Mod: tea.ModShift})
+	h.wantText("▸")
+	h.deliver(tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModShift})
+	h.wantNoText("▸")
+	// Table-only letters are the viewer's now.
+	row := h.m.Bench().Tab().Table().SelectedRowIndex()
+	h.key("j")
+	if h.m.Bench().Tab().Table().SelectedRowIndex() != row {
+		t.Error("j moved the viewer, not the table")
+	}
+	h.key("esc")
+	if h.m.Bench().ViewerFocused() || !h.m.Bench().ViewerOpen() {
+		t.Error("esc returns to the table and leaves the viewer open")
+	}
+	h.key("j")
+	h.wantText("Row 2")
+	// ctrl+[ and ctrl+c are escape as everywhere.
+	h.press(tea.KeyRight, tea.ModAlt)
+	h.press('[', tea.ModCtrl)
+	if h.m.Bench().ViewerFocused() {
+		t.Error("ctrl+[ leaves the viewer")
+	}
+	// Only q quits, from the viewer too.
+	h.press(tea.KeyRight, tea.ModAlt)
+	h.key("q")
+	if !h.quit {
+		t.Error("q quits")
+	}
+}
+
+func TestTheFooterButtonAndTheHelpBoxMentionTheViewer(t *testing.T) {
+	h := multi(t, 160, 40, jsonRows(t)...)
+	x, y := h.find("{ }")
+	h.click(x+1, y)
+	h.wantText("Row 1")
+	h.key("?")
+	for _, s := range []string{"ctrl+o", "JSON viewer", "shift+←→"} {
+		h.wantText(s)
+	}
+}
+
+func TestTheViewerSurvivesTabSwitchingAndSidebarToggling(t *testing.T) {
+	a := newFile(t, "a.json", `[{"k":"alpha"}]`)
+	b := newFile(t, "b.json", `[{"k":"beta"}]`)
+	h := multi(t, 150, 30, connection.File(a, ""), connection.File(b, ""))
+	h.clickTreeRow(1) // b.json
+	h.press('o', tea.ModCtrl)
+	h.wantText(`"k": "beta"`)
+	h.key("]")
+	h.key("b") // to a.json: its viewer is closed
+	h.wantNoText(`"k": "alpha"`)
+	h.key("]")
+	h.key("b")
+	h.wantText(`"k": "beta"`) // b's viewer is as it was left
+	h.press('b', tea.ModCtrl) // collapse the sidebar: the bench widens, the viewer follows
+	h.wantText(`"k": "beta"`)
+	for _, l := range h.screen() {
+		if len([]rune(l)) > 150 {
+			t.Fatalf("line wider than the terminal: %q", l)
+		}
 	}
 }

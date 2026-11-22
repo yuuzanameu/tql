@@ -74,6 +74,14 @@ type Window struct {
 	stamp     int
 	ver       int // changes whenever the cached rows do (see Version)
 
+	// How Want waits. debounce is how long the wanted range must stay put before
+	// missing pages are fetched; maxWait stops constant motion from starving the
+	// fetch; leading, when set, fetches at once the first time the range changes
+	// after that long a quiet spell (so a lone page flip is not delayed), leaving
+	// only the changes that follow close on its heels to be debounced.
+	debounce, maxWait, leading time.Duration
+	lastChange                 time.Time
+
 	// Debounce state for Want.
 	wantSeq   int
 	wantLo    int
@@ -93,6 +101,20 @@ func WithPageSize(n int) Option { return func(w *Window) { w.pageSize = n } }
 // visible range (default 1). Use 0 when the UI shows one page at a time.
 func WithMargin(n int) Option { return func(w *Window) { w.margin = max(n, 0) } }
 
+// WithDebounce sets how long the wanted range must stay put before missing pages
+// are fetched, and the longest a stream of changes may postpone the fetch. Use a
+// longer wait when each fetch is expensive and the range can change in bursts,
+// such as paging with a held key.
+func WithDebounce(wait, max time.Duration) Option {
+	return func(w *Window) { w.debounce, w.maxWait = wait, max }
+}
+
+// WithLeadingFetch makes the first change of the wanted range after a quiet spell
+// of at least quiet fetch immediately instead of waiting out the debounce.
+func WithLeadingFetch(quiet time.Duration) Option {
+	return func(w *Window) { w.leading = quiet }
+}
+
 // WithMaxPages sets how many pages the cache may hold.
 func WithMaxPages(n int) Option { return func(w *Window) { w.maxPages = n } }
 
@@ -103,6 +125,8 @@ func New(src source.Source, opts ...Option) *Window {
 		pageSize: DefaultPageSize,
 		maxPages: DefaultMaxPages,
 		margin:   1,
+		debounce: debounce,
+		maxWait:  maxWait,
 		pages:    map[int]*page{},
 		inflight: map[int]struct{}{},
 		failed:   map[int]error{},
@@ -334,18 +358,27 @@ func (w *Window) Want(lo, hi int) tea.Cmd {
 		return nil
 	}
 
+	if !w.wantSince.IsZero() && lo == w.wantLo && hi == w.wantHi && time.Since(w.wantSince) < w.maxWait {
+		// The same range was asked for already and its fetch is waiting out the
+		// debounce. Asking again (as the host does after every message, mouse motion
+		// included) must not restart the wait.
+		return nil
+	}
 	w.wantSeq++
 	w.wantLo, w.wantHi = lo, hi
 	now := time.Now()
+	changedAfterQuiet := w.leading > 0 && now.Sub(w.lastChange) >= w.leading
+	w.lastChange = now
 	if w.wantSince.IsZero() {
 		w.wantSince = now
 	}
-	if now.Sub(w.wantSince) >= maxWait { // constant motion must not starve the fetch
+	if changedAfterQuiet || now.Sub(w.wantSince) >= w.maxWait {
+		// A lone change, or constant motion that must not starve the fetch.
 		w.wantSince = time.Time{}
 		return w.request(w.missing(first, last))
 	}
 	seq, id := w.wantSeq, w.id
-	return tea.Tick(debounce, func(time.Time) tea.Msg { return wantMsg{win: id, seq: seq} })
+	return tea.Tick(w.debounce, func(time.Time) tea.Msg { return wantMsg{win: id, seq: seq} })
 }
 
 // ---- helpers --------------------------------------------------------------

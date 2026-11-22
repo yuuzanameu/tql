@@ -2,3 +2,11 @@ bin
 *.csv
 PLAN.md
 __pycache__/
+example.json
+
+# build and test artifacts
+/tql
+*.test
+*.prof
+*.out
+coverage.*

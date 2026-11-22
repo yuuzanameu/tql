@@ -402,3 +402,69 @@ func TestValuesKeepTheSourcesOriginalRows(t *testing.T) {
 		t.Error("rows that are not loaded are not there")
 	}
 }
+
+func TestAskingForTheSameRangeAgainDoesNotRestartTheWait(t *testing.T) {
+	w, src := loaded(t, 5000, WithDebounce(time.Millisecond, time.Hour))
+	tick := w.Want(1000, 1030)
+	if tick == nil {
+		t.Fatal("the first ask schedules the fetch")
+	}
+	// The host asks again after every message (mouse motion included): none of
+	// those may cancel the wait that is already running.
+	for range 200 {
+		if again := w.Want(1000, 1030); again != nil {
+			t.Fatal("the same range is already scheduled: no new wait, no new command")
+		}
+	}
+	drive(w, tick)
+	if _, ok := w.Row(1000); !ok {
+		t.Errorf("the original wait still delivers the page (fetched %v)", offsets(src))
+	}
+}
+
+func TestALostWaitIsNotWaitedForForever(t *testing.T) {
+	w, _ := loaded(t, 5000, WithDebounce(time.Millisecond, 20*time.Millisecond))
+	if tick := w.Want(1000, 1030); tick == nil {
+		t.Fatal("scheduled")
+	} // ...and the command is dropped by a careless host
+	time.Sleep(30 * time.Millisecond)
+	if again := w.Want(1000, 1030); again == nil {
+		t.Error("after maxWait the same range is asked for again, so a dropped wait cannot strand the page")
+	}
+}
+
+func TestALoneChangeFetchesAtOnceButABurstIsDebounced(t *testing.T) {
+	w, src := loaded(t, 100_000, WithDebounce(30*time.Millisecond, time.Hour), WithLeadingFetch(100*time.Millisecond))
+	time.Sleep(110 * time.Millisecond) // a quiet spell
+	first := w.Want(10_000, 10_030)
+	if first == nil {
+		t.Fatal("a command")
+	}
+	if _, isWait := first().(wantMsg); isWait {
+		t.Fatal("the first change after quiet fetches right away, not after the debounce")
+	}
+	// A burst of changes close behind it is debounced: only where it stops is fetched.
+	var cmds []tea.Cmd
+	for k := 1; k <= 25; k++ {
+		cmds = append(cmds, w.Want(10_000+k*500, 10_000+k*500+30))
+	}
+	drive(w, append([]tea.Cmd{first}, cmds...)...)
+	fetched := offsets(src)
+	for off := range fetched {
+		first := off >= 9_800 && off <= 10_200 // the immediate fetch, with a page of margin either side
+		if off != 0 && !first && (off < 22_000 || off > 22_800) {
+			t.Errorf("fetched the page at %d, which the burst only passed over", off)
+		}
+	}
+	if _, ok := w.Row(22_500); !ok {
+		t.Errorf("where the burst stopped is loaded (fetched %v)", fetched)
+	}
+}
+
+func TestWithoutLeadingFetchTheFirstAskIsDebouncedToo(t *testing.T) {
+	w, _ := loaded(t, 5000)
+	first := w.Want(1000, 1030)
+	if _, isWait := first().(wantMsg); !isWait {
+		t.Error("the default is to wait")
+	}
+}

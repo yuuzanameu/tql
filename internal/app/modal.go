@@ -21,7 +21,7 @@ func (m Model) helpGroups() [][]key.Binding {
 		bench.Hint("Connections: +", "add; click or enter to edit"),
 	})
 	groups = append(groups, []key.Binding{
-		bench.Hint("alt+←  alt+→", "focus sidebar / bench"),
+		bench.Hint("alt+←  alt+→", "hop: sidebar, table, viewer"),
 		bench.Hint("]b  [b", "next / previous tab"),
 		bench.Hint("ctrl+w", "close tab"),
 		bench.Hint("ctrl+b  ctrl+\\", "collapse sidebar"),

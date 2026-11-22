@@ -46,6 +46,7 @@ type Model struct {
 	Help   help.Model
 
 	styles Styles
+	paints *paintCache // escape sequences for the cell styles, shared by copies
 	cols   []Column
 	data   Data
 
@@ -78,6 +79,16 @@ type Model struct {
 	// of the active cell: selecting a column never moves the active cell.
 	colSel    bool
 	colSelIdx int
+
+	// natural holds the widths SetColumns was given. With fit on, the columns are
+	// squeezed to the room there is (see SetFit); with it off, they are natural.
+	natural  []int
+	fit      bool
+	squeezed bool // the widths in cols differ from natural
+
+	// rowMode highlights the whole active row instead of one cell, and makes left
+	// and right scroll sideways (there is no cell cursor to move).
+	rowMode bool
 
 	// sel is a selection in progress (v or V) and anchor where it began; the other
 	// corner is the active cell.
@@ -138,17 +149,92 @@ func FitColumns(cols []Column, rows [][]string, minW, maxW int) []Column {
 }
 
 func (m *Model) SetColumns(c []Column) {
-	m.cols = c
+	m.cols = append([]Column(nil), c...)
+	m.natural = make([]int, len(c))
+	for i, col := range c {
+		m.natural[i] = col.Width
+	}
+	m.squeezed = false
 	m.colStart = make([]int, len(c))
 	m.colSel = false
+	m.measure()
+	m.layout()
+}
+
+// measure works out where each column starts from the widths in cols.
+func (m *Model) measure() {
 	x := 0
-	for i, col := range c {
+	for i, col := range m.cols {
 		m.colStart[i] = x
 		x += col.Width + 2*cellPad
 	}
 	m.totalW = x
+}
+
+// squeezeFloor is the narrowest a column is squeezed to; one that is already
+// narrower is left alone.
+const squeezeFloor = 8
+
+// SetFit turns column squeezing on or off. With it on, the widest columns lose
+// width, a cell at a time, until the row fits the room the table has, but never
+// below squeezeFloor; what still does not fit scrolls sideways. Off, the columns
+// are their natural widths again. It is for a table that has been given less room
+// on purpose (the JSON viewer open beside it), not for a terminal that is merely
+// narrow.
+func (m *Model) SetFit(on bool) {
+	if m.fit == on {
+		return
+	}
+	m.fit = on
 	m.layout()
 }
+
+// fitTo applies or lifts the squeeze for avail cells of room.
+func (m *Model) fitTo(avail int) {
+	if !m.fit && !m.squeezed {
+		return
+	}
+	w := append([]int(nil), m.natural...)
+	if m.fit && avail > 0 {
+		total := 0
+		for _, x := range w {
+			total += x + 2*cellPad
+		}
+		for total > avail {
+			widest := -1
+			for i, x := range w {
+				if x > squeezeFloor && (widest < 0 || x > w[widest]) {
+					widest = i
+				}
+			}
+			if widest < 0 {
+				break
+			}
+			w[widest]--
+			total--
+		}
+	}
+	changed, differs := false, false
+	for i := range m.cols {
+		if m.cols[i].Width != w[i] {
+			m.cols[i].Width, changed = w[i], true
+		}
+		differs = differs || w[i] != m.natural[i]
+	}
+	m.squeezed = differs
+	if changed {
+		m.measure()
+	}
+}
+
+// SetRowMode makes the whole active row the highlighted thing (see rowMode).
+func (m *Model) SetRowMode(on bool) {
+	m.rowMode = on
+	m.refreshHover()
+}
+
+// RowMode reports whether row highlighting is on.
+func (m Model) RowMode() bool { return m.rowMode }
 
 // SetData replaces the data the table shows and resets the cursor.
 func (m *Model) SetData(d Data) {
@@ -193,6 +279,9 @@ func (m *Model) ToTop() {
 // Goto moves the active cell, scrolling it into view (a no-op without rows).
 func (m *Model) Goto(row, col int) {
 	m.moveTo(row, col)
+	if m.rowCount() > 0 && len(m.cols) > 0 {
+		m.revealColumn() // an explicit jump shows the column even in row mode
+	}
 	m.refreshHover()
 }
 
@@ -224,6 +313,7 @@ func (m Model) Prefetch() tea.Cmd {
 
 func (m *Model) SetStyles(s Styles) {
 	m.styles = s
+	m.paints = newPaintCache()
 	m.Help.Styles = s.Help
 }
 
@@ -287,6 +377,7 @@ func (m *Model) layout() {
 	hbar := bodyMax >= 2
 	vbar := n > bodyMax-b2i(hbar)
 	m.hbar, m.vbar = hbar, vbar
+	m.fitTo(availW - b2i(vbar))
 	m.viewW = max(min(m.totalW, availW-b2i(vbar)), 0)
 	m.bodyH = max(min(n, bodyMax-b2i(hbar)), 0)
 	m.clampOffsets()
@@ -304,6 +395,21 @@ func (m *Model) scrollY(d int) { m.yOff += d; m.clampOffsets() }
 // cell. Horizontal scrolling is per character, never per column.
 func (m *Model) ensureVisible() {
 	c := m.active
+	if !m.rowMode { // in row mode there is no cell cursor to follow sideways
+		m.revealColumn()
+	}
+	switch {
+	case c.Row < m.yOff:
+		m.yOff = c.Row
+	case c.Row >= m.yOff+m.bodyH:
+		m.yOff = c.Row - m.bodyH + 1
+	}
+	m.clampOffsets()
+}
+
+// revealColumn scrolls sideways the minimum needed to show the active cell's column.
+func (m *Model) revealColumn() {
+	c := m.active
 	x0 := m.colStart[c.Col]
 	x1 := x0 + m.cols[c.Col].Width + 2*cellPad
 	switch {
@@ -311,12 +417,6 @@ func (m *Model) ensureVisible() {
 		m.xOff = x0
 	case x1 > m.xOff+m.viewW:
 		m.xOff = x1 - m.viewW
-	}
-	switch {
-	case c.Row < m.yOff:
-		m.yOff = c.Row
-	case c.Row >= m.yOff+m.bodyH:
-		m.yOff = c.Row - m.bodyH + 1
 	}
 	m.clampOffsets()
 }
@@ -388,6 +488,22 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			return m, c
 		}
 		a := m.active
+		if m.rowMode {
+			switch {
+			case key.Matches(msg, m.KeyMap.Left):
+				m.scrollX(-wheelCols)
+				return m, nil
+			case key.Matches(msg, m.KeyMap.Right):
+				m.scrollX(wheelCols)
+				return m, nil
+			case key.Matches(msg, m.KeyMap.RowStart):
+				m.scrollX(-m.totalW)
+				return m, nil
+			case key.Matches(msg, m.KeyMap.RowEnd):
+				m.scrollX(m.totalW)
+				return m, nil
+			}
+		}
 		switch {
 		case key.Matches(msg, m.KeyMap.Up):
 			m.moveTo(a.Row-1, a.Col)
@@ -567,25 +683,30 @@ func (m Model) renderLine(r int) string {
 	if r >= 0 {
 		cells, loaded = m.row(r) // once per line, not once per cell
 	}
-	first := -1
+	lo, hi := m.xOff, m.xOff+m.viewW
+	any := false
 	for c := range m.cols {
 		start := m.colStart[c]
 		end := start + m.cols[c].Width + 2*cellPad
-		if end <= m.xOff {
+		if end <= lo {
 			continue
 		}
-		if start >= m.xOff+m.viewW {
+		if start >= hi {
 			break
 		}
-		if first < 0 {
-			first = start
+		any = true
+		cell := m.renderCellIn(cells, loaded, r, c)
+		// Only the cells at the two edges can stick out of the viewport; cutting
+		// just those is far cheaper than cutting the whole line.
+		if start < lo || end > hi {
+			cell = ansi.Cut(cell, max(lo-start, 0), min(hi, end)-start)
 		}
-		sb.WriteString(m.renderCellIn(cells, loaded, r, c))
+		sb.WriteString(cell)
 	}
-	if first < 0 {
+	if !any {
 		return ""
 	}
-	return ansi.Cut(sb.String(), m.xOff-first, m.xOff-first+m.viewW)
+	return sb.String()
 }
 
 // renderCell renders one cell, reading its row from the data.
@@ -616,47 +737,54 @@ func (m Model) renderCellIn(cells []Cell, loaded bool, r, c int) string {
 		text = cells[c].Text
 	}
 
-	var style lipgloss.Style
 	active := m.active == (Pos{r, c})
+	if m.rowMode {
+		active = r == m.active.Row // the whole row is the highlighted thing
+	}
+	selected := !active && m.inSelection(r, c)
+	var base lookBase
 	switch {
 	case active:
-		style = m.styles.Active
-	case m.inSelection(r, c):
-		style = m.styles.Selected
+		base = lookActive
+	case selected:
+		base = lookSelected
 	case m.hasHover && m.hover == (Pos{r, c}):
-		style = m.styles.Hover
+		base = lookHover
 	case m.colSel && m.colSelIdx == c:
-		style = m.styles.ColSelected
+		base = lookColSelected
 	case r%2 == 0:
-		style = m.styles.Row
+		base = lookRow
 	default:
-		style = m.styles.AltRow
+		base = lookAltRow
 	}
+	fg := fgNone
 	switch {
 	case !loaded:
-		style = style.Foreground(m.styles.PlaceholderFG)
+		fg = fgPlaceholder
 	case null && !active:
-		style = style.Foreground(m.styles.NullFG)
-	case !active && !m.inSelection(r, c):
+		fg = fgNull
+	case !active && !selected:
 		if mt, ok := m.data.(Matcher); ok && mt.Matches(text) {
-			style = style.Foreground(m.styles.MatchFG).Bold(true) // this is what the filter matched
+			fg = fgMatch // this is what the filter matched
 		}
 	}
 
-	text = ansi.Truncate(oneLine.Replace(text), w, ellipsis)
-	gap := strings.Repeat(" ", w-ansi.StringWidth(text))
-	body := text + gap
+	text, tw := fitText(text, w)
+	gap := spaces(w - tw)
+	var cell string
 	if m.cols[c].Align == AlignRight && loaded && !null {
-		body = gap + text
+		cell = " " + gap + text + " "
+	} else {
+		cell = " " + text + gap + " "
 	}
-	pad := strings.Repeat(" ", cellPad)
 
 	// Accent bar: replaces the first padding cell of the active cell.
-	if active && m.styles.ActiveEdge != "" {
+	if active && m.styles.ActiveEdge != "" && (!m.rowMode || c == 0) {
+		style := m.styles.lookStyle(base, fg)
 		edge := style.Foreground(m.styles.EdgeColor).Render(m.styles.ActiveEdge)
-		return edge + style.Render(pad[1:]+body+pad)
+		return edge + style.Render(cell[1:])
 	}
-	return style.Render(pad + body + pad)
+	return m.paints.get(m.styles, base, fg).wrap(cell)
 }
 
 // strip renders n half-block cells in style s ("" for n <= 0, so no empty

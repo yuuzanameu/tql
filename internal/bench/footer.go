@@ -20,8 +20,9 @@ const minLabel = 6
 // Footer is the bench's bottom line: pager on the left, row label next to it
 // and a clickable "? help" on the right.
 type Footer struct {
-	Text           string
-	HelpX0, HelpX1 int // the help button, relative to the footer's left edge; -1 if absent
+	Text               string
+	HelpX0, HelpX1     int // the help button, relative to the footer's left edge; -1 if absent
+	ViewerX0, ViewerX1 int // the { } button that toggles the JSON viewer; -1 if absent
 }
 
 // viewErr is the load error affecting the rows on the current page.
@@ -81,8 +82,16 @@ func helpButton(full bool) (string, int) {
 
 func spaces(n int) string { return strings.Repeat(" ", max(n, 0)) }
 
-// Footer composes the footer for the given width, dropping the label and then
-// the word "help" when there is not enough room.
+// viewerButton is the { } toggle: lit while the viewer is open.
+func viewerButton(open bool) (string, int) {
+	if open {
+		return warn.Bold(true).Render("{ }"), 3
+	}
+	return keyStyle.Render("{ }"), 3
+}
+
+// Footer composes the footer for the given width, dropping the viewer button, the
+// label and the word "help" (in that order of mercy) when there is not enough room.
 func (t *Tab) Footer(width int) Footer {
 	pagerStr, pw := "", 0
 	if t.slice != nil && t.pager.Visible() {
@@ -93,40 +102,51 @@ func (t *Tab) Footer(width int) Footer {
 		gap = 2
 	}
 	text, style := t.label()
-	return compose(pagerStr, pw, gap, text, style, width)
+	return compose(pagerStr, pw, gap, text, style, width, true, t.viewerOpen)
 }
 
 // emptyFooter is the footer when no tab is open: only the help button.
 func emptyFooter(width int) Footer {
-	return compose("", 0, 0, "", dim, width)
+	return compose("", 0, 0, "", dim, width, false, false)
 }
 
-func compose(pagerStr string, pw, gap int, text string, style lipgloss.Style, width int) Footer {
-	for _, full := range []bool{true, false} {
-		hb, hw := helpButton(full)
-		space := width - pw - gap - hw - 1
-		if space < minLabel && text != "" {
-			continue
-		}
-		lbl := ""
-		if text != "" {
-			lbl = style.Render(ansi.Truncate(text, space, "…"))
-		}
-		used := pw + gap + ansi.StringWidth(ansi.Strip(lbl))
-		if hw+used > width {
-			continue
-		}
-		return Footer{
-			Text:   pagerStr + spaces(gap) + lbl + spaces(width-used-hw) + hb,
-			HelpX0: width - hw, HelpX1: width,
+func compose(pagerStr string, pw, gap int, text string, style lipgloss.Style, width int, withViewer, viewerOn bool) Footer {
+	for _, v := range []bool{withViewer, false} {
+		for _, full := range []bool{true, false} {
+			hb, hw := helpButton(full)
+			vb, vw := "", 0
+			if v {
+				vb, vw = viewerButton(viewerOn)
+				vw += 2 // and the gap before the help button
+			}
+			space := width - pw - gap - hw - vw - 1
+			if space < minLabel && text != "" {
+				continue
+			}
+			lbl := ""
+			if text != "" {
+				lbl = style.Render(ansi.Truncate(text, space, "…"))
+			}
+			used := pw + gap + ansi.StringWidth(ansi.Strip(lbl))
+			if hw+vw+used > width {
+				continue
+			}
+			f := Footer{HelpX0: width - hw, HelpX1: width, ViewerX0: -1, ViewerX1: -1}
+			body := pagerStr + spaces(gap) + lbl + spaces(width-used-hw-vw)
+			if v {
+				f.ViewerX0, f.ViewerX1 = width-hw-vw, width-hw-vw+3
+				body += vb + spaces(2)
+			}
+			f.Text = body + hb
+			return f
 		}
 	}
 	// No room for a label: pager and a bare "?" if they fit, else the pager alone.
 	hb, hw := helpButton(false)
 	if pw+hw+1 <= width {
-		return Footer{Text: pagerStr + spaces(width-pw-hw) + hb, HelpX0: width - hw, HelpX1: width}
+		return Footer{Text: pagerStr + spaces(width-pw-hw) + hb, HelpX0: width - hw, HelpX1: width, ViewerX0: -1, ViewerX1: -1}
 	}
-	return Footer{Text: ansi.Truncate(pagerStr, width, ""), HelpX0: -1, HelpX1: -1}
+	return Footer{Text: ansi.Truncate(pagerStr, width, ""), HelpX0: -1, HelpX1: -1, ViewerX0: -1, ViewerX1: -1}
 }
 
 // commas formats 1234567 as "1,234,567".

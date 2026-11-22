@@ -220,6 +220,7 @@ func (m *Model) settle() {
 		if i != m.active {
 			t.editing = false
 		}
+		t.setBenchFocus(m.focused && i == m.active)
 	}
 }
 

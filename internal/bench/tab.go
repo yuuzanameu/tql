@@ -5,14 +5,17 @@ package bench
 
 import (
 	"image"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
+	"tql/internal/jsontree"
 	"tql/internal/pager"
 	"tql/internal/source"
 	"tql/internal/source/window"
 	"tql/internal/table"
+	"tql/internal/viewer"
 )
 
 const (
@@ -35,6 +38,19 @@ type Tab struct {
 	table  table.Model
 	slice  *table.Slice
 	pager  pager.Model
+
+	viewer       viewer.Model // the JSON viewer, drawn beside the table while open
+	viewerOpen   bool         // the user has it open
+	viewerW      int          // the width they dragged it to (0: the default share)
+	focusView    bool         // the viewer, not the table, holds the keyboard
+	benchFocused bool         // the bench has the keyboard at all
+	dragDiv      bool         // the divider is being dragged
+	divHot       bool         // the pointer is over the divider
+	viewRow      int          // the data row the viewer shows (-1: none)
+	viewVer      int          // the window version it was built from
+	viewPath     []jsontree.Part
+	tableR       image.Rectangle // where the table, the divider and the viewer are on screen
+	divR, viewR  image.Rectangle
 
 	filter     *table.Filter // the "/" filter over what the table shows (this page, or a local file)
 	filterText string        // what has been typed
@@ -66,7 +82,7 @@ func (t *Tab) Key() (Key, bool) { return t.key, t.hasKey }
 
 // NewTab wires a source to a table. pageSize applies to non-local sources.
 func NewTab(title string, src source.Source, pageSize int) *Tab {
-	t := &Tab{title: title}
+	t := &Tab{title: title, viewer: viewer.New(), viewRow: -1}
 	var data table.Data
 	if src.Caps().Local {
 		t.win = window.New(src)
@@ -74,7 +90,11 @@ func NewTab(title string, src source.Source, pageSize int) *Tab {
 	} else {
 		size := min(max(pageSize, 10), MaxPageSize)
 		// One request per page, and no prefetching beyond the page on screen.
-		t.win = window.New(src, window.WithPageSize(size), window.WithMargin(0))
+		// A page flip is an expensive fetch and a held key can flip many: the first
+		// flip after a pause loads at once, the rest wait until you stop.
+		t.win = window.New(src, window.WithPageSize(size), window.WithMargin(0),
+			window.WithDebounce(150*time.Millisecond, 3*time.Second),
+			window.WithLeadingFetch(300*time.Millisecond))
 		t.slice = table.NewSlice(t.win, size)
 		t.pager = pager.New(size)
 		data = t.slice
@@ -128,9 +148,11 @@ func (t *Tab) layout() {
 	if t.area.Empty() {
 		return
 	}
-	t.table.SetSize(t.area.Dx(), t.area.Dy())
-	t.table.SetOrigin(t.area.Min.X, t.area.Min.Y)
+	t.layoutPanes()
+	t.table.SetSize(t.tableR.Dx(), t.tableR.Dy())
+	t.table.SetOrigin(t.tableR.Min.X, t.tableR.Min.Y)
 	t.pager.SetOrigin(t.footer.Min.X, t.footer.Min.Y)
+	t.applyFocus()
 }
 
 // syncPager keeps the pager's page count and the table's slice in step with
@@ -198,6 +220,12 @@ func (t *Tab) Update(msg tea.Msg, focused bool) tea.Cmd {
 		return t.applySort(msg.Keys)
 	case table.YankMsg:
 		return t.yank(msg)
+	case viewer.BlurMsg:
+		t.FocusTable()
+		return nil
+	case viewer.CloseMsg:
+		t.CloseViewer()
+		return nil
 	case tea.MouseClickMsg:
 		t.status = ""
 		t.editing = false // a click elsewhere ends typing in the filter box
@@ -206,6 +234,11 @@ func (t *Tab) Update(msg tea.Msg, focused bool) tea.Cmd {
 			return nil
 		}
 		t.status = ""
+		if t.ViewerFocused() {
+			var cmd tea.Cmd
+			t.viewer, cmd = t.viewer.Update(msg)
+			return cmd
+		}
 		if t.editing {
 			return t.editFilter(msg)
 		}
@@ -240,6 +273,14 @@ func (t *Tab) Update(msg tea.Msg, focused bool) tea.Cmd {
 		}
 	}
 
+	if mm, ok := msg.(tea.MouseMsg); ok {
+		if cmd, done := t.viewerMouse(mm); done {
+			t.layout()
+			t.syncViewer()
+			return cmd
+		}
+	}
+
 	cmds = append(cmds, t.win.Update(msg)) // data first, so the rest sees fresh counts
 	if !t.haveCols && t.win.Ready() {
 		t.schema, _ = t.win.Schema()
@@ -263,6 +304,7 @@ func (t *Tab) Update(msg tea.Msg, focused bool) tea.Cmd {
 	cmds = append(cmds, cmd)
 	t.placeCursor()                   // rows that were still loading may have arrived
 	t.layout()                        // size, page and row count may all have changed
+	t.syncViewer()                    // the viewer follows the active row
 	cmds = append(cmds, t.Prefetch()) // ask for whatever is now on screen
 	return tea.Batch(cmds...)
 }
@@ -283,6 +325,7 @@ func (t *Tab) HelpGroups() [][]key.Binding {
 	if t.slice != nil {
 		extra = append(extra, Hint("n  p", "next / previous page"))
 	}
+	extra = append(extra, Hint("ctrl+o", "JSON viewer"), Hint("shift+←→", "fold/unfold all"))
 	extra = append(extra, Hint("r", "retry a failed load"))
 	return append(groups, extra)
 }
@@ -303,6 +346,7 @@ func (t *Tab) setFilter(q string) {
 	t.layout()
 	t.focusMatch = q != ""
 	t.placeCursor()
+	t.syncViewer() // the viewer follows the row the filter leaves the cursor on
 }
 
 // placeCursor puts the active cell on the first cell that matches the filter, in

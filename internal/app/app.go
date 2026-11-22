@@ -524,6 +524,10 @@ func (m *Model) shellKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 func (m *Model) shellKeyAlone(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	switch {
 	case key.Matches(msg, m.keys.ToSidebar):
+		if m.focus == FocusBench && m.bench.ViewerFocused() {
+			m.bench.FocusTable() // one hop left from the viewer is the table
+			return nil, true
+		}
 		if !m.shell.Visible() {
 			m.shell.SetOpen(true)
 		}
@@ -531,8 +535,18 @@ func (m *Model) shellKeyAlone(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		m.relayout()
 		return m.bench.Prefetch(), true
 	case key.Matches(msg, m.keys.ToBench):
+		if m.focus == FocusBench && m.bench.Tab() != nil {
+			m.bench.FocusViewer() // from the table, one hop right is the viewer (opened if need be)
+			return m.bench.Prefetch(), true
+		}
 		m.setFocus(FocusBench)
 		return nil, true
+	case key.Matches(msg, m.keys.ToggleViewer):
+		if m.focus == FocusSidebar {
+			m.setFocus(FocusBench)
+		}
+		m.bench.ToggleViewer()
+		return m.bench.Prefetch(), true
 	case key.Matches(msg, m.keys.CloseTab):
 		m.bench.CloseTab()
 		m.syncMarks()

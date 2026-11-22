@@ -16,6 +16,10 @@ import (
 	"tql/internal/source/memory"
 )
 
+// motionInterval is the most often a mouse-motion event is handled: one per
+// frame at 60 frames a second.
+const motionInterval = 16 * time.Millisecond
+
 // connections makes one connection per file, in the order given, and the
 // generated-rows connection last if asked for. Files get a quick look first
 // (they exist, their format is known), so a typo in a command line fails at
@@ -71,7 +75,15 @@ func main() {
 		fatal(err)
 	}
 
-	if _, err := tea.NewProgram(app.New(app.Options{Connections: conns, PageSize: *pageSize, OpenFirst: true})).Run(); err != nil {
+	// The mouse reports far more motion than can be drawn; without this the hover
+	// trails a quick pointer (see app.MotionThrottle).
+	throttle := app.NewMotionThrottle(motionInterval)
+	p := tea.NewProgram(
+		app.New(app.Options{Connections: conns, PageSize: *pageSize, OpenFirst: true}),
+		tea.WithFilter(throttle.Filter),
+	)
+	throttle.Attach(p)
+	if _, err := p.Run(); err != nil {
 		fatal(err)
 	}
 }

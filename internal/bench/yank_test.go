@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -539,5 +540,66 @@ func TestFilterFocusWaitsForAPageThatIsStillLoading(t *testing.T) {
 		if !ok || pos.Row != 0 || pos.Col != wantCol {
 			t.Errorf("page 2: first match at col %d, cursor %+v", wantCol, pos)
 		}
+	}
+}
+
+func TestHoldingNFetchesTheFirstPageAndWhereYouStop(t *testing.T) {
+	src := fake.New(1000)
+	m := New(NewTab("things", src, 100))
+	m.SetRect(image.Rect(0, 0, 100, 14))
+	m.SetFocused(true)
+	m = pump(m, m.Init())
+	time.Sleep(350 * time.Millisecond) // a quiet spell, so the first flip fetches at once
+	before := len(src.Calls())
+	var cmds []tea.Cmd
+	for range 8 { // a held key: eight flips in quick succession
+		var cmd tea.Cmd
+		m, cmd = m.Update(tea.KeyPressMsg{Code: 'n', Text: "n"})
+		cmds = append(cmds, cmd)
+	}
+	m = pump(m, cmds...)
+	if p := m.Tab().Pager().Page; p != 8 {
+		t.Fatalf("page %d", p)
+	}
+	got := map[int]bool{}
+	for _, q := range src.Calls()[before:] {
+		got[q.Offset] = true
+	}
+	for off := range got {
+		if off != 100 && off != 800 {
+			t.Errorf("fetched page at offset %d, which the held key only passed over (all: %v)", off, got)
+		}
+	}
+	if !got[800] {
+		t.Errorf("where you stopped is fetched: %v", got)
+	}
+	if _, ok := m.Tab().Window().Values(800); !ok {
+		t.Error("and it is there")
+	}
+}
+
+func TestMouseMotionDoesNotDelayAPageThatIsLoading(t *testing.T) {
+	src := fake.New(1000)
+	m := New(NewTab("things", src, 100))
+	m.SetRect(image.Rect(0, 0, 100, 14))
+	m.SetFocused(true)
+	m = pump(m, m.Init())
+	var cmds []tea.Cmd
+	var cmd tea.Cmd
+	m, cmd = m.Update(tea.KeyPressMsg{Code: 'n', Text: "n"})
+	cmds = append(cmds, cmd)
+	m, cmd = m.Update(tea.KeyPressMsg{Code: 'n', Text: "n"})
+	cmds = append(cmds, cmd)
+	for i := 0; i < 300; i++ { // a mouse rampage while the page is waiting to load
+		m, cmd = m.Update(tea.MouseMotionMsg{X: 10 + i%60, Y: 3 + i%8})
+		cmds = append(cmds, cmd)
+	}
+	start := time.Now()
+	m = pump(m, cmds...)
+	if time.Since(start) > 2*time.Second {
+		t.Errorf("took %v: motion kept restarting the wait", time.Since(start))
+	}
+	if _, ok := m.Tab().Window().Values(200); !ok {
+		t.Error("page 3 loaded despite the motion")
 	}
 }
