@@ -17,8 +17,8 @@ import (
 type OpenHelpMsg struct{}
 
 var (
-	barFill      = lipgloss.NewStyle().Background(theme.Background)
-	tabActive    = lipgloss.NewStyle().Bold(true).Background(lipgloss.Color("#0C353E"))
+	barFill      = lipgloss.NewStyle().Background(theme.Chrome)
+	tabActive    = lipgloss.NewStyle().Bold(true).Background(theme.Content)
 	tabFocusedFG = lipgloss.Color("#FFE08A")
 	tabIdleFG    = lipgloss.Color("#7FA6B0")
 	closeIdleFG  = lipgloss.Color("#5F8791")
@@ -169,7 +169,8 @@ func (m Model) View() string {
 	}
 	if h >= 2 {
 		f := m.footer()
-		lines[h-1] = " " + padTo(f.Text, w-1)
+		// The footer is a panel like the tab bar: its own colour, edge to edge.
+		lines[h-1] = theme.Paint(" "+padTo(f.Text, w-1), w, 1, theme.Chrome)
 	}
 	return strings.Join(lines, "\n")
 }

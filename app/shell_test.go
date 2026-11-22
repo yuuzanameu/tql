@@ -2,6 +2,7 @@ package app
 
 import (
 	"image/color"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"tql/bench"
 	"tql/rail"
 	"tql/source/fake"
+	"tql/source/memory"
 	"tql/theme"
 )
 
@@ -610,8 +612,9 @@ func TestNoCellIsEverLeftUnpainted(t *testing.T) {
 	painted(t, "empty bench", e.m.View(), w, hgt)
 }
 
-func TestTheDividerAndSidebarShareOneBackground(t *testing.T) {
-	// The seam you noticed: between the sidebar's last column and the divider.
+func TestTheDividerAndSidebarShareOnePanelColour(t *testing.T) {
+	// The seam: between the sidebar's last column and the divider there is no
+	// change of colour. (The rail, by contrast, is deliberately a different tone.)
 	h := fakeHarness(t, 120, 40)
 	r := h.m.Shell().Rects()
 	c := lipgloss.NewCanvas(120, 40)
@@ -619,37 +622,120 @@ func TestTheDividerAndSidebarShareOneBackground(t *testing.T) {
 	for y := 0; y < 40; y++ {
 		last := c.CellAt(r.Sidebar.Max.X-1, y)
 		div := c.CellAt(r.Divider.Min.X, y)
-		railCell := c.CellAt(0, y)
-		if last == nil || div == nil || railCell == nil || last.Style.Bg == nil || div.Style.Bg == nil || railCell.Style.Bg == nil {
+		if last == nil || div == nil || last.Style.Bg == nil || div.Style.Bg == nil {
 			t.Fatalf("row %d: a seam cell has no background", y)
 		}
 		if !sameColour(last.Style.Bg, div.Style.Bg) {
 			t.Fatalf("row %d: sidebar and divider backgrounds differ", y)
 		}
 	}
-	// Idle rail rows (the blank ones) use the same colour as the sidebar.
-	if !sameColour(c.CellAt(0, 0).Style.Bg, c.CellAt(r.Sidebar.Min.X+5, 20).Style.Bg) {
-		t.Error("the rail and the sidebar should share the app background")
+}
+
+// luminance and contrast follow the WCAG definitions.
+func luminance(c color.Color) float64 {
+	r, g, b, _ := c.RGBA()
+	f := func(v uint32) float64 {
+		x := float64(v>>8) / 255
+		if x <= 0.03928 {
+			return x / 12.92
+		}
+		return math.Pow((x+0.055)/1.055, 2.4)
+	}
+	return 0.2126*f(r) + 0.7152*f(g) + 0.0722*f(b)
+}
+
+func contrast(a, b color.Color) float64 {
+	la, lb := luminance(a), luminance(b)
+	if la < lb {
+		la, lb = lb, la
+	}
+	return (la + 0.05) / (lb + 0.05)
+}
+
+// shortHarness opens the 5-row example file with the sidebar open, so there is
+// plenty of empty bench space under the table.
+func shortHarness(t *testing.T) *harness {
+	t.Helper()
+	src, err := memory.Open("../example.json", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return start(t, src, 120, 40)
+}
+
+func TestSurfacesAreLayeredLikeBeekeeper(t *testing.T) {
+	h := shortHarness(t)
+	r := h.m.Shell().Rects()
+	g := h.geo()
+	c := lipgloss.NewCanvas(120, 40)
+	c.Compose(lipgloss.NewLayer(h.m.View().Content))
+	bg := func(x, y int) color.Color {
+		cell := c.CellAt(x, y)
+		if cell == nil || cell.Style.Bg == nil {
+			t.Fatalf("(%d,%d) has no background", x, y)
+		}
+		return cell.Style.Bg
+	}
+	// Row 0 is the active row, so sample the rows below it, in a column that is not selected.
+	colX := g.TableX + 18
+
+	surfaces := []struct {
+		name string
+		got  color.Color
+		want string
+	}{
+		{"rail", bg(0, 30), theme.HexBackground},
+		{"sidebar", bg(r.Sidebar.Min.X+5, 30), theme.HexChrome},
+		{"divider", bg(r.Divider.Min.X, 30), theme.HexChrome},
+		{"tab bar", bg(r.Bench.Min.X+70, g.TabBarY), theme.HexChrome},
+		{"active tab", bg(r.Bench.Min.X+3, g.TabBarY), theme.HexContent},
+		{"empty bench space", bg(r.Bench.Min.X+10, 30), theme.HexBackground},
+		{"table header", bg(colX, g.TableTop), theme.HexHeader},
+		{"even table row", bg(colX, g.TableTop+3), "#042e38"},
+		{"odd table row", bg(colX, g.TableTop+2), "#002b36"},
+		{"footer", bg(r.Bench.Min.X+60, g.FooterY), theme.HexChrome},
+	}
+	for _, s := range surfaces {
+		if got := hexOf(s.got); !strings.EqualFold(got, s.want) {
+			t.Errorf("%s is %s, want %s", s.name, got, s.want)
+		}
+	}
+
+	// Neighbouring surfaces are told apart: at least Beekeeper's own contrast
+	// between its panels and its content (about 1.15), and in most places more.
+	pairs := []struct {
+		a, b string
+		min  float64
+	}{
+		{"rail", "sidebar", 1.25},
+		{"sidebar", "empty bench space", 1.25},
+		{"tab bar", "empty bench space", 1.25},
+		{"footer", "empty bench space", 1.25},
+		{"active tab", "tab bar", 1.10},
+		{"table header", "empty bench space", 1.2},
+		{"even table row", "empty bench space", 1.1},
+		{"odd table row", "empty bench space", 1.1},
+	}
+	by := map[string]color.Color{}
+	for _, s := range surfaces {
+		by[s.name] = s.got
+	}
+	for _, p := range pairs {
+		if got := contrast(by[p.a], by[p.b]); got < p.min {
+			t.Errorf("%s vs %s: contrast %.2f, want at least %.2f", p.a, p.b, got, p.min)
+		}
 	}
 }
 
-func TestTheAppBackgroundIsTheDarkestThemeColour(t *testing.T) {
-	// One colour paints everything underneath: #00212A.
-	want := color.RGBA{R: 0x00, G: 0x21, B: 0x2A, A: 0xff}
-	r, g, b, a := theme.Background.RGBA()
-	if uint8(r>>8) != want.R || uint8(g>>8) != want.G || uint8(b>>8) != want.B || uint8(a>>8) != want.A {
-		t.Errorf("theme background is %02x%02x%02x, want 00212a", r>>8, g>>8, b>>8)
-	}
-	// Gaps between widgets show exactly that colour (the seam, margins, padding).
+func TestPanelsKeepTheirColourWhenThingsOverlayThem(t *testing.T) {
+	// The help box is a panel too, never see-through.
 	h := fakeHarness(t, 120, 40)
-	r0 := h.m.Shell().Rects()
+	h.key("?")
+	_, x, y := h.m.modalBox()
 	c := lipgloss.NewCanvas(120, 40)
 	c.Compose(lipgloss.NewLayer(h.m.View().Content))
-	for _, p := range [][2]int{{r0.Divider.Min.X, 10}, {r0.Sidebar.Max.X - 1, 20}, {0, 0}, {119, 39}, {r0.Bench.Min.X, 30}} {
-		cell := c.CellAt(p[0], p[1])
-		cr, cg, cb, _ := cell.Style.Bg.RGBA()
-		if uint8(cr>>8) != 0x00 || uint8(cg>>8) != 0x21 || uint8(cb>>8) != 0x2a {
-			t.Errorf("cell %v has background %02x%02x%02x, want 00212a", p, cr>>8, cg>>8, cb>>8)
-		}
+	inner := c.CellAt(x+3, y+2)
+	if inner == nil || inner.Style.Bg == nil || !strings.EqualFold(hexOf(inner.Style.Bg), theme.HexChrome) {
+		t.Errorf("the help box should be a chrome-coloured panel, got %v", inner)
 	}
 }

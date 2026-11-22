@@ -30,7 +30,7 @@ func DefaultStyles() Styles {
 	return Styles{
 		Button:   st("#7FA6B0"),
 		Current:  st("#FFE08A").Background(lipgloss.Color("#0F4A5A")).Bold(true),
-		Hover:    st("#D7E3E6").Background(lipgloss.Color("#08323D")),
+		Hover:    st("#D7E3E6").Background(lipgloss.Color("#1E4951")),
 		Disabled: st("#2F5560"),
 		Gap:      st("#2F5560"),
 	}

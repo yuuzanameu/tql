@@ -19,9 +19,9 @@ type Props struct {
 }
 
 var (
-	fill    = lipgloss.NewStyle().Background(theme.Background)
-	title   = lipgloss.NewStyle().Bold(true).Background(theme.Background)
-	hintSty = lipgloss.NewStyle().Foreground(lipgloss.Color("#3F6671")).Background(theme.Background)
+	fill    = lipgloss.NewStyle().Background(theme.Chrome)
+	title   = lipgloss.NewStyle().Bold(true).Background(theme.Chrome)
+	hintSty = lipgloss.NewStyle().Foreground(lipgloss.Color("#657B83")).Background(theme.Chrome)
 )
 
 // View renders the sidebar exactly width cells wide and height lines tall.
@@ -29,7 +29,7 @@ func View(p Props, width, height int) string {
 	if width <= 0 || height <= 0 {
 		return ""
 	}
-	titleColor := lipgloss.Color("#5F8791")
+	titleColor := lipgloss.Color("#93A1A1")
 	if p.Focused {
 		titleColor = lipgloss.Color("#FFD479")
 	}

@@ -5,6 +5,8 @@ import (
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/lipgloss/v2"
+
+	"tql/theme"
 )
 
 // Styles holds every look the table can have. Each cell style is a complete
@@ -73,7 +75,7 @@ func DefaultStyles() Styles {
 	h.ShortSeparator, h.FullSeparator, h.Ellipsis = sep, sep, sep
 
 	return Styles{
-		Header: cell("#7FA6B0", "#00212A").Bold(true),
+		Header: cell("#93A1A1", theme.HexHeader).Bold(true),
 		Row:    cell(colText, colRow),
 		AltRow: cell(colText, colAltRow),
 		Hover:  cell(colText, colHover),
@@ -88,8 +90,8 @@ func DefaultStyles() Styles {
 		SortHover:   lipgloss.Color("#7FA6B0"),
 		NullFG:      lipgloss.Color("#3F6671"),
 
-		Gutter:       cell("#5F8791", "#00262F"),
-		GutterActive: cell("#FFD479", "#00262F").Bold(true),
+		Gutter:       cell("#657B83", theme.HexHeader),
+		GutterActive: cell("#FFD479", theme.HexHeader).Bold(true),
 
 		// Brighter teal fill + amber accent bar on the left.
 		Active:     cell("#FFE08A", "#0F4A5A").Bold(true),
@@ -97,10 +99,10 @@ func DefaultStyles() Styles {
 		EdgeColor:  lipgloss.Color("#FFB454"),
 
 		// Faint column tint + amber header.
-		ColHeader:   cell("#FFD479", "#00323E").Bold(true),
+		ColHeader:   cell("#FFD479", theme.HexRaised).Bold(true),
 		ColSelected: cell(colText, "#073A46"),
 
-		ScrollTrack:       lipgloss.NewStyle().Inline(true).Background(lipgloss.Color("#04242C")),
+		ScrollTrack:       lipgloss.NewStyle().Inline(true).Background(lipgloss.Color(theme.HexChrome)),
 		ScrollThumb:       lipgloss.NewStyle().Inline(true).Background(lipgloss.Color("#2F6F7E")),
 		ScrollThumbActive: lipgloss.NewStyle().Inline(true).Background(lipgloss.Color("#4F93A3")),
 

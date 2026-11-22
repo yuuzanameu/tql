@@ -16,16 +16,36 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 )
 
-// Background fills the whole application: the rail, the sidebar, the divider,
-// the tab bar, and every cell no widget painted itself. It is the darkest colour
-// of the theme; everything else is drawn on top of it.
-var Background color.Color = lipgloss.Color("#00212A")
+// The palette is Solarized Dark, layered the way Beekeeper layers it: the
+// panels around the work (the "chrome") are the lighter tone, the work itself
+// sits on the darker ones. Hex strings are exported for packages that build
+// their styles from strings.
+const (
+	HexBackground = "#00212A" // the app background: the rail and the empty space in the bench
+	HexChrome     = "#073642" // panels: sidebar, tab bar, footer (Solarized base02)
+	HexContent    = "#002B36" // the active tab and the table's even rows (Solarized base03)
+	HexHeader     = "#0C343E" // the table header and the line numbers
+	HexRaised     = "#1E4951" // what stands out on a panel: hover, tooltips, selection
+)
+
+var (
+	// Background is the darkest colour; everything else is drawn on top of it.
+	Background color.Color = lipgloss.Color(HexBackground)
+	Chrome     color.Color = lipgloss.Color(HexChrome)
+	Content    color.Color = lipgloss.Color(HexContent)
+	Header     color.Color = lipgloss.Color(HexHeader)
+	Raised     color.Color = lipgloss.Color(HexRaised)
+)
 
 // Apply paints Background into every cell of the w×h screen that has no
 // background of its own. Widgets colour what they draw; this guarantees there
-// are no gaps between them (a divider, margins, padding, trailing space), and it
-// does not depend on the terminal's own background.
-func Apply(content string, w, h int) string {
+// are no gaps between them (margins, padding, trailing space), and it does not
+// depend on the terminal's own background.
+func Apply(content string, w, h int) string { return Paint(content, w, h, Background) }
+
+// Paint gives bg to every cell of the w×h block that has no background yet.
+// Colours a widget chose itself are kept.
+func Paint(content string, w, h int, bg color.Color) string {
 	if w <= 0 || h <= 0 {
 		return content
 	}
@@ -36,10 +56,10 @@ func Apply(content string, w, h int) string {
 			cell := canvas.CellAt(x, y)
 			switch {
 			case cell == nil:
-				canvas.SetCell(x, y, &uv.Cell{Content: " ", Width: 1, Style: uv.Style{Bg: Background}})
+				canvas.SetCell(x, y, &uv.Cell{Content: " ", Width: 1, Style: uv.Style{Bg: bg}})
 			case cell.Width > 0 && cell.Style.Bg == nil:
 				filled := *cell
-				filled.Style.Bg = Background
+				filled.Style.Bg = bg
 				canvas.SetCell(x, y, &filled)
 			}
 		}

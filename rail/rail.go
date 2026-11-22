@@ -80,7 +80,7 @@ func DefaultStyles() Styles {
 	bold := lipgloss.NewStyle().Inline(true).Bold(true)
 	return Styles{
 		Idle:   bold.Foreground(lipgloss.Color("#5F8791")).Background(theme.Background),
-		Hover:  bold.Foreground(lipgloss.Color("#9CC3CD")).Background(lipgloss.Color("#06303B")),
+		Hover:  bold.Foreground(lipgloss.Color("#B7D2D6")).Background(theme.Chrome),
 		Active: bold.Foreground(lipgloss.Color("#FFE08A")).Background(lipgloss.Color("#0F4A5A")),
 		Accent: lipgloss.NewStyle().Inline(true).Foreground(lipgloss.Color("#FFB454")).Background(lipgloss.Color("#0F4A5A")),
 		Fill:   lipgloss.NewStyle().Inline(true).Background(theme.Background),

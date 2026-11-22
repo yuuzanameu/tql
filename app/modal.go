@@ -7,6 +7,7 @@ import (
 
 	"tql/bench"
 	"tql/table"
+	"tql/theme"
 )
 
 // helpGroups is everything the box lists: the bench's keys and gestures first,
@@ -52,6 +53,7 @@ func (m Model) modalBox() (box string, x, y int) {
 		MaxWidth(max(m.w-2, 4)).
 		Render(title + "\n\n" + body + "\n\n" + foot)
 
+	box = theme.Paint(box, lipgloss.Width(box), lipgloss.Height(box), theme.Chrome) // a panel, like the sidebar
 	x = max((m.w-lipgloss.Width(box))/2, 0)
 	y = max((m.h-lipgloss.Height(box))/2, 0)
 	return box, x, y

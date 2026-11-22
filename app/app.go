@@ -31,10 +31,10 @@ const (
 
 var (
 	dim      = lipgloss.NewStyle().Foreground(lipgloss.Color("#3F6671"))
-	divIdle  = lipgloss.NewStyle().Foreground(lipgloss.Color("#1F4954")).Background(theme.Background)
-	divHot   = lipgloss.NewStyle().Foreground(lipgloss.Color("#5F8791")).Background(theme.Background)
-	divDrag  = lipgloss.NewStyle().Foreground(lipgloss.Color("#FFB454")).Background(theme.Background)
-	tooltips = lipgloss.NewStyle().Foreground(lipgloss.Color("#D7E3E6")).Background(lipgloss.Color("#08323D"))
+	divIdle  = lipgloss.NewStyle().Foreground(theme.Raised).Background(theme.Chrome)
+	divHot   = lipgloss.NewStyle().Foreground(lipgloss.Color("#93A1A1")).Background(theme.Chrome)
+	divDrag  = lipgloss.NewStyle().Foreground(lipgloss.Color("#FFB454")).Background(theme.Chrome)
+	tooltips = lipgloss.NewStyle().Foreground(lipgloss.Color("#EEE8D5")).Background(theme.Raised)
 )
 
 // Model is the whole application.
