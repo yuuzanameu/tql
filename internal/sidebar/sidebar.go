@@ -648,10 +648,10 @@ var (
 	dimStyle  = bg.Foreground(lipgloss.Color("#657B83"))
 	connStyle = bg.Bold(true).Foreground(lipgloss.Color("#CBD5D3"))
 	warnStyle = bg.Foreground(lipgloss.Color("#E5A15B"))
-	accent    = lipgloss.NewStyle().Inline(true).Foreground(lipgloss.Color("#FFB454")).Background(theme.Raised)
+	accent    = lipgloss.NewStyle().Inline(true).Foreground(lipgloss.Color("#FFB454")).Background(lipgloss.Color(theme.HexHighlight))
 	boxIdle   = lipgloss.NewStyle().Inline(true).Foreground(lipgloss.Color("#657B83")).Background(theme.Header)
 	boxText   = lipgloss.NewStyle().Inline(true).Foreground(lipgloss.Color("#D7E3E6")).Background(theme.Header)
-	boxOn     = lipgloss.NewStyle().Inline(true).Foreground(lipgloss.Color("#EEE8D5")).Background(theme.Raised)
+	boxOn     = lipgloss.NewStyle().Inline(true).Foreground(lipgloss.Color("#EEE8D5")).Background(lipgloss.Color(theme.HexHighlight))
 	barTrack  = lipgloss.NewStyle().Inline(true).Background(theme.Header)
 	barThumb  = lipgloss.NewStyle().Inline(true).Background(lipgloss.Color("#355A5F"))
 )
@@ -763,7 +763,7 @@ func (m Model) renderRow(r row, idx, cw int) string {
 	rowBG := theme.Chrome
 	switch {
 	case isOpen:
-		rowBG = theme.Raised
+		rowBG = lipgloss.Color(theme.HexHighlight)
 	case hot:
 		rowBG = lipgloss.Color(theme.HexHighlight)
 	}

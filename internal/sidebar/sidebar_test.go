@@ -1034,3 +1034,24 @@ func TestTheHighlightedRowUsesTheTableCellColour(t *testing.T) {
 		t.Error("so is the row under the pointer")
 	}
 }
+
+func TestEveryHighlightedStateUsesTheTableCellColour(t *testing.T) {
+	const cell, old = "48;2;15;74;90", "48;2;30;73;81" // #0F4A5A, and the greyer #1E4951 it replaced
+	for name, setup := range map[string]func(m *Model){
+		"open row":    func(m *Model) { m.SetOpen(1, "books.json", true) },
+		"cursor":      func(m *Model) { m.focused, m.cursor = true, 1 },
+		"hover":       func(m *Model) { m.hover = 1 },
+		"filter box":  func(m *Model) { m.focused, m.editing = true, true },
+		"open+cursor": func(m *Model) { m.SetOpen(0, "people.csv", true); m.focused, m.cursor = true, 1 },
+	} {
+		m := build(30, 12, two()...)
+		setup(&m)
+		v := m.View()
+		if !strings.Contains(v, cell) {
+			t.Errorf("%s: no #0F4A5A highlight", name)
+		}
+		if strings.Contains(v, old) {
+			t.Errorf("%s: still draws the old #1E4951", name)
+		}
+	}
+}
