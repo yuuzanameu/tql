@@ -961,3 +961,62 @@ func TestMountedObjectsAreMarkedLighterThanTheActiveOne(t *testing.T) {
 		t.Error("unmounting everything restores the plain look")
 	}
 }
+
+func TestAddReplaceAndRemoveChangeTheList(t *testing.T) {
+	m := build(30, 12, two()...)
+	cmd := m.Add(stub{name: "cities.csv", objs: []connection.Object{{Name: "cities.csv", Count: 9}}})
+	m, _ = drive(m, cmd)
+	if v := strings.Join(screen(m), "\n"); !strings.Contains(v, "cities.csv") || !strings.Contains(v, "9") {
+		t.Errorf("an added connection is listed with its count:\n%s", v)
+	}
+	if m.UID(2) == 0 || m.UID(2) == m.UID(1) || m.UID(3) != 0 {
+		t.Errorf("identities: %d %d %d", m.UID(1), m.UID(2), m.UID(3))
+	}
+
+	old := m.UID(0)
+	m, _ = drive(m, m.Replace(0, stub{name: "renamed.csv", objs: []connection.Object{{Name: "renamed.csv", Count: 5}}}))
+	if v := strings.Join(screen(m), "\n"); !strings.Contains(v, "renamed.csv") || strings.Contains(v, "people.csv") {
+		t.Errorf("replaced:\n%s", v)
+	}
+	if m.UID(0) == old {
+		t.Error("a replaced entry is a new identity")
+	}
+	if cmd := m.Replace(9, stub{name: "x"}); cmd != nil {
+		t.Error("replacing what is not there does nothing")
+	}
+
+	m.Remove(1)
+	if v := strings.Join(screen(m), "\n"); strings.Contains(v, "books.json") {
+		t.Errorf("removed:\n%s", v)
+	}
+	m.Remove(9) // harmless
+	m.Remove(-1)
+}
+
+func TestAnAnswerForAReplacedEntryIsDropped(t *testing.T) {
+	m := build(30, 12, two()...)
+	stale := m.UID(0)
+	m, _ = drive(m, m.Replace(0, stub{name: "new.csv", objs: []connection.Object{{Name: "new.csv", Count: 1}}}))
+	m, _ = m.Update(ObjectsMsg{UID: stale, Conn: 0, Objects: objs("ghost")})
+	if strings.Contains(strings.Join(screen(m), "\n"), "ghost") {
+		t.Error("the late answer for the old connection was applied")
+	}
+	m, _ = m.Update(ObjectsMsg{Conn: 0, Objects: objs("by-hand")}) // UID 0: callers that build it by hand
+	if !strings.Contains(strings.Join(screen(m), "\n"), "by-hand") {
+		t.Error("UID 0 means do not check")
+	}
+}
+
+func TestRemovingTheOpenConnectionClearsTheMark(t *testing.T) {
+	m := build(30, 12, two()...)
+	m.SetOpen(1, "books.json", true)
+	m.Remove(0) // books.json moves to index 0 and is still the open one
+	if !strings.Contains(strings.Join(screen(m), "\n"), "▎") {
+		t.Error("the open object keeps its mark when the connection before it goes")
+	}
+	m.Remove(0)
+	m.SetMounted(nil)
+	if strings.Contains(strings.Join(screen(m), "\n"), "▎") {
+		t.Error("removing the open connection clears the mark")
+	}
+}

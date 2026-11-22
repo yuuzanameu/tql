@@ -87,3 +87,11 @@ func (s *single) Open(_ context.Context, o Object) (source.Source, error) {
 	}
 	return s.src, nil
 }
+
+// Editable is implemented by connections whose settings can be changed in the
+// Connections view. A file has a path and a format; the generated rows have
+// nothing to edit and do not implement it.
+type Editable interface {
+	// Settings returns the file path and the explicit format ("" for by extension).
+	Settings() (path, format string)
+}

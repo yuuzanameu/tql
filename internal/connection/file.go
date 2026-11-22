@@ -28,6 +28,9 @@ type file struct {
 // to go by the extension. The file's single object has the file's name.
 func File(path, format string) Connection { return &file{path: path, format: format} }
 
+// Settings makes a file editable in the Connections view.
+func (f *file) Settings() (path, format string) { return f.path, f.format }
+
 func (f *file) Name() string { return filepath.Base(f.path) }
 func (f *file) Kind() string { return KindFile }
 

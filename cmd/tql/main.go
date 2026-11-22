@@ -2,7 +2,6 @@
 package main
 
 import (
-	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -16,15 +15,6 @@ import (
 	"tql/internal/connection"
 	"tql/internal/source/memory"
 )
-
-// needFile checks there is something to open: a file, or generated rows. There
-// is deliberately no default file.
-func needFile(files []string, fakeRows int) error {
-	if len(files) == 0 && fakeRows == 0 {
-		return errors.New("no file given")
-	}
-	return nil
-}
 
 // connections makes one connection per file, in the order given, and the
 // generated-rows connection last if asked for. Files get a quick look first
@@ -67,18 +57,15 @@ func main() {
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "%s\n\n", usageHeader(os.Args[0]))
 		fmt.Fprintln(os.Stderr, "A .json file must hold an array of objects; a .csv file needs a header row.")
-		fmt.Fprintln(os.Stderr, "Each file appears as its own connection in the sidebar.")
+		fmt.Fprintln(os.Stderr, "Each file is listed in the Tables sidebar. With no file, tql opens empty.")
 		fmt.Fprintln(os.Stderr)
 		flag.PrintDefaults()
 	}
 	flag.Parse()
 
+	// With no file the app simply opens, empty; the usage text is only for -h and
+	// -help (the flag package prints it and exits).
 	files := flag.Args()
-	if err := needFile(files, *fakeRows); err != nil {
-		fmt.Fprintf(os.Stderr, "tql: %v\n\n", err)
-		flag.Usage()
-		os.Exit(2)
-	}
 	conns, err := connections(files, *format, *fakeRows, *fakeCols, *latency)
 	if err != nil {
 		fatal(err)

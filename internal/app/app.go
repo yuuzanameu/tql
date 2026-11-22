@@ -12,6 +12,8 @@ import (
 
 	"tql/internal/bench"
 	"tql/internal/connection"
+	"tql/internal/connform"
+	"tql/internal/connlist"
 	"tql/internal/layout"
 	"tql/internal/rail"
 	"tql/internal/sidebar"
@@ -42,13 +44,16 @@ var (
 
 // Model is the whole application.
 type Model struct {
-	shell layout.Shell
-	rail  rail.Model
-	tree  sidebar.Model // the Tables view of the sidebar
-	bench bench.Model
-	focus Focus
-	modal bool // the keys & mouse help box is open
-	w, h  int
+	shell    layout.Shell
+	rail     rail.Model
+	tree     sidebar.Model // the Tables view of the sidebar
+	bench    bench.Model
+	list     connlist.Model // the Connections view of the sidebar
+	form     connform.Model // the add/edit pop-up, while formOpen
+	formOpen bool
+	focus    Focus
+	modal    bool // the keys & mouse help box is open
+	w, h     int
 
 	conns     []connection.Connection
 	pageSize  int
@@ -80,10 +85,11 @@ func New(o Options) Model {
 	if o.PageSize <= 0 {
 		o.PageSize = bench.DefaultPageSize
 	}
-	return Model{
+	m := Model{
 		shell:     layout.New(layout.DefaultConfig()),
 		rail:      rail.New(),
 		tree:      sidebar.New(o.Connections),
+		list:      connlist.New(),
 		bench:     bench.New(o.Tab),
 		focus:     FocusBench,
 		now:       time.Now,
@@ -93,18 +99,37 @@ func New(o Options) Model {
 		opened:    o.Tab != nil,
 		listed:    make([]*sidebar.ObjectsMsg, len(o.Connections)),
 	}
+	m.syncList()
+	return m
+}
+
+// syncList gives the Connections view the saved connections. Files (and the
+// generated rows) are not among them: a file is something opened for a look, it
+// lives in the Tables view, and there is nothing about it to edit or to keep.
+func (m *Model) syncList() {
+	var items []connlist.Item
+	for i, c := range m.conns {
+		if !connection.OneOff(c) {
+			items = append(items, connlist.Item{Index: i, Name: c.Name(), Kind: c.Kind()})
+		}
+	}
+	m.list.SetItems(items)
 }
 
 // SetClock replaces the clock used to detect double clicks (for tests).
 func (m *Model) SetClock(now func() time.Time) { m.now = now }
 
 // Read-only views, for tests.
-func (m Model) Bench() bench.Model  { return m.bench }
-func (m Model) Tree() sidebar.Model { return m.tree }
-func (m Model) Shell() layout.Shell { return m.shell }
-func (m Model) Rail() rail.Model    { return m.rail }
-func (m Model) Focus() Focus        { return m.focus }
-func (m Model) HelpOpen() bool      { return m.modal }
+func (m Model) Bench() bench.Model                   { return m.bench }
+func (m Model) Tree() sidebar.Model                  { return m.tree }
+func (m Model) Shell() layout.Shell                  { return m.shell }
+func (m Model) Rail() rail.Model                     { return m.rail }
+func (m Model) Focus() Focus                         { return m.focus }
+func (m Model) HelpOpen() bool                       { return m.modal }
+func (m Model) Form() connform.Model                 { return m.form }
+func (m Model) FormOpen() bool                       { return m.formOpen }
+func (m Model) List() connlist.Model                 { return m.list }
+func (m Model) Connections() []connection.Connection { return m.conns }
 
 func (m Model) Init() tea.Cmd { return tea.Batch(m.bench.Init(), m.tree.Init()) }
 
@@ -115,6 +140,8 @@ func (m *Model) relayout() {
 	r := m.shell.Rects()
 	m.bench.SetRect(r.Bench)
 	m.tree.SetRect(r.Sidebar) // empty when the sidebar is hidden
+	m.list.SetRect(r.Sidebar)
+	m.placeForm()
 	if !r.SidebarVisible {
 		m.focus = FocusBench // a hidden sidebar cannot hold the focus
 		m.dragging, m.dividerHot = false, false
@@ -132,6 +159,64 @@ func (m *Model) setFocus(f Focus) {
 func (m *Model) syncFocus() {
 	m.bench.SetFocused(m.focus == FocusBench)
 	m.tree.SetFocused(m.focus == FocusSidebar && m.rail.Current == rail.Tables)
+	m.list.SetFocused(m.focus == FocusSidebar && m.rail.Current == rail.Connections)
+}
+
+// connsShowing reports whether the sidebar shows the Connections view.
+func (m Model) connsShowing() bool { return m.shell.Visible() && m.rail.Current == rail.Connections }
+
+// placeForm centres the add/edit pop-up (and narrows it on a small terminal).
+func (m *Model) placeForm() {
+	if !m.formOpen {
+		return
+	}
+	m.form.FitTo(m.w)
+	w, h := m.form.Size()
+	m.form.SetOrigin(max((m.w-w)/2, 0), max((m.h-h)/2, 0))
+}
+
+// openForm shows the add/edit pop-up.
+func (m *Model) openForm(f connform.Model) {
+	m.form, m.formOpen = f, true
+	m.placeForm()
+}
+
+// applyForm carries out what the pop-up asked for. Connections live for the
+// session only: nothing is written anywhere.
+func (m *Model) applyForm(msg tea.Msg) tea.Cmd {
+	m.formOpen = false
+	var cmd tea.Cmd
+	switch msg := msg.(type) {
+	case connform.SaveMsg:
+		if connection.OneOff(msg.Conn) {
+			// A file is listed in the Tables view, so go there: staying on the empty
+			// Connections list would look as if nothing had been added.
+			m.rail.Current = rail.Tables
+			m.shell.SetOpen(true)
+		}
+		if msg.Index < 0 || msg.Index >= len(m.conns) {
+			m.conns = append(m.conns, msg.Conn)
+			m.listed = append(m.listed, nil)
+			cmd = m.tree.Add(msg.Conn)
+		} else {
+			// Whatever the old settings had open is no longer what is shown.
+			m.bench.CloseConn(msg.Index)
+			m.conns[msg.Index] = msg.Conn
+			m.listed[msg.Index] = nil
+			cmd = m.tree.Replace(msg.Index, msg.Conn)
+		}
+	case connform.RemoveMsg:
+		if msg.Index >= 0 && msg.Index < len(m.conns) {
+			m.bench.DropConn(msg.Index)
+			m.conns = append(m.conns[:msg.Index:msg.Index], m.conns[msg.Index+1:]...)
+			m.listed = append(m.listed[:msg.Index:msg.Index], m.listed[msg.Index+1:]...)
+			m.tree.Remove(msg.Index)
+		}
+	}
+	m.syncList()
+	m.syncMarks()
+	m.relayout()
+	return tea.Batch(cmd, m.bench.Prefetch())
 }
 
 // treeShowing reports whether the sidebar shows the tree (the Tables view).
@@ -139,6 +224,7 @@ func (m Model) treeShowing() bool { return m.shell.Visible() && m.rail.Current =
 
 // openedMsg is the result of opening an object.
 type openedMsg struct {
+	uid  int // which sidebar entry asked; the answer is dropped if that entry changed
 	conn int
 	obj  connection.Object
 	src  source.Source
@@ -147,10 +233,10 @@ type openedMsg struct {
 
 // openCmd opens an object off the UI thread.
 func (m Model) openCmd(i int, o connection.Object) tea.Cmd {
-	c := m.conns[i]
+	c, uid := m.conns[i], m.tree.UID(i)
 	return func() tea.Msg {
 		src, err := c.Open(context.Background(), o)
-		return openedMsg{conn: i, obj: o, src: src, err: err}
+		return openedMsg{uid: uid, conn: i, obj: o, src: src, err: err}
 	}
 }
 
@@ -202,6 +288,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case sidebar.ObjectsMsg:
+		if msg.UID != 0 && msg.UID != m.tree.UID(msg.Conn) {
+			return m, nil // for a connection that was edited or removed meanwhile
+		}
 		m.tree, _ = m.tree.Update(msg)
 		if msg.Conn >= 0 && msg.Conn < len(m.listed) {
 			listing := msg
@@ -239,7 +328,27 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.opened = true // the user chose; no auto-open after this
 		return m, m.openCmd(msg.Conn, msg.Object)
 
+	case connlist.AddMsg:
+		m.openForm(connform.NewAdd())
+		return m, nil
+
+	case connlist.EditMsg:
+		if msg.Index >= 0 && msg.Index < len(m.conns) {
+			m.openForm(connform.NewEdit(msg.Index, m.conns[msg.Index]))
+		}
+		return m, nil
+
+	case connform.SaveMsg, connform.RemoveMsg:
+		return m, m.applyForm(msg)
+
+	case connform.CancelMsg:
+		m.formOpen = false
+		return m, nil
+
 	case openedMsg:
+		if msg.uid != 0 && msg.uid != m.tree.UID(msg.conn) {
+			return m, nil // the connection changed while the object was opening
+		}
 		if msg.err != nil {
 			m.tree.Fail(msg.conn, msg.err)
 			return m, nil
@@ -247,6 +356,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.show(msg)
 
 	case tea.KeyPressMsg:
+		if m.formOpen {
+			if msg.String() == "ctrl+c" {
+				return m, tea.Quit
+			}
+			var cmd tea.Cmd
+			m.form, cmd = m.form.Update(msg)
+			return m, cmd // everything else is typing: q and ? are letters here
+		}
 		if m.modal {
 			switch msg.String() {
 			case "ctrl+c":
@@ -281,6 +398,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil // the Connections view is a placeholder for now: no keys
 		}
 
+	case tea.PasteMsg:
+		if m.formOpen {
+			m.form, _ = m.form.Update(msg)
+		}
+		return m, nil
+
 	case tea.MouseMsg:
 		var done bool
 		var cmd tea.Cmd
@@ -299,6 +422,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // divider and focus. It returns done=true when the event needs no further
 // routing; otherwise the bench gets it.
 func (m Model) mouse(msg tea.MouseMsg) (Model, tea.Cmd, bool) {
+	if m.formOpen {
+		// The form is modal: a click outside it closes it, like the help box. Inside,
+		// the form handles the click itself.
+		if c, ok := msg.(tea.MouseClickMsg); ok && !m.inForm(c.X, c.Y) {
+			m.formOpen = false
+			return m, nil, true
+		}
+		var cmd tea.Cmd
+		m.form, cmd = m.form.Update(msg)
+		return m, cmd, true
+	}
 	if m.modal {
 		if c, ok := msg.(tea.MouseClickMsg); ok && !m.inModal(c.X, c.Y) {
 			m.modal = false
@@ -332,8 +466,11 @@ func (m Model) mouse(msg tea.MouseMsg) (Model, tea.Cmd, bool) {
 		case r.SidebarVisible && layout.In(r.Sidebar, ev.X, ev.Y):
 			m.setFocus(FocusSidebar)
 			var cmd tea.Cmd
-			if m.treeShowing() {
+			switch {
+			case m.treeShowing():
 				m.tree, cmd = m.tree.Update(ev)
+			case m.connsShowing():
+				m.list, cmd = m.list.Update(ev)
 			}
 			return m, cmd, true
 		case layout.In(r.Bench, ev.X, ev.Y):
@@ -360,6 +497,9 @@ func (m Model) mouse(msg tea.MouseMsg) (Model, tea.Cmd, bool) {
 		if m.treeShowing() {
 			m.tree, _ = m.tree.Update(ev) // hover, and a scrollbar drag that wandered off
 		}
+		if m.connsShowing() {
+			m.list, _ = m.list.Update(ev)
+		}
 		return m, nil, false // the bench also wants motion (hover, scrollbar drags)
 
 	case tea.MouseReleaseMsg:
@@ -372,6 +512,10 @@ func (m Model) mouse(msg tea.MouseMsg) (Model, tea.Cmd, bool) {
 	case tea.MouseWheelMsg:
 		if m.treeShowing() && layout.In(r.Sidebar, ev.X, ev.Y) {
 			m.tree, _ = m.tree.Update(ev)
+			return m, nil, true
+		}
+		if m.connsShowing() && layout.In(r.Sidebar, ev.X, ev.Y) {
+			m.list, _ = m.list.Update(ev)
 			return m, nil, true
 		}
 		return m, nil, !layout.In(r.Bench, ev.X, ev.Y)
@@ -406,12 +550,15 @@ func (m Model) View() tea.View {
 		out = "terminal too small"
 	} else {
 		out = m.compose()
-		if !m.modal {
+		if !m.modal && !m.formOpen {
 			out = m.withTooltip(out)
 		}
 		if m.modal {
 			box, x, y := m.modalBox()
 			out = overlay(out, m.w, m.h, box, x, y)
+		}
+		if m.formOpen {
+			out = overlay(out, m.w, m.h, m.form.View(), m.formX(), m.formY())
 		}
 	}
 	// Whatever the widgets left unpainted gets the app background, cell by cell.
@@ -437,11 +584,7 @@ func (m Model) compose() string {
 		if m.rail.Current == rail.Tables {
 			sl = strings.Split(m.tree.View(), "\n")
 		} else {
-			sl = strings.Split(sidebar.Placeholder(sidebar.Props{
-				Title:   m.rail.Current.Label(),
-				Hint:    "nothing here yet",
-				Focused: m.focus == FocusSidebar,
-			}, r.Sidebar.Dx(), m.h), "\n")
+			sl = strings.Split(m.list.View(), "\n")
 		}
 		style := divIdle
 		switch {
@@ -461,6 +604,15 @@ func (m Model) compose() string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+// inForm reports whether a screen position is inside the pop-up.
+func (m Model) inForm(x, y int) bool {
+	w, h := m.form.Size()
+	return x >= m.formX() && x < m.formX()+w && y >= m.formY() && y < m.formY()+h
+}
+
+func (m Model) formX() int { w, _ := m.form.Size(); return max((m.w-w)/2, 0) }
+func (m Model) formY() int { _, h := m.form.Size(); return max((m.h-h)/2, 0) }
 
 // withTooltip labels the hovered rail item, or the toggle, with a small box
 // beside it.

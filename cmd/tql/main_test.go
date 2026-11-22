@@ -10,18 +10,10 @@ import (
 	"tql/internal/connection"
 )
 
-func TestThereIsNoDefaultFile(t *testing.T) {
-	if err := needFile(nil, 0); err == nil || !strings.Contains(err.Error(), "no file given") {
-		t.Errorf("no file and no -fake must be an error, got %v", err)
-	}
-	if err := needFile([]string{"data.json"}, 0); err != nil {
-		t.Errorf("a file is fine: %v", err)
-	}
-	if err := needFile([]string{"a.csv", "b.json"}, 0); err != nil {
-		t.Errorf("several files are fine: %v", err)
-	}
-	if err := needFile(nil, 1000); err != nil {
-		t.Errorf("generated rows need no file: %v", err)
+func TestNoFileOpensEmptyInsteadOfPrintingUsage(t *testing.T) {
+	conns, err := connections(nil, "", 0, 0, 0)
+	if err != nil || len(conns) != 0 {
+		t.Errorf("no file is not an error and there is no default file: %v %v", conns, err)
 	}
 }
 

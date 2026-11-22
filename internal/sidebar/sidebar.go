@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"image"
 	"strings"
+	"sync/atomic"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -42,7 +43,13 @@ type OpenMsg struct {
 
 // ObjectsMsg is the result of listing a connection's objects. The shell passes
 // every message to the sidebar, which picks out its own.
+//
+// UID says which entry the listing was asked for. Connections can be added,
+// replaced and removed while the app runs, which shifts indexes, so an answer
+// that arrives for an entry that is gone (or now holds something else) is
+// dropped. Zero means "do not check" (for callers that build the message by hand).
 type ObjectsMsg struct {
+	UID     int
 	Conn    int
 	Objects []connection.Object
 	Err     error
@@ -56,7 +63,11 @@ const (
 	failed
 )
 
+// nextUID gives every entry a unique identity for as long as the program runs.
+var nextUID atomic.Int64
+
 type entry struct {
+	uid      int
 	conn     connection.Connection
 	oneOff   bool // a file: one flat entry instead of a tree
 	state    state
@@ -110,9 +121,56 @@ type Model struct {
 func New(conns []connection.Connection) Model {
 	m := Model{hover: -1}
 	for _, c := range conns {
-		m.entries = append(m.entries, &entry{conn: c, oneOff: connection.OneOff(c), state: loading, expanded: true})
+		m.entries = append(m.entries, newEntry(c))
 	}
 	return m
+}
+
+func newEntry(c connection.Connection) *entry {
+	return &entry{uid: int(nextUID.Add(1)), conn: c, oneOff: connection.OneOff(c), state: loading, expanded: true}
+}
+
+// UID is the identity of entry i (0 when there is none), so the shell can tell
+// whether an answer is for the connection that is there now.
+func (m Model) UID(i int) int {
+	if i < 0 || i >= len(m.entries) {
+		return 0
+	}
+	return m.entries[i].uid
+}
+
+// Add lists a new connection after the others and starts loading its objects.
+func (m *Model) Add(c connection.Connection) tea.Cmd {
+	m.entries = append(m.entries, newEntry(c))
+	return m.list(len(m.entries) - 1)
+}
+
+// Replace swaps the connection at i for an edited one (back to loading, and
+// collapsed state forgotten) and lists it again. Answers for the old one are dropped.
+func (m *Model) Replace(i int, c connection.Connection) tea.Cmd {
+	if i < 0 || i >= len(m.entries) {
+		return nil
+	}
+	m.entries[i] = newEntry(c)
+	m.clamp()
+	return m.list(i)
+}
+
+// Remove drops the connection at i; those after it move up one.
+func (m *Model) Remove(i int) {
+	if i < 0 || i >= len(m.entries) {
+		return
+	}
+	m.entries = append(m.entries[:i:i], m.entries[i+1:]...)
+	switch {
+	case m.open && m.openCon == i:
+		m.open = false
+	case m.open && m.openCon > i:
+		m.openCon--
+	}
+	m.mounted = nil // the shell sends the new marks right after
+	m.hover = -1
+	m.clamp()
 }
 
 // Init starts listing every connection's objects.
@@ -125,10 +183,10 @@ func (m Model) Init() tea.Cmd {
 }
 
 func (m Model) list(i int) tea.Cmd {
-	c := m.entries[i].conn
+	c, uid := m.entries[i].conn, m.entries[i].uid
 	return func() tea.Msg {
 		objs, err := c.Objects(context.Background())
-		return ObjectsMsg{Conn: i, Objects: objs, Err: err}
+		return ObjectsMsg{UID: uid, Conn: i, Objects: objs, Err: err}
 	}
 }
 
@@ -354,6 +412,9 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			return m, nil
 		}
 		e := m.entries[msg.Conn]
+		if msg.UID != 0 && msg.UID != e.uid {
+			return m, nil // an answer for a connection that has since changed
+		}
 		if msg.Err != nil {
 			e.state, e.err, e.objects = failed, msg.Err, nil
 		} else {

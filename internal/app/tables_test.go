@@ -587,7 +587,8 @@ func TestTheListKeepsItsStateWhenTheRailSwitchesViews(t *testing.T) {
 
 	h.click(1, rail.GlyphY(rail.Connections))
 	h.wantText("Connections")
-	h.wantText("nothing here yet") // the placeholder, until Phase 7
+	h.wantText("typesense prod") // the Connections list shows the saved connections
+	h.wantNoSidebarText("a.csv") // not the files: those live in the Tables view
 	h.wantNoText("/ filter")
 	h.click(1, rail.GlyphY(rail.Tables))
 	h.wantSidebar("a.csv")
