@@ -4,7 +4,11 @@
 // what to do about them (filter as you type, accept, cancel) to the caller.
 package textedit
 
-import tea "charm.land/bubbletea/v2"
+import (
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+)
 
 // Outcome is what a key did.
 type Outcome int
@@ -43,6 +47,28 @@ func (in *Input) End() { in.pos = len(in.text) }
 func (in Input) Render() string {
 	p := in.Pos()
 	return string(in.text[:p]) + "▏" + string(in.text[p:])
+}
+
+// RenderMasked is Render with every character shown as a dot, for a secret.
+func (in Input) RenderMasked(cursor bool) string {
+	dots := strings.Repeat("•", len(in.text))
+	if !cursor {
+		return dots
+	}
+	p := in.Pos()
+	return dots[:p*len("•")] + "▏" + dots[p*len("•"):]
+}
+
+// Insert puts text (a paste) at the cursor. Line breaks are dropped: this is one line.
+func (in *Input) Insert(s string) {
+	s = strings.NewReplacer("\r\n", "", "\n", "", "\r", "").Replace(s)
+	if s == "" {
+		return
+	}
+	pos := in.Pos()
+	ins := []rune(s)
+	in.text = append(in.text[:pos:pos], append(ins, in.text[pos:]...)...)
+	in.pos = pos + len(ins)
 }
 
 // Key applies one key press.

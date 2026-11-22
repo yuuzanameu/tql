@@ -129,3 +129,42 @@ func names(conns []connection.Connection) string {
 	}
 	return strings.Join(out, ", ")
 }
+
+func TestSavedConnectionsComeFromTheSettingsFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "c.toml")
+	if err := os.WriteFile(path, []byte("[[connection]]\nname='prod'\nkind='typesense'\nhost='h'\napi_key='k'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conns, err := savedConnections(path, true)
+	if err != nil || len(conns) != 1 || conns[0].Name() != "prod" || conns[0].Kind() != connection.KindTypesense {
+		t.Fatalf("%v %v", conns, err)
+	}
+	// A named file that is missing is an error; the default one may be absent.
+	if _, err := savedConnections(filepath.Join(dir, "nope.toml"), true); err == nil {
+		t.Error("-config with a missing file")
+	}
+	t.Setenv("XDG_CONFIG_HOME", dir) // no tql/config.toml in it
+	conns, err = savedConnections("", false)
+	if err != nil || len(conns) != 0 {
+		t.Errorf("no default file is no connections: %v %v", conns, err)
+	}
+	// A broken file is reported with its path.
+	if err := os.WriteFile(path, []byte("[[connection]]\nkind='typesense'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := savedConnections(path, true); err == nil || !strings.Contains(err.Error(), path) {
+		t.Errorf("%v", err)
+	}
+	// The default file is found under XDG_CONFIG_HOME/tql.
+	if err := os.MkdirAll(filepath.Join(dir, "tql"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tql", "config.toml"), []byte("[[connection]]\nkind='typesense'\nhost='h2'\napi_key='k'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conns, err = savedConnections("", false)
+	if err != nil || len(conns) != 1 || conns[0].Name() != "h2:8108" {
+		t.Errorf("the default location: %v %v", conns, err)
+	}
+}

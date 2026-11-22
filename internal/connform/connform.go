@@ -1,22 +1,23 @@
 // Package connform is the pop-up for adding, editing and removing a connection.
-// It only collects settings: it validates a file path and format, builds the
-// connection and tells the shell what was asked for (SaveMsg, RemoveMsg,
-// CancelMsg). Nothing is written to disk: connections last for the session.
+// It only collects settings: it validates them, builds the connection and tells
+// the shell what was asked for (SaveMsg, RemoveMsg, CancelMsg, HideMsg). Nothing
+// is written to disk: connections made or changed here last for the session.
 package connform
 
 import (
 	"errors"
 	"image"
 	"io/fs"
+	"strconv"
 	"strings"
 
-	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"tql/internal/connection"
 	"tql/internal/source/memory"
+	"tql/internal/textedit"
 	"tql/internal/theme"
 )
 
@@ -36,19 +37,45 @@ type CancelMsg struct{}
 type HideMsg struct{}
 
 const (
-	maxBoxW  = 60
-	padX     = 2
-	padY     = 1
-	labelW   = 9 // "Format   "
-	maxInput = 400
+	maxBoxW = 60
+	padX    = 2
+	padY    = 1
+	labelW  = 10 // "Protocol  "
 )
 
+// kind is what sort of connection the form is making.
+type kind int
+
+const (
+	kindFile kind = iota
+	kindTypesense
+)
+
+var kinds = []struct{ label string }{{"file"}, {"typesense"}}
+
 var formats = []struct{ label, value string }{{"auto", ""}, {"csv", "csv"}, {"json", "json"}}
+
+var protocols = []struct{ label, value string }{{"http", "http"}, {"https", "https"}}
+
+// rowID names a row of the form.
+type rowID int
+
+const (
+	rKind rowID = iota
+	rPath
+	rFormat
+	rName
+	rHost
+	rPort
+	rProtocol
+	rKey
+)
 
 var (
 	panel    = lipgloss.NewStyle().Background(theme.Chrome)
 	titleSty = panel.Bold(true).Foreground(lipgloss.Color("#FFD479"))
 	label    = panel.Foreground(lipgloss.Color("#657B83"))
+	labelHot = panel.Bold(true).Foreground(lipgloss.Color("#FFD479"))
 	valueSty = panel.Foreground(lipgloss.Color("#B5C0C0"))
 	errSty   = panel.Foreground(lipgloss.Color("#E5A15B"))
 	hintSty  = panel.Foreground(lipgloss.Color("#3F6671"))
@@ -58,83 +85,115 @@ var (
 	hotSt    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#002B36")).Background(lipgloss.Color("#FFB454"))
 )
 
-type action int
+// hitKind says what a clickable area does.
+type hitKind int
 
 const (
-	none action = iota
-	save
-	remove
-	cancel
-	fmtAuto // fmtAuto + i selects formats[i]
+	hitNone   hitKind = iota
+	hitSave           // the Save button
+	hitRemove         // the Remove button
+	hitCancel         // the Cancel button
+	hitRow            // a row: focus it
+	hitOption         // an option of a choice row: select it
 )
+
+// target identifies a clickable area.
+type target struct {
+	kind hitKind
+	row  rowID
+	idx  int
+}
 
 type hit struct {
 	rect image.Rectangle // in screen coordinates
-	act  action
+	t    target
 }
 
 // Model is the form.
 type Model struct {
 	index    int // the connection being edited, or -1 when adding
 	readOnly bool
-	path     textinput.Model
-	format   int // index into formats
-	err      string
-	origin   image.Point // the box's top-left corner on screen
-	hover    action
-	width    int // the box's width: the standard one, or less on a narrow terminal
+	kind     kind
+	focus    rowID
+
+	path, name, host, port, key textedit.Input
+	format                      int // index into formats
+	protocol                    int // index into protocols
+
+	err    string
+	origin image.Point // the box's top-left corner on screen
+	hover  target
+	width  int // the box's width: the standard one, or less on a narrow terminal
 }
 
 // NewAdd returns an empty form.
-func NewAdd() Model { return newModel(-1, "", "", false) }
+func NewAdd() Model { return newModel(-1) }
 
 // NewEdit returns the form for connection i, filled in with its settings. A
 // connection without editable settings (the generated rows) gets a read-only form
 // that can still remove it.
 func NewEdit(i int, c connection.Connection) Model {
-	if e, ok := c.(connection.Editable); ok {
+	m := newModel(i)
+	switch e := c.(type) {
+	case connection.TypesenseEditable:
+		s := e.TypesenseSettings()
+		m.kind, m.focus = kindTypesense, rHost
+		m.name.Set(s.Name)
+		m.host.Set(s.Host)
+		if s.Port != 0 {
+			m.port.Set(strconv.Itoa(s.Port))
+		}
+		for i, p := range protocols {
+			if p.value == s.Protocol {
+				m.protocol = i
+			}
+		}
+		m.key.Set(s.APIKey)
+		return m
+	case connection.Editable:
 		path, format := e.Settings()
-		return newModel(i, path, format, false)
+		m.path.Set(path)
+		for i, f := range formats {
+			if f.value == format {
+				m.format = i
+			}
+		}
+		return m
 	}
-	m := newModel(i, "", "", true)
+	m.readOnly = true
 	m.err = c.Name() + " has no settings to edit"
 	return m
 }
 
-func newModel(index int, path, format string, readOnly bool) Model {
-	in := textinput.New()
-	in.Prompt = ""
-	in.Placeholder = "path to a .csv or .json file"
-	in.CharLimit = maxInput
-	st := in.Styles()
-	st.Focused.Text = valueSty
-	st.Focused.Placeholder = hintSty
-	st.Blurred = st.Focused
-	in.SetStyles(st)
-	in.SetValue(path)
-	in.CursorEnd()
-	in.Focus()
-	m := Model{index: index, readOnly: readOnly, path: in, width: maxBoxW}
-	for i, f := range formats {
-		if f.value == format {
-			m.format = i
-		}
-	}
-	return m
+func newModel(index int) Model {
+	return Model{index: index, kind: kindFile, focus: rPath, width: maxBoxW}
 }
 
 // Adding reports whether the form is for a new connection.
 func (m Model) Adding() bool { return m.index < 0 }
 
-// Path and Format are the current field values (for tests).
+// Path and Format are the file fields' values (for tests).
 func (m Model) Path() string   { return m.path.Value() }
 func (m Model) Format() string { return formats[m.format].value }
+
+// Kind is "file" or "typesense".
+func (m Model) Kind() string { return kinds[m.kind].label }
+
+// Host, Port, Name and APIKey are the Typesense fields' values (for tests).
+func (m Model) Host() string     { return m.host.Value() }
+func (m Model) Port() string     { return m.port.Value() }
+func (m Model) Name() string     { return m.name.Value() }
+func (m Model) APIKey() string   { return m.key.Value() }
+func (m Model) Protocol() string { return protocols[m.protocol].value }
+
+// Focus is the row that has the keyboard.
+func (m Model) Focus() rowID { return m.focus }
 
 // Err is the problem currently shown, if any.
 func (m Model) Err() string { return m.err }
 
 // SetOrigin places the box's top-left corner on screen, which is how mouse
-// positions are mapped onto its buttons.
+// positions are mapped onto its rows and buttons.
 func (m *Model) SetOrigin(x, y int) { m.origin = image.Pt(x, y) }
 
 // Size is the box's width and height in cells.
@@ -145,41 +204,202 @@ func (m Model) contentWidth() int { return max(m.width-2-2*padX, 8) }
 // FitTo narrows the box to a terminal that is less than a standard box wide.
 func (m *Model) FitTo(termWidth int) { m.width = min(maxBoxW, max(termWidth-2, 14)) }
 
-// ---- the content ------------------------------------------------------------
+// ---- rows --------------------------------------------------------------------
+
+func (m Model) rows() []rowID {
+	if m.kind == kindTypesense {
+		return []rowID{rKind, rName, rHost, rPort, rProtocol, rKey}
+	}
+	return []rowID{rKind, rPath, rFormat}
+}
+
+func rowLabel(id rowID) string {
+	switch id {
+	case rKind:
+		return "Kind"
+	case rPath:
+		return "Path"
+	case rFormat:
+		return "Format"
+	case rName:
+		return "Name"
+	case rHost:
+		return "Host"
+	case rPort:
+		return "Port"
+	case rProtocol:
+		return "Protocol"
+	}
+	return "API key"
+}
+
+func rowPlaceholder(id rowID) string {
+	switch id {
+	case rPath:
+		return "path to a .csv or .json file"
+	case rName:
+		return "optional: defaults to host:port"
+	case rHost:
+		return "localhost or search.example.com"
+	case rPort:
+		return "8108"
+	case rKey:
+		return "a read-only API key"
+	}
+	return ""
+}
+
+func (m *Model) input(id rowID) *textedit.Input {
+	switch id {
+	case rPath:
+		return &m.path
+	case rName:
+		return &m.name
+	case rHost:
+		return &m.host
+	case rPort:
+		return &m.port
+	case rKey:
+		return &m.key
+	}
+	return nil
+}
+
+// choices are the options of a choice row and which is selected.
+func (m Model) choices(id rowID) (labels []string, selected int) {
+	switch id {
+	case rKind:
+		for _, k := range kinds {
+			labels = append(labels, k.label)
+		}
+		return labels, int(m.kind)
+	case rFormat:
+		for _, f := range formats {
+			labels = append(labels, f.label)
+		}
+		return labels, m.format
+	case rProtocol:
+		for _, p := range protocols {
+			labels = append(labels, p.label)
+		}
+		return labels, m.protocol
+	}
+	return nil, 0
+}
+
+func (m *Model) choose(id rowID, i int) {
+	switch id {
+	case rKind:
+		if i >= 0 && i < len(kinds) {
+			m.kind = kind(i)
+		}
+	case rFormat:
+		m.format = min(max(i, 0), len(formats)-1)
+	case rProtocol:
+		m.protocol = min(max(i, 0), len(protocols)-1)
+	}
+	m.err = ""
+}
+
+// ---- drawing ---------------------------------------------------------------------
 
 type line struct {
 	text string
-	hits []hit // x relative to the content's left edge, y filled in by body
+	hits []hit // x relative to the content's left edge, y filled in by hits()
 }
 
-// button is a label with a space either side.
 func button(s string, st lipgloss.Style) string { return st.Render(" " + s + " ") }
 
 func (m Model) buttons() (string, []hit) {
 	var out strings.Builder
 	var hits []hit
 	x := 0
-	add := func(text string, act action, st lipgloss.Style) {
+	add := func(text string, k hitKind, st lipgloss.Style) {
 		if out.Len() > 0 {
 			out.WriteString(panel.Render("  "))
 			x += 2
 		}
-		if m.hover == act {
+		if m.hover.kind == k {
 			st = hotSt
 		}
 		out.WriteString(button(text, st))
 		w := ansi.StringWidth(text) + 2
-		hits = append(hits, hit{rect: image.Rect(x, 0, x+w, 1), act: act})
+		hits = append(hits, hit{rect: image.Rect(x, 0, x+w, 1), t: target{kind: k}})
 		x += w
 	}
 	if !m.readOnly {
-		add("Save", save, primary)
+		add("Save", hitSave, primary)
 	}
 	if !m.Adding() {
-		add("Remove", remove, danger)
+		add("Remove", hitRemove, danger)
 	}
-	add("Cancel", cancel, buttonSt)
+	add("Cancel", hitCancel, buttonSt)
 	return out.String(), hits
+}
+
+// rowLine draws one row of the form.
+func (m Model) rowLine(id rowID, cw int) line {
+	lab := label
+	if id == m.focus && !m.readOnly {
+		lab = labelHot
+	}
+	text := lab.Render(pad(rowLabel(id), labelW))
+	whole := hit{rect: image.Rect(0, 0, cw, 1), t: target{kind: hitRow, row: id}}
+	if labels, sel := m.choices(id); labels != nil {
+		var b strings.Builder
+		hits := []hit{whole}
+		x := labelW
+		for i, l := range labels {
+			g := "○ "
+			if i == sel {
+				g = "◉ "
+			}
+			t := g + l
+			st := valueSty
+			if i == sel {
+				st = panel.Bold(true).Foreground(lipgloss.Color("#EEE8D5"))
+			}
+			if m.hover == (target{kind: hitOption, row: id, idx: i}) {
+				st = panel.Bold(true).Foreground(lipgloss.Color("#FFB454"))
+			}
+			b.WriteString(st.Render(t) + panel.Render("  "))
+			hits = append(hits, hit{rect: image.Rect(x, 0, x+ansi.StringWidth(t), 1), t: target{kind: hitOption, row: id, idx: i}})
+			x += ansi.StringWidth(t) + 2
+		}
+		return line{text: text + b.String(), hits: hits}
+	}
+	in := m.inputOf(id)
+	focused := id == m.focus && !m.readOnly
+	var body string
+	switch {
+	case id == rKey && in.Value() != "":
+		body = valueSty.Render(in.RenderMasked(focused))
+	case in.Value() == "" && !focused:
+		body = hintSty.Render(rowPlaceholder(id))
+	case in.Value() == "":
+		body = valueSty.Render("▏") + hintSty.Render(rowPlaceholder(id))
+	case focused:
+		body = valueSty.Render(in.Render())
+	default:
+		body = valueSty.Render(in.Value())
+	}
+	return line{text: text + ansi.Truncate(body, max(cw-labelW, 1), "…"), hits: []hit{whole}}
+}
+
+func (m Model) inputOf(id rowID) textedit.Input {
+	switch id {
+	case rPath:
+		return m.path
+	case rName:
+		return m.name
+	case rHost:
+		return m.host
+	case rPort:
+		return m.port
+	case rKey:
+		return m.key
+	}
+	return textedit.Input{}
 }
 
 func (m Model) body() []line {
@@ -189,35 +409,12 @@ func (m Model) body() []line {
 		title = "Edit connection"
 	}
 	ls := []line{{text: titleSty.Render(title)}, {}}
-	ls = append(ls, line{text: label.Render(pad("Kind", labelW)) + valueSty.Render("file")})
 	if m.readOnly {
-		ls = append(ls, line{})
+		ls = append(ls, line{text: label.Render(pad("Kind", labelW)) + valueSty.Render("generated rows")}, line{})
 	} else {
-		in := m.path
-		in.SetWidth(max(cw-labelW-1, 4))
-		ls = append(ls, line{text: label.Render(pad("Path", labelW)) + in.View()})
-
-		var f strings.Builder
-		var hits []hit
-		x := labelW
-		for i, o := range formats {
-			g := "○ "
-			if i == m.format {
-				g = "◉ "
-			}
-			t := g + o.label
-			st := valueSty
-			if i == m.format {
-				st = panel.Bold(true).Foreground(lipgloss.Color("#EEE8D5"))
-			}
-			if m.hover == fmtAuto+action(i) {
-				st = panel.Bold(true).Foreground(lipgloss.Color("#FFB454"))
-			}
-			f.WriteString(st.Render(t) + panel.Render("  "))
-			hits = append(hits, hit{rect: image.Rect(x, 0, x+ansi.StringWidth(t), 1), act: fmtAuto + action(i)})
-			x += ansi.StringWidth(t) + 2
+		for _, id := range m.rows() {
+			ls = append(ls, m.rowLine(id, cw))
 		}
-		ls = append(ls, line{text: label.Render(pad("Format", labelW)) + f.String(), hits: hits})
 	}
 	ls = append(ls, line{})
 	switch {
@@ -226,7 +423,7 @@ func (m Model) body() []line {
 	case m.readOnly:
 		ls = append(ls, line{})
 	default:
-		ls = append(ls, line{text: hintSty.Render("enter saves, esc cancels")})
+		ls = append(ls, line{text: hintSty.Render("tab moves, enter saves, esc keeps it for later")})
 	}
 	ls = append(ls, line{})
 	b, hits := m.buttons()
@@ -236,25 +433,27 @@ func (m Model) body() []line {
 
 func pad(s string, w int) string { return s + strings.Repeat(" ", max(w-len(s), 0)) }
 
-// hits returns every clickable area in screen coordinates.
+// hits returns every clickable area in screen coordinates. Areas listed later
+// win where they overlap (an option sits on top of its row).
 func (m Model) hits() []hit {
 	var out []hit
 	for y, l := range m.body() {
 		for _, h := range l.hits {
 			r := h.rect.Add(image.Pt(m.origin.X+1+padX, m.origin.Y+1+padY+y))
-			out = append(out, hit{rect: r, act: h.act})
+			out = append(out, hit{rect: r, t: h.t})
 		}
 	}
 	return out
 }
 
-func (m Model) hitAt(x, y int) action {
+func (m Model) hitAt(x, y int) target {
+	var found target
 	for _, h := range m.hits() {
 		if image.Pt(x, y).In(h.rect) {
-			return h.act
+			found = h.t
 		}
 	}
-	return none
+	return found
 }
 
 // View draws the box (border and all).
@@ -273,10 +472,13 @@ func (m Model) View() string {
 	return theme.Paint(box, lipgloss.Width(box), lipgloss.Height(box), theme.Chrome)
 }
 
-// ---- behaviour ----------------------------------------------------------------
+// ---- behaviour ----------------------------------------------------------------------
 
 // build validates the fields and makes the connection.
 func (m Model) build() (connection.Connection, string) {
+	if m.kind == kindTypesense {
+		return m.buildTypesense()
+	}
 	path := strings.TrimSpace(m.path.Value())
 	if path == "" {
 		return nil, "enter the path of a file"
@@ -285,6 +487,32 @@ func (m Model) build() (connection.Connection, string) {
 		return nil, plain(err, path)
 	}
 	return connection.File(path, formats[m.format].value), ""
+}
+
+func (m Model) buildTypesense() (connection.Connection, string) {
+	host := strings.TrimSpace(m.host.Value())
+	switch {
+	case host == "":
+		return nil, "enter the server's host"
+	case strings.ContainsAny(host, " /\t"):
+		return nil, "the host is a name or an address, without http:// or a path"
+	}
+	port := 0
+	if p := strings.TrimSpace(m.port.Value()); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 {
+			return nil, "the port is a number from 1 to 65535"
+		}
+		port = n
+	}
+	key := strings.TrimSpace(m.key.Value())
+	if key == "" {
+		return nil, "enter an API key (a read-only one is enough)"
+	}
+	return connection.Typesense(connection.TypesenseSettings{
+		Name: strings.TrimSpace(m.name.Value()), Host: host, Port: port,
+		Protocol: protocols[m.protocol].value, APIKey: key,
+	}), ""
 }
 
 // plain is a problem in words, without the path the user just typed in front.
@@ -296,29 +524,60 @@ func plain(err error, path string) string {
 	return strings.TrimPrefix(err.Error(), path+": ")
 }
 
-func (m Model) do(a action) (Model, tea.Cmd) {
-	switch {
-	case a == cancel:
+func (m Model) save() (Model, tea.Cmd) {
+	c, problem := m.build()
+	if problem != "" {
+		m.err = problem
+		return m, nil
+	}
+	i := m.index
+	return m, func() tea.Msg { return SaveMsg{Index: i, Conn: c} }
+}
+
+// click applies a click on a target.
+func (m Model) click(t target) (Model, tea.Cmd) {
+	switch t.kind {
+	case hitCancel:
 		return m, func() tea.Msg { return CancelMsg{} }
-	case a == remove && !m.Adding():
-		i := m.index
-		return m, func() tea.Msg { return RemoveMsg{Index: i} }
-	case a == save && !m.readOnly:
-		c, problem := m.build()
-		if problem != "" {
-			m.err = problem
-			return m, nil
+	case hitRemove:
+		if !m.Adding() {
+			i := m.index
+			return m, func() tea.Msg { return RemoveMsg{Index: i} }
 		}
-		i := m.index
-		return m, func() tea.Msg { return SaveMsg{Index: i, Conn: c} }
-	case a >= fmtAuto && !m.readOnly:
-		m.format = int(a - fmtAuto)
-		m.err = ""
+	case hitSave:
+		if !m.readOnly {
+			return m.save()
+		}
+	case hitRow:
+		if !m.readOnly {
+			m.focus = t.row
+		}
+	case hitOption:
+		if !m.readOnly {
+			m.choose(t.row, t.idx)
+			if t.row == rKind {
+				m.focus = m.rows()[1] // a kind chosen with the mouse: typing goes to its first field
+			} else {
+				m.focus = t.row
+			}
+		}
 	}
 	return m, nil
 }
 
-// Update handles keys (typing, enter, esc) and the mouse (buttons, formats).
+// step moves the focus to the next (d = 1) or previous (d = -1) row, wrapping.
+func (m *Model) step(d int) {
+	rows := m.rows()
+	at := 0
+	for i, id := range rows {
+		if id == m.focus {
+			at = i
+		}
+	}
+	m.focus = rows[(at+d+len(rows))%len(rows)]
+}
+
+// Update handles keys (typing, moving between rows, enter, esc) and the mouse.
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	switch ev := msg.(type) {
 	case tea.KeyPressMsg:
@@ -326,41 +585,71 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		case "esc":
 			return m, func() tea.Msg { return HideMsg{} }
 		case "enter":
-			return m.do(save)
-		case "tab", "shift+tab", "down", "up":
-			if !m.readOnly { // the only choice besides the path is the format: cycle it
-				d := 1
-				if ev.String() == "shift+tab" || ev.String() == "up" {
-					d = len(formats) - 1
-				}
-				m.format = (m.format + d) % len(formats)
-				m.err = ""
+			if !m.readOnly {
+				return m.save()
+			}
+			return m, nil
+		case "tab", "down":
+			if !m.readOnly {
+				m.step(1)
+			}
+			return m, nil
+		case "shift+tab", "up":
+			if !m.readOnly {
+				m.step(-1)
 			}
 			return m, nil
 		}
 		if m.readOnly {
 			return m, nil
 		}
-		before := m.path.Value()
-		// The input's commands (cursor blinking) are dropped on purpose: the cursor
-		// stays solid, and nothing keeps ticking while the form is open.
-		m.path, _ = m.path.Update(ev)
-		if m.path.Value() != before {
-			m.err = ""
+		if labels, sel := m.choices(m.focus); labels != nil {
+			switch ev.String() {
+			case "left", "h":
+				m.choose(m.focus, (sel+len(labels)-1)%len(labels))
+			case "right", "l", "space", " ":
+				m.choose(m.focus, (sel+1)%len(labels))
+			}
+			return m, nil
+		}
+		if in := m.input(m.focus); in != nil {
+			if m.focus == rPort && ev.Text != "" && digits(ev.Text) != ev.Text {
+				return m, nil // a port is digits
+			}
+			if out := in.Key(ev); out == textedit.Edited {
+				m.err = ""
+			}
 		}
 		return m, nil
 	case tea.PasteMsg:
-		if !m.readOnly {
-			m.path, _ = m.path.Update(ev)
+		if in := m.input(m.focus); in != nil && !m.readOnly {
+			text := ev.Content
+			if m.focus == rPort {
+				text = digits(text)
+			}
+			in.Insert(text)
 			m.err = ""
 		}
 		return m, nil
 	case tea.MouseMotionMsg:
 		m.hover = m.hitAt(ev.X, ev.Y)
+		if m.hover.kind == hitRow {
+			m.hover = target{}
+		}
 	case tea.MouseClickMsg:
 		if ev.Button == tea.MouseLeft {
-			return m.do(m.hitAt(ev.X, ev.Y))
+			return m.click(m.hitAt(ev.X, ev.Y))
 		}
 	}
 	return m, nil
+}
+
+func digits(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }

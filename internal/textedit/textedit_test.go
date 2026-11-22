@@ -118,3 +118,25 @@ func TestOutcomes(t *testing.T) {
 		t.Errorf("a function key is not text: %v", got)
 	}
 }
+
+func TestInsertAndMask(t *testing.T) {
+	var in Input
+	in.Set("ab")
+	in.Key(key("left"))
+	in.Insert("XY\r\nZ")
+	if in.Value() != "aXYZb" || in.Pos() != 4 {
+		t.Errorf("a paste goes at the cursor, line breaks dropped: %q %d", in.Value(), in.Pos())
+	}
+	if in.RenderMasked(true) != "••••▏•" || in.RenderMasked(false) != "•••••" {
+		t.Errorf("masked: %q %q", in.RenderMasked(true), in.RenderMasked(false))
+	}
+	in.Insert("")
+	in.Insert("\n")
+	if in.Value() != "aXYZb" {
+		t.Error("an empty paste changes nothing")
+	}
+	var empty Input
+	if empty.RenderMasked(true) != "▏" {
+		t.Errorf("%q", empty.RenderMasked(true))
+	}
+}

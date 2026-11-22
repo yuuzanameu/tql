@@ -467,7 +467,8 @@ func TestTheAddFormKeepsItsContentsForTheSession(t *testing.T) {
 	h := multi(t, 120, 40, files(t)...)
 	h.press('n', tea.ModCtrl)
 	h.typeText("/some/where.csv")
-	h.deliver(tea.KeyPressMsg{Code: tea.KeyTab}) // cycles the format: csv
+	h.deliver(tea.KeyPressMsg{Code: tea.KeyTab})   // on to the format row
+	h.deliver(tea.KeyPressMsg{Code: tea.KeyRight}) // and choose csv
 	if h.m.Form().Format() != "csv" {
 		t.Fatalf("format %q", h.m.Form().Format())
 	}

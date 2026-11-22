@@ -1,0 +1,178 @@
+// Package config reads tql's settings file: saved connections that are there
+// when the program starts. Reading only: tql never writes the file, so editing a
+// connection inside the program lasts for that session.
+//
+//	# $XDG_CONFIG_HOME/tql/config.toml  (or ~/.config/tql/config.toml)
+//
+//	[[connection]]
+//	name = "prod"                       # what the sidebar shows (default host:port)
+//	kind = "typesense"
+//	host = "search.example.com"
+//	port = 443                          # default 8108
+//	protocol = "https"                  # default http
+//	api_key_env = "TYPESENSE_API_KEY"   # or: api_key = "..."
+//	collections = ["books"]             # only if the key cannot list collections
+//	# path = "/typesense"               # when the server is behind a proxy
+//
+// Give tql a read-only key: one allowed collections:list, collections:get and
+// documents:search is enough. The file holds the key if it says api_key, so keep it
+// private.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+
+	"tql/internal/connection"
+)
+
+// Connection is one [[connection]] table.
+type Connection struct {
+	Name        string   `toml:"name"`
+	Kind        string   `toml:"kind"`
+	Host        string   `toml:"host"`
+	Port        int      `toml:"port"`
+	Protocol    string   `toml:"protocol"`
+	Path        string   `toml:"path"`
+	APIKey      string   `toml:"api_key"`
+	APIKeyEnv   string   `toml:"api_key_env"`
+	Collections []string `toml:"collections"`
+}
+
+// Config is the whole file.
+type Config struct {
+	Entries []Connection `toml:"connection"`
+}
+
+// DefaultPath is where the file is looked for: $XDG_CONFIG_HOME/tql/config.toml,
+// or ~/.config/tql/config.toml.
+func DefaultPath() string {
+	if dir := os.Getenv("XDG_CONFIG_HOME"); dir != "" {
+		return filepath.Join(dir, "tql", "config.toml")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".config", "tql", "config.toml")
+}
+
+// Load reads and checks the file at path. A file that is not there is an empty
+// configuration unless mustExist (the user named it).
+func Load(path string, mustExist bool) (Config, error) {
+	if path == "" {
+		return Config{}, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) && !mustExist {
+			return Config{}, nil
+		}
+		return Config{}, fmt.Errorf("%s: %w", path, unwrapPath(err))
+	}
+	cfg, err := Parse(string(data), os.Getenv)
+	if err != nil {
+		return Config{}, fmt.Errorf("%s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+func unwrapPath(err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err
+	}
+	return err
+}
+
+// Parse reads the text of a configuration. getenv resolves api_key_env.
+func Parse(text string, getenv func(string) string) (Config, error) {
+	var cfg Config
+	md, err := toml.Decode(text, &cfg)
+	if err != nil {
+		return Config{}, err
+	}
+	// A misspelt setting must not be silently ignored: api_kye would leave a
+	// connection with no key and a confusing 401 later.
+	if un := md.Undecoded(); len(un) > 0 {
+		return Config{}, fmt.Errorf("unknown setting %s", un[0])
+	}
+	seen := map[string]bool{}
+	for i := range cfg.Entries {
+		c := &cfg.Entries[i]
+		label := fmt.Sprintf("connection #%d", i+1)
+		if c.Name != "" {
+			label = fmt.Sprintf("connection %q", c.Name)
+		}
+		if err := c.check(getenv); err != nil {
+			return Config{}, fmt.Errorf("%s: %w", label, err)
+		}
+		name := c.displayName()
+		if seen[name] {
+			return Config{}, fmt.Errorf("%s: another connection is already called %q", label, name)
+		}
+		seen[name] = true
+	}
+	return cfg, nil
+}
+
+func (c *Connection) displayName() string {
+	return connection.Typesense(c.settings("")).Name()
+}
+
+func (c *Connection) check(getenv func(string) string) error {
+	switch strings.ToLower(strings.TrimSpace(c.Kind)) {
+	case connection.KindTypesense:
+	case "":
+		return errors.New(`needs a kind (kind = "typesense")`)
+	default:
+		return fmt.Errorf("unknown kind %q (only %q is supported)", c.Kind, connection.KindTypesense)
+	}
+	if strings.TrimSpace(c.Host) == "" {
+		return errors.New("needs a host")
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Protocol)) {
+	case "", "http", "https":
+	default:
+		return fmt.Errorf("protocol must be http or https, not %q", c.Protocol)
+	}
+	if c.Port < 0 || c.Port > 65535 {
+		return fmt.Errorf("port %d is not a port", c.Port)
+	}
+	switch {
+	case c.APIKey != "" && c.APIKeyEnv != "":
+		return errors.New("give api_key or api_key_env, not both")
+	case c.APIKey == "" && c.APIKeyEnv == "":
+		return errors.New("needs an API key (api_key = \"...\" or api_key_env = \"NAME\")")
+	case c.APIKeyEnv != "" && getenv(c.APIKeyEnv) == "":
+		return fmt.Errorf("api_key_env %s is not set", c.APIKeyEnv)
+	}
+	return nil
+}
+
+func (c *Connection) settings(key string) connection.TypesenseSettings {
+	return connection.TypesenseSettings{
+		Name: c.Name, Host: c.Host, Port: c.Port, Protocol: strings.ToLower(strings.TrimSpace(c.Protocol)),
+		Path: c.Path, APIKey: key, Collections: c.Collections,
+	}
+}
+
+// Connections builds the saved connections, in file order. getenv resolves
+// api_key_env.
+func (c Config) Connections(getenv func(string) string) []connection.Connection {
+	out := make([]connection.Connection, 0, len(c.Entries))
+	for _, x := range c.Entries {
+		key := x.APIKey
+		if x.APIKeyEnv != "" {
+			key = getenv(x.APIKeyEnv)
+		}
+		out = append(out, connection.Typesense(x.settings(key)))
+	}
+	return out
+}

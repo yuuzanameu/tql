@@ -1,0 +1,133 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"tql/internal/connection"
+)
+
+func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+
+const good = `
+[[connection]]
+name = "prod"
+kind = "typesense"
+host = "search.example.com"
+port = 443
+protocol = "https"
+api_key = "secret"
+collections = ["books", "authors"]
+path = "/ts"
+
+[[connection]]
+kind = "Typesense"
+host = "localhost"
+api_key_env = "TS_KEY"
+`
+
+func TestParsingAGoodFile(t *testing.T) {
+	cfg, err := Parse(good, env(map[string]string{"TS_KEY": "from-env"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Entries) != 2 {
+		t.Fatalf("%d connections", len(cfg.Entries))
+	}
+	conns := cfg.Connections(env(map[string]string{"TS_KEY": "from-env"}))
+	if conns[0].Name() != "prod" || conns[1].Name() != "localhost:8108" {
+		t.Errorf("names: %q %q (the second defaults to host:port)", conns[0].Name(), conns[1].Name())
+	}
+	for _, c := range conns {
+		if c.Kind() != connection.KindTypesense || connection.OneOff(c) {
+			t.Error("saved Typesense connections, not one-offs")
+		}
+	}
+	s := conns[0].(connection.TypesenseEditable).TypesenseSettings()
+	if s.Host != "search.example.com" || s.Port != 443 || s.Protocol != "https" || s.APIKey != "secret" || s.Path != "/ts" || len(s.Collections) != 2 {
+		t.Errorf("settings %+v", s)
+	}
+	if k := conns[1].(connection.TypesenseEditable).TypesenseSettings().APIKey; k != "from-env" {
+		t.Errorf("the key is read from the environment: %q", k)
+	}
+}
+
+func TestAnEmptyFileIsNoConnections(t *testing.T) {
+	cfg, err := Parse("", env(nil))
+	if err != nil || len(cfg.Entries) != 0 {
+		t.Errorf("%v %v", cfg, err)
+	}
+	if got := cfg.Connections(env(nil)); len(got) != 0 {
+		t.Error("none")
+	}
+}
+
+func TestMistakesAreNamedPrecisely(t *testing.T) {
+	cases := []struct{ name, text, want string }{
+		{"no kind", "[[connection]]\nhost='h'\napi_key='k'", `connection #1: needs a kind`},
+		{"unknown kind", "[[connection]]\nname='x'\nkind='postgres'\nhost='h'\napi_key='k'", `connection "x": unknown kind "postgres"`},
+		{"no host", "[[connection]]\nkind='typesense'\napi_key='k'", "needs a host"},
+		{"bad protocol", "[[connection]]\nkind='typesense'\nhost='h'\nprotocol='ftp'\napi_key='k'", `protocol must be http or https, not "ftp"`},
+		{"bad port", "[[connection]]\nkind='typesense'\nhost='h'\nport=70000\napi_key='k'", "port 70000 is not a port"},
+		{"no key", "[[connection]]\nkind='typesense'\nhost='h'", "needs an API key"},
+		{"both keys", "[[connection]]\nkind='typesense'\nhost='h'\napi_key='k'\napi_key_env='X'", "not both"},
+		{"env unset", "[[connection]]\nkind='typesense'\nhost='h'\napi_key_env='NOPE'", "api_key_env NOPE is not set"},
+		{"typo", "[[connection]]\nkind='typesense'\nhost='h'\napi_kye='k'", "unknown setting connection.api_kye"},
+		{"typo at the top", "colour='red'", "unknown setting colour"},
+		{"duplicate", "[[connection]]\nname='a'\nkind='typesense'\nhost='h'\napi_key='k'\n[[connection]]\nname='a'\nkind='typesense'\nhost='h2'\napi_key='k'", `another connection is already called "a"`},
+		{"duplicate default names", "[[connection]]\nkind='typesense'\nhost='h'\napi_key='k'\n[[connection]]\nkind='typesense'\nhost='h'\napi_key='k2'", `already called "h:8108"`},
+		{"not toml", "this is = = not toml", "toml"},
+		{"wrong type", "[[connection]]\nkind='typesense'\nhost='h'\nport='eight'\napi_key='k'", "port"},
+	}
+	for _, c := range cases {
+		_, err := Parse(c.text, env(nil))
+		if err == nil || !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(c.want)) {
+			t.Errorf("%s: %v, want it to say %q", c.name, err, c.want)
+		}
+	}
+}
+
+func TestLoadingFromDisk(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	cfg, err := Load(path, false)
+	if err != nil || len(cfg.Entries) != 0 {
+		t.Errorf("a missing default file is fine: %v %v", cfg, err)
+	}
+	if _, err := Load(path, true); err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "no such file") {
+		t.Errorf("a file the user named must exist: %v", err)
+	}
+	if err := os.WriteFile(path, []byte("[[connection]]\nkind='typesense'\nhost='h'\napi_key='k'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(path, true)
+	if err != nil || len(cfg.Entries) != 1 {
+		t.Fatalf("%v %v", cfg, err)
+	}
+	if err := os.WriteFile(path, []byte("[[connection]]\nkind='typesense'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path, false); err == nil || !strings.Contains(err.Error(), path+": ") {
+		t.Errorf("errors say which file: %v", err)
+	}
+	if cfg, err := Load("", true); err != nil || len(cfg.Entries) != 0 {
+		t.Error("no path, no config")
+	}
+	if _, err := Load(dir, true); err == nil {
+		t.Error("a directory is not a config file")
+	}
+}
+
+func TestDefaultPathFollowsXDG(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "/custom/cfg")
+	if got := DefaultPath(); got != "/custom/cfg/tql/config.toml" {
+		t.Errorf("%s", got)
+	}
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "/home/someone")
+	if got := DefaultPath(); got != "/home/someone/.config/tql/config.toml" {
+		t.Errorf("%s", got)
+	}
+}
