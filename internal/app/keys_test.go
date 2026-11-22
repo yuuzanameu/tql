@@ -644,11 +644,16 @@ func TestViewerKeysFoldAndEscReturnsToTheTable(t *testing.T) {
 	if h.m.Bench().ViewerFocused() {
 		t.Error("ctrl+[ leaves the viewer")
 	}
-	// Only q quits, from the viewer too.
+	// q belongs to the pane that has the keyboard: in the viewer it closes the viewer,
+	// and only then does it quit.
 	h.press(tea.KeyRight, tea.ModAlt)
 	h.key("q")
+	if h.quit || h.m.Bench().ViewerOpen() {
+		t.Errorf("q closes the viewer without quitting (quit=%v open=%v)", h.quit, h.m.Bench().ViewerOpen())
+	}
+	h.key("q")
 	if !h.quit {
-		t.Error("q quits")
+		t.Error("q quits from the table")
 	}
 }
 
@@ -864,6 +869,10 @@ func TestReboundViewerAndTabKeys(t *testing.T) {
 	h.key("q")
 	if h.quit {
 		t.Error("q no longer quits")
+	}
+	h.key("Q") // the viewer has the keyboard: it closes
+	if h.quit || h.m.Bench().ViewerOpen() {
+		t.Error("Q closes the viewer first")
 	}
 	h.key("Q")
 	if !h.quit {

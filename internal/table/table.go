@@ -96,7 +96,9 @@ type Model struct {
 	sel    selMode
 	anchor Pos
 
-	drag drag // scrollbar thumb being dragged, if any
+	drag      drag // scrollbar thumb being dragged, if any
+	pressed   bool // the left button went down on a cell: moving with it held selects
+	pressCell Pos  // that cell
 
 	originX, originY int // screen position of the table's top-left corner
 	mouseX, mouseY   int
@@ -477,6 +479,29 @@ func (m *Model) refreshHover() {
 
 // ---- update --------------------------------------------------------------
 
+// dragSelect extends a selection started by pressing the left button on a cell, as
+// v (or V while the JSON viewer is open) with the arrow keys would. Outside the
+// body the pointer counts as one row or column past the edge, so dragging off the
+// edge scrolls as the pointer moves.
+func (m *Model) dragSelect(sx, sy int) {
+	if m.rowCount() == 0 || len(m.cols) == 0 {
+		return
+	}
+	x, y := sx-m.originX-m.gutterW, sy-m.originY-1
+	c := Pos{clamp(m.yOff+y, 0, m.rowCount()-1), m.colAt(x)}
+	if m.sel == selNone {
+		if c == m.pressCell {
+			return // not dragged yet
+		}
+		m.sel, m.anchor = selCells, m.pressCell
+		if m.rowMode {
+			m.sel = selRows
+		}
+		m.colSel = false
+	}
+	m.moveTo(c.Row, c.Col)
+}
+
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	var cmd tea.Cmd
 	switch msg := msg.(type) {
@@ -543,6 +568,11 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		m.mouseX, m.mouseY, m.hasMouse = msg.X, msg.Y, true
 		switch {
 		case m.drag.axis == axisNone:
+			if m.pressed && msg.Button != tea.MouseLeft {
+				m.pressed = false
+			} else if m.pressed {
+				m.dragSelect(msg.X, msg.Y)
+			}
 		case msg.Button != tea.MouseLeft:
 			m.drag = drag{} // button released outside the window
 		case m.drag.axis == axisV:
@@ -553,7 +583,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		m.refreshHover()
 
 	case tea.MouseReleaseMsg:
-		m.drag = drag{}
+		m.drag, m.pressed = drag{}, false
 		m.refreshHover()
 
 	case tea.MouseClickMsg:
@@ -586,6 +616,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 				m.sel = selNone // a click ends a selection and lands where it points
 				m.moveTo(c.Row, c.Col)
 				m.colSel = false
+				m.pressed, m.pressCell = true, c // moving with the button held selects from here
 			}
 		}
 		m.refreshHover()

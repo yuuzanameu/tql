@@ -161,6 +161,14 @@ func (m *Model) ToggleViewer() {
 	}
 }
 
+// CloseViewer closes the active tab's JSON viewer, returning the keyboard to the table.
+func (m *Model) CloseViewer() {
+	if t := m.Tab(); t != nil {
+		t.CloseViewer()
+		t.syncViewer()
+	}
+}
+
 // Update routes a message to the bench. The tab bar and the footer's help
 // button are the bench's own; keys and the mouse go to the active tab; anything
 // else (a page of data arriving) goes to every tab, since a background tab is

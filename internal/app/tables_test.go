@@ -12,6 +12,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"tql/internal/source/fake"
+
 	"tql/internal/connection"
 	"tql/internal/rail"
 	"tql/internal/sidebar"
@@ -694,4 +696,33 @@ func TestSameNamedCollectionsFromTwoServersAreToldApartAndHoverShowsTheOrigin(t 
 	h.wantText("books · staging")
 	h.deliver(tea.MouseMotionMsg{X: h.m.Bench().Geometry().TableX + 4, Y: h.m.Bench().Geometry().TabBarY})
 	h.wantText("prod : books")
+}
+
+func TestDraggingWithTheMouseSelectsLikeV(t *testing.T) {
+	h := start(t, fake.New(1000), 120, 40)
+	g := h.geo()
+	x0, y0 := g.TableX+12, g.TableTop+2
+	h.click(x0, y0)
+	if h.tab().Table().Selecting() {
+		t.Fatal("a plain click selects nothing")
+	}
+	h.deliver(tea.MouseMotionMsg{X: x0, Y: y0, Button: tea.MouseLeft})
+	if h.tab().Table().Selecting() {
+		t.Error("moving within the pressed cell selects nothing")
+	}
+	h.deliver(tea.MouseMotionMsg{X: x0 + 25, Y: y0 + 3, Button: tea.MouseLeft})
+	h.deliver(tea.MouseReleaseMsg{X: x0 + 25, Y: y0 + 3, Button: tea.MouseLeft})
+	rows, cols, ok := h.tab().Table().Selection()
+	if !ok || rows[1]-rows[0] != 3 || cols[1] <= cols[0] {
+		t.Fatalf("dragging down and right selects a rectangle: rows %v cols %v ok %v", rows, cols, ok)
+	}
+	// The selection stays after the button is up, and further motion no longer extends it.
+	h.deliver(tea.MouseMotionMsg{X: x0, Y: y0 + 8})
+	if r2, _, _ := h.tab().Table().Selection(); r2 != rows {
+		t.Errorf("motion without the button leaves it alone: %v -> %v", rows, r2)
+	}
+	h.key("esc")
+	if h.tab().Table().Selecting() {
+		t.Error("esc ends it, as with v")
+	}
 }

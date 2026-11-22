@@ -547,6 +547,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 		switch {
+		case m.keys.Is(keymap.Quit, msg) && m.focus == FocusBench && m.bench.ViewerFocused():
+			// The pane that has the keyboard handles q: the JSON viewer closes itself.
+			m.bench.CloseViewer()
+			return m, m.bench.Prefetch()
 		case m.keys.Is(keymap.Quit, msg):
 			return m, tea.Quit
 		case m.keys.Is(keymap.Help, msg):
