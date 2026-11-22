@@ -18,8 +18,21 @@ import (
 // Object is one thing a connection offers to open: a file's table, a
 // Typesense collection.
 type Object struct {
-	Name  string
-	Count int // number of rows, or -1 when unknown
+	Name  string // unique within the connection (a Postgres table is "schema.table")
+	Count int    // number of rows, or -1 when unknown
+	// Group is the heading the sidebar nests the object under (a Postgres schema);
+	// empty for a connection whose objects are one flat list. Label is what the
+	// sidebar shows for the object inside its group ("" shows Name).
+	Group string
+	Label string
+}
+
+// Display is the text the sidebar shows for the object.
+func (o Object) Display() string {
+	if o.Label != "" {
+		return o.Label
+	}
+	return o.Name
 }
 
 // Connection is one entry in the sidebar.
@@ -90,4 +103,29 @@ func (s *single) Open(_ context.Context, o Object) (source.Source, error) {
 type Editable interface {
 	// Settings returns the file path and the explicit format ("" for by extension).
 	Settings() (path, format string)
+}
+
+// Settings is what a saved connection is made from: the settings file holds one per
+// [[connection]] table. TypesenseSettings and PostgresSettings are the two.
+type Settings interface{ settingsKind() string }
+
+func (TypesenseSettings) settingsKind() string { return KindTypesense }
+func (PostgresSettings) settingsKind() string  { return KindPostgres }
+
+// SettingsOf returns the saved settings a connection was built from, if it is a
+// saved kind (a server) rather than a file.
+func SettingsOf(c Connection) (Settings, bool) {
+	switch e := c.(type) {
+	case TypesenseEditable:
+		return e.TypesenseSettings(), true
+	case PostgresEditable:
+		return e.PostgresSettings(), true
+	}
+	return nil, false
+}
+
+// PostgresEditable is implemented by Postgres connections, whose settings can be
+// changed in the Connections view.
+type PostgresEditable interface {
+	PostgresSettings() PostgresSettings
 }

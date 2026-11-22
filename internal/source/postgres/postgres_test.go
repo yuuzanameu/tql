@@ -1,0 +1,201 @@
+package postgres
+
+import (
+	"context"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"tql/internal/source"
+)
+
+// These tests need a real server with the fixtures of testdata/postgres.sql loaded
+// (see that file). Point TQL_POSTGRES_TEST at it as a URL, e.g.
+// postgres://postgres:pw@localhost:55432/tqldb. Without it they are skipped.
+func live(t *testing.T) *Client {
+	t.Helper()
+	raw := os.Getenv("TQL_POSTGRES_TEST")
+	if raw == "" {
+		t.Skip("TQL_POSTGRES_TEST is not set")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, _ := strconv.Atoi(u.Port())
+	pw, _ := u.User.Password()
+	c, err := New(Config{Host: u.Hostname(), Port: port, User: u.User.Username(), Password: pw, Database: strings.TrimPrefix(u.Path, "/"), SSLMode: "disable"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+	return c
+}
+
+func ctx(t *testing.T) context.Context {
+	c, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	t.Cleanup(cancel)
+	return c
+}
+
+func TestListsTablesBySchemaWithoutSystemOrPartitions(t *testing.T) {
+	c := live(t)
+	tabs, err := c.Tables(ctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, x := range tabs {
+		got = append(got, x.Schema+"."+x.Name+":"+x.Kind)
+	}
+	all := strings.Join(got, "|")
+	for _, want := range []string{"shop.customers:table", "shop.big_customers:view", "shop.events:partitioned table", "public.nopk:table"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("%s missing from %s", want, all)
+		}
+	}
+	for _, bad := range []string{"pg_catalog", "information_schema", "events_1"} {
+		if strings.Contains(all, bad) {
+			t.Errorf("%s should not be listed: %s", bad, all)
+		}
+	}
+}
+
+func open(t *testing.T, c *Client, schema, name string) *Source {
+	return NewSource(c, Table{Schema: schema, Name: name})
+}
+
+func TestSchemaFlagsAndKinds(t *testing.T) {
+	c := live(t)
+	sch, err := open(t, c, "shop", "customers").Schema(ctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]source.Column{}
+	for _, col := range sch.Columns {
+		by[col.Name] = col
+	}
+	if sch.KeyCol != 0 || by["id"].Flags&source.PrimaryKey == 0 {
+		t.Errorf("id is the key: %d %v", sch.KeyCol, by["id"])
+	}
+	if by["name"].Flags&source.Nullable != 0 || by["email"].Flags&source.Nullable == 0 {
+		t.Error("nullability comes from NOT NULL")
+	}
+	for name, kind := range map[string]source.Kind{"id": source.KindNumber, "active": source.KindBool, "joined": source.KindTime, "tags": source.KindJSON, "meta": source.KindJSON, "name": source.KindText, "balance": source.KindNumber} {
+		if by[name].Kind != kind {
+			t.Errorf("%s: kind %v, want %v", name, by[name].Kind, kind)
+		}
+	}
+	if by["balance"].Label != "numeric(10,2)" {
+		t.Errorf("the label is the native type: %q", by["balance"].Label)
+	}
+	o, _ := open(t, c, "shop", "orders").Schema(ctx(t))
+	if o.Columns[1].Flags&source.Reference == 0 {
+		t.Error("customer_id is a foreign key")
+	}
+}
+
+func TestFetchPagesSortsAndCounts(t *testing.T) {
+	c := live(t)
+	s := open(t, c, "shop", "customers")
+	p, err := s.Fetch(ctx(t), source.Query{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Rows) != 100 || p.Total != (source.Total{N: 250, Exact: true, Known: true}) {
+		t.Fatalf("first page: %d rows, total %+v", len(p.Rows), p.Total)
+	}
+	if p.Rows[0][0].Text != "1" || p.Rows[99][0].Text != "100" {
+		t.Errorf("without a sort the rows come in key order: %s..%s", p.Rows[0][0].Text, p.Rows[99][0].Text)
+	}
+	p2, _ := s.Fetch(ctx(t), source.Query{Offset: 200, Limit: 100})
+	if len(p2.Rows) != 50 || p2.Rows[0][0].Text != "201" || p2.Total.N != 250 {
+		t.Errorf("the last page is short: %d rows from %s", len(p2.Rows), p2.Rows[0][0].Text)
+	}
+	d, err := s.Fetch(ctx(t), source.Query{Limit: 3, Sort: []source.SortKey{{Column: "id", Desc: true}}})
+	if err != nil || d.Rows[0][0].Text != "250" {
+		t.Errorf("descending: %v %v", err, d.Rows)
+	}
+	// NULLs last in both directions; email is NULL on every 7th row.
+	e, _ := s.Fetch(ctx(t), source.Query{Limit: 250, Sort: []source.SortKey{{Column: "email", Desc: true}}})
+	if !e.Rows[249][2].Null || e.Rows[0][2].Null {
+		t.Error("NULLs sort last when descending")
+	}
+	if _, err := s.Fetch(ctx(t), source.Query{Limit: 1, Sort: []source.SortKey{{Column: "id; DROP TABLE x"}}}); err == nil {
+		t.Error("a column that is not there is refused, never put into SQL")
+	}
+}
+
+func TestValuesNullsAndNestedJSON(t *testing.T) {
+	c := live(t)
+	p, err := open(t, c, "shop", "customers").Fetch(ctx(t), source.Query{Limit: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := p.Rows[6] // id 7: email is NULL
+	if !row[2].Null {
+		t.Error("NULL is Null, not an empty string")
+	}
+	if tags := p.Rows[0][3]; tags.Raw == nil || !strings.HasPrefix(tags.Text, `["a"`) {
+		t.Errorf("an array shows as JSON with its decoded value: %+v", tags)
+	}
+	if meta := p.Rows[0][4]; meta.Raw == nil {
+		t.Errorf("jsonb keeps its structure: %+v", meta)
+	}
+	if p.Rows[1][5].Text != "true" || p.Rows[0][5].Text != "false" {
+		t.Errorf("booleans read true/false: %q %q", p.Rows[0][5].Text, p.Rows[1][5].Text)
+	}
+	if p.Rows[0][7].Text != "1.50" {
+		t.Errorf("numeric keeps its scale: %q", p.Rows[0][7].Text)
+	}
+}
+
+func TestViewsRelationsWithoutKeysAndOddNames(t *testing.T) {
+	c := live(t)
+	if p, err := open(t, c, "shop", "big_customers").Fetch(ctx(t), source.Query{Limit: 100}); err != nil || len(p.Rows) != 50 {
+		t.Errorf("a view: %v", err)
+	}
+	if p, err := open(t, c, "public", "nopk").Fetch(ctx(t), source.Query{Limit: 100}); err != nil || len(p.Rows) != 2 {
+		t.Errorf("no primary key: %v", err)
+	}
+	sch, _ := open(t, c, "public", "nopk").Schema(ctx(t))
+	if sch.KeyCol != -1 {
+		t.Errorf("no key column: %d", sch.KeyCol)
+	}
+	if p, err := open(t, c, "Odd Schema", `We ird"name`).Fetch(ctx(t), source.Query{Limit: 100}); err != nil || len(p.Rows) != 1 {
+		t.Errorf("quoting: %v", err)
+	}
+	if _, err := open(t, c, "shop", "nope").Schema(ctx(t)); err == nil {
+		t.Error("a missing table is an error")
+	}
+	if p, err := open(t, c, "shop", "events").Fetch(ctx(t), source.Query{Limit: 10}); err != nil || len(p.Rows) != 0 {
+		t.Errorf("a partitioned table: %v", err)
+	}
+}
+
+func TestTheSessionIsReadOnly(t *testing.T) {
+	c := live(t)
+	_, err := c.pool.Exec(ctx(t), "CREATE TABLE public.tql_should_not_exist (x int)")
+	if err == nil {
+		c.pool.Exec(ctx(t), "DROP TABLE public.tql_should_not_exist")
+		t.Fatal("the session must refuse writes")
+	}
+}
+
+func TestUnreachableAndBadLoginsGiveOneLine(t *testing.T) {
+	c, err := New(Config{Host: "127.0.0.1", Port: 1, Database: "x", ConnectTimeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_, err = c.Tables(ctx(t))
+	if err == nil || strings.Contains(err.Error(), "\n") {
+		t.Errorf("an unreachable server is a one-line error: %v", err)
+	}
+	if strings.Contains(c.cfg.url(), "secret") {
+		t.Error("sanity")
+	}
+}

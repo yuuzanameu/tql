@@ -79,13 +79,15 @@ type entry struct {
 	objects  []connection.Object
 	err      error
 	expanded bool
+	folded   map[string]bool // groups (schemas) the user has collapsed
 }
 
 type rowKind int
 
 const (
-	rowConn rowKind = iota
-	rowFlat         // a one-off file: the entry itself is what opens
+	rowConn  rowKind = iota
+	rowFlat          // a one-off file: the entry itself is what opens
+	rowGroup         // a heading inside a connection (a Postgres schema)
 	rowObject
 	rowLoading
 	rowError
@@ -95,7 +97,8 @@ const (
 type row struct {
 	kind rowKind
 	conn int
-	obj  int // index into the entry's objects (rowObject only)
+	obj  int    // index into the entry's objects (rowObject only)
+	grp  string // the group's name (rowGroup only)
 }
 
 // Model is the Tables view.
@@ -357,8 +360,20 @@ func (m Model) rows() []row {
 		case len(e.objects) == 0:
 			out = append(out, row{kind: rowEmpty, conn: i})
 		default:
+			// Objects arrive grouped (a connection lists a schema's tables together).
+			last, hidden := "", false
 			for _, j := range matching {
-				out = append(out, row{kind: rowObject, conn: i, obj: j})
+				g := e.objects[j].Group
+				if g != last {
+					last, hidden = g, false
+					if g != "" {
+						out = append(out, row{kind: rowGroup, conn: i, grp: g})
+						hidden = e.folded[g] && q == ""
+					}
+				}
+				if !hidden {
+					out = append(out, row{kind: rowObject, conn: i, obj: j})
+				}
 			}
 		}
 	}
@@ -553,6 +568,12 @@ func (m Model) activate(i int) (Model, tea.Cmd) {
 		if e.expanded {
 			return m, m.wake(r.conn) // the first expansion is what connects
 		}
+	case rowGroup:
+		if e.folded == nil {
+			e.folded = map[string]bool{}
+		}
+		e.folded[r.grp] = !e.folded[r.grp]
+		m.clamp()
 	case rowFlat:
 		switch {
 		case e.state == failed: // clicking a file that failed tries it again
@@ -602,6 +623,11 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 					return m.activate(m.cursor)
 				}
 				move(m.cursor + 1) // already open: step into it
+			case rowGroup:
+				if m.entries[r.conn].folded[r.grp] {
+					return m.activate(m.cursor)
+				}
+				move(m.cursor + 1)
 			case rowError:
 				return m.activate(m.cursor) // retrying is not opening anything
 				// An object or a file is opened with enter (or a click) only: expanding
@@ -611,13 +637,19 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case is(keymap.SidebarCollapse):
 		if m.cursor < len(rows) {
 			r := rows[m.cursor]
-			if r.kind == rowConn {
+			switch {
+			case r.kind == rowConn:
 				if m.entries[r.conn].expanded {
 					return m.activate(m.cursor)
 				}
-			} else { // from a child, back up to its connection
-				for i := m.cursor; i >= 0; i-- {
-					if rows[i].kind == rowConn && rows[i].conn == r.conn {
+			case r.kind == rowGroup && !m.entries[r.conn].folded[r.grp]:
+				return m.activate(m.cursor) // fold the group
+			default: // from a child, back up to its group, or its connection
+				for i := m.cursor - 1; i >= 0; i-- {
+					if rows[i].conn != r.conn {
+						break
+					}
+					if rows[i].kind == rowConn || (r.kind == rowObject && rows[i].kind == rowGroup) {
 						move(i)
 						break
 					}
@@ -856,9 +888,15 @@ func (m Model) renderRow(r row, idx, cw int) string {
 			}
 		}
 		lead = "   "
+	case rowGroup:
+		chev := "▸"
+		if !e.folded[r.grp] || strings.TrimSpace(m.filter) != "" {
+			chev = "▾"
+		}
+		left, leftStyle, lead = chev+" "+r.grp, on(textStyle).Bold(true), "   "
 	case rowObject:
 		o := e.objects[r.obj]
-		left = o.Name
+		left = o.Display()
 		if isOpen {
 			leftStyle = on(textStyle).Bold(true).Foreground(lipgloss.Color("#EEE8D5"))
 		} else if isMounted {
@@ -868,6 +906,9 @@ func (m Model) renderRow(r row, idx, cw int) string {
 			right = commas(o.Count)
 		}
 		lead = "    " // nested one cell under its connection
+		if o.Group != "" {
+			lead = "      " // and one more under its group
+		}
 	case rowLoading:
 		left, leftStyle, lead = "loading…", on(dimStyle), "    "
 	case rowError:

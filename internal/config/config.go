@@ -18,6 +18,16 @@
 //	collections = ["books"]             # only if the key cannot list collections
 //	# path = "/typesense"               # when the server is behind a proxy
 //
+//	[[connection]]
+//	name = "app db"                     # default database@host:port
+//	kind = "postgres"
+//	host = "localhost"
+//	port = 5432                         # default 5432
+//	user = "reader"
+//	password_env = "PGPASSWORD"         # or: password = "..."; may be left out
+//	database = "app"
+//	sslmode = "prefer"                  # disable, allow, prefer, require, verify-ca, verify-full
+//
 // Give tql a read-only key: one allowed collections:list, collections:get and
 // documents:search is enough. The file holds the key if it says api_key, so keep it
 // private.
@@ -48,6 +58,13 @@ type Connection struct {
 	APIKey      string   `toml:"api_key"`
 	APIKeyEnv   string   `toml:"api_key_env"`
 	Collections []string `toml:"collections"`
+
+	// postgres
+	User        string `toml:"user"`
+	Password    string `toml:"password"`
+	PasswordEnv string `toml:"password_env"`
+	Database    string `toml:"database"`
+	SSLMode     string `toml:"sslmode"`
 }
 
 // Config is the whole file.
@@ -169,16 +186,57 @@ func Parse(text string, getenv func(string) string) (Config, error) {
 }
 
 func (c *Connection) displayName() string {
+	if c.isPostgres() {
+		return connection.Postgres(c.pgSettings("")).Name()
+	}
 	return connection.Typesense(c.settings("")).Name()
+}
+
+func (c *Connection) isPostgres() bool {
+	return strings.ToLower(strings.TrimSpace(c.Kind)) == connection.KindPostgres
+}
+
+func (c *Connection) pgSettings(password string) connection.PostgresSettings {
+	return connection.PostgresSettings{
+		Name: c.Name, Host: c.Host, Port: c.Port, User: c.User, Password: password,
+		PasswordEnv: c.PasswordEnv, Database: c.Database, SSLMode: strings.ToLower(strings.TrimSpace(c.SSLMode)),
+	}
+}
+
+// checkPostgres validates a kind = "postgres" connection.
+func (c *Connection) checkPostgres(getenv func(string) string) error {
+	if strings.TrimSpace(c.Host) == "" {
+		return errors.New("needs a host")
+	}
+	if strings.TrimSpace(c.Database) == "" {
+		return errors.New("needs a database")
+	}
+	if c.Port < 0 || c.Port > 65535 {
+		return fmt.Errorf("port %d is not a port", c.Port)
+	}
+	switch c.pgSettings("").SSLMode {
+	case "", "disable", "allow", "prefer", "require", "verify-ca", "verify-full":
+	default:
+		return fmt.Errorf("sslmode must be disable, allow, prefer, require, verify-ca or verify-full, not %q", c.SSLMode)
+	}
+	switch {
+	case c.Password != "" && c.PasswordEnv != "":
+		return errors.New("give password or password_env, not both")
+	case c.PasswordEnv != "" && getenv(c.PasswordEnv) == "":
+		return fmt.Errorf("password_env %s is not set", c.PasswordEnv)
+	}
+	return nil
 }
 
 func (c *Connection) check(getenv func(string) string) error {
 	switch strings.ToLower(strings.TrimSpace(c.Kind)) {
 	case connection.KindTypesense:
+	case connection.KindPostgres:
+		return c.checkPostgres(getenv)
 	case "":
-		return errors.New(`needs a kind (kind = "typesense")`)
+		return errors.New(`needs a kind (kind = "typesense" or "postgres")`)
 	default:
-		return fmt.Errorf("unknown kind %q (only %q is supported)", c.Kind, connection.KindTypesense)
+		return fmt.Errorf("unknown kind %q (use %q or %q)", c.Kind, connection.KindTypesense, connection.KindPostgres)
 	}
 	if strings.TrimSpace(c.Host) == "" {
 		return errors.New("needs a host")
@@ -214,6 +272,14 @@ func (c *Connection) settings(key string) connection.TypesenseSettings {
 func (c Config) Connections(getenv func(string) string) []connection.Connection {
 	out := make([]connection.Connection, 0, len(c.Entries))
 	for _, x := range c.Entries {
+		if x.isPostgres() {
+			pw := x.Password
+			if x.PasswordEnv != "" {
+				pw = getenv(x.PasswordEnv)
+			}
+			out = append(out, connection.Postgres(x.pgSettings(pw)))
+			continue
+		}
 		key := x.APIKey
 		if x.APIKeyEnv != "" {
 			key = getenv(x.APIKeyEnv)

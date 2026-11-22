@@ -481,7 +481,7 @@ func TestTheFormSaysWhereASavedConnectionGoes(t *testing.T) {
 	long := strings.Repeat("a/", 40) + "config.toml"
 	m.SetNote(long)
 	for _, l := range strings.Split(m.View(), "\n") {
-		if ansi.StringWidth(l) != 60 {
+		if ansi.StringWidth(l) != 64 {
 			t.Fatalf("a long path is cut to fit: %d", ansi.StringWidth(l))
 		}
 	}
@@ -491,5 +491,98 @@ func TestTheFormSaysWhereASavedConnectionGoes(t *testing.T) {
 	e := m.WithError("could not save the settings")
 	if !strings.Contains(ansi.Strip(e.View()), "could not save the settings") {
 		t.Error("an error from the shell is shown")
+	}
+}
+
+func fillPostgres(m Model, name, host, port, user, pass, db string) Model {
+	m = clickT(m, target{kind: hitOption, row: rKind, idx: 2})
+	m = clickT(m, target{kind: hitRow, row: rName})
+	m = typeText(m, name)
+	m = press(m, tea.KeyTab, 0)
+	m = typeText(m, host)
+	m = press(m, tea.KeyTab, 0)
+	m = typeText(m, port)
+	m = press(m, tea.KeyTab, 0)
+	m = typeText(m, user)
+	m = press(m, tea.KeyTab, 0)
+	m = typeText(m, pass)
+	m = press(m, tea.KeyTab, 0)
+	return typeText(m, db)
+}
+
+func asPostgres(t *testing.T, c connection.Connection) connection.PostgresSettings {
+	t.Helper()
+	e, ok := c.(connection.PostgresEditable)
+	if !ok {
+		t.Fatalf("not a Postgres connection: %T", c)
+	}
+	return e.PostgresSettings()
+}
+
+func TestAddingAPostgresConnection(t *testing.T) {
+	m := fillPostgres(placed(NewAdd()), "app", "db.example.com", "5433", "reader", "s3cret", "shop")
+	if m.Kind() != "postgres" || m.Database() != "shop" || m.User() != "reader" || m.Port() != "5433" {
+		t.Fatalf("fields: %q %q %q %q", m.Kind(), m.Database(), m.User(), m.Port())
+	}
+	if v := ansi.Strip(m.View()); strings.Contains(v, "s3cret") || !strings.Contains(v, "SSL mode") {
+		t.Errorf("the password is dots, and the SSL row shows:\n%s", v)
+	}
+	m = clickT(m, target{kind: hitOption, row: rSSL, idx: 2})
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	save, ok := msgOf(cmd).(SaveMsg)
+	if !ok {
+		t.Fatalf("%v (%q)", msgOf(cmd), m.Err())
+	}
+	s := asPostgres(t, save.Conn)
+	want := connection.PostgresSettings{Name: "app", Host: "db.example.com", Port: 5433, User: "reader", Password: "s3cret", Database: "shop", SSLMode: "require"}
+	if s != want {
+		t.Errorf("settings %+v, want %+v", s, want)
+	}
+	if connection.OneOff(save.Conn) || save.Conn.Kind() != connection.KindPostgres {
+		t.Error("a saved connection")
+	}
+}
+
+func TestPostgresFieldsAreChecked(t *testing.T) {
+	for name, c := range map[string]struct{ host, port, db, want string }{
+		"no host":   {"", "", "d", "host"},
+		"url host":  {"postgres://x", "", "d", "without postgres://"},
+		"bad port":  {"h", "99999", "d", "port"},
+		"no db":     {"h", "", "", "database"},
+		"user@host": {"u@h", "", "d", "without postgres://"},
+	} {
+		m := fillPostgres(placed(NewAdd()), "", c.host, c.port, "", "", c.db)
+		m2, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		if cmd != nil || !strings.Contains(m2.Err(), c.want) {
+			t.Errorf("%s: %v %q", name, msgOf(cmd), m2.Err())
+		}
+	}
+}
+
+func TestEditingAPostgresConnectionIsPrefilledAndKeepsItsPasswordReference(t *testing.T) {
+	old := getenv
+	getenv = func(k string) string {
+		if k == "PGPW" {
+			return "env-pw"
+		}
+		return ""
+	}
+	t.Cleanup(func() { getenv = old })
+	src := connection.Postgres(connection.PostgresSettings{Name: "ci", Host: "h", User: "u", Password: "env-pw", PasswordEnv: "PGPW", Database: "d", SSLMode: "verify-ca"})
+	m := placed(NewEdit(0, src))
+	v := ansi.Strip(m.View())
+	if m.Database() != "d" || m.User() != "u" || strings.Contains(v, "env-pw") || !strings.Contains(v, "from $PGPW") {
+		t.Errorf("prefilled, the secret kept out:\n%s", v)
+	}
+	if m.SSLMode() != "verify-ca" {
+		t.Errorf("a mode the form does not list is kept: %q", m.SSLMode())
+	}
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	save, ok := msgOf(cmd).(SaveMsg)
+	if !ok {
+		t.Fatalf("%v (%q)", msgOf(cmd), m.Err())
+	}
+	if s := asPostgres(t, save.Conn); s.PasswordEnv != "PGPW" || s.SSLMode != "verify-ca" {
+		t.Errorf("saved still pointing at the variable: %+v", s)
 	}
 }

@@ -206,36 +206,27 @@ func (m *Model) placeForm() {
 // ConnectionStore keeps saved connections in the settings file. Only servers are
 // saved: a file is opened for a look, and a file can move at any time.
 type ConnectionStore interface {
-	Add(connection.TypesenseSettings) error
-	Replace(oldName string, s connection.TypesenseSettings) error
+	Add(connection.Settings) error
+	Replace(oldName string, s connection.Settings) error
 	Remove(name string) error
-}
-
-// typesenseOf returns a connection's settings if it is a Typesense one.
-func typesenseOf(c connection.Connection) (connection.TypesenseSettings, bool) {
-	if e, ok := c.(connection.TypesenseEditable); ok {
-		return e.TypesenseSettings(), true
-	}
-	return connection.TypesenseSettings{}, false
 }
 
 // persist saves what a form asked for, if it concerns a saved connection, and
 // returns the reason it could not (or "").
 func (m *Model) persist(msg tea.Msg) string {
-	var old connection.Connection
-	var oldTS connection.TypesenseSettings
-	var oldIsTS bool
 	switch msg := msg.(type) {
 	case connform.SaveMsg:
+		var old connection.Connection
+		var oldSaved bool
 		if msg.Index >= 0 && msg.Index < len(m.conns) {
 			old = m.conns[msg.Index]
-			oldTS, oldIsTS = typesenseOf(old)
+			_, oldSaved = connection.SettingsOf(old)
 		}
-		newTS, newIsTS := typesenseOf(msg.Conn)
-		if newIsTS {
+		newSet, newSaved := connection.SettingsOf(msg.Conn)
+		if newSaved {
 			// Two saved connections cannot share a name: the file would not read back.
 			for i, c := range m.conns {
-				if _, saved := typesenseOf(c); saved && i != msg.Index && c.Name() == msg.Conn.Name() {
+				if _, saved := connection.SettingsOf(c); saved && i != msg.Index && c.Name() == msg.Conn.Name() {
 					return "a saved connection called " + msg.Conn.Name() + " already exists: give this one another name"
 				}
 			}
@@ -245,11 +236,11 @@ func (m *Model) persist(msg tea.Msg) string {
 		}
 		var err error
 		switch {
-		case newIsTS && oldIsTS:
-			err = m.store.Replace(old.Name(), newTS)
-		case newIsTS:
-			err = m.store.Add(newTS)
-		case oldIsTS: // a saved server turned into a file: it is no longer a saved connection
+		case newSaved && oldSaved:
+			err = m.store.Replace(old.Name(), newSet)
+		case newSaved:
+			err = m.store.Add(newSet)
+		case oldSaved: // a saved server turned into a file: it is no longer a saved connection
 			err = m.store.Remove(old.Name())
 		}
 		if err != nil {
@@ -257,15 +248,14 @@ func (m *Model) persist(msg tea.Msg) string {
 		}
 	case connform.RemoveMsg:
 		if msg.Index >= 0 && msg.Index < len(m.conns) {
-			old = m.conns[msg.Index]
-			if _, ok := typesenseOf(old); ok && m.store != nil {
+			old := m.conns[msg.Index]
+			if _, ok := connection.SettingsOf(old); ok && m.store != nil {
 				if err := m.store.Remove(old.Name()); err != nil {
 					return "could not save the settings: " + err.Error()
 				}
 			}
 		}
 	}
-	_ = oldTS
 	return ""
 }
 

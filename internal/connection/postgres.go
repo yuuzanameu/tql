@@ -1,0 +1,122 @@
+package connection
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"sync"
+
+	"tql/internal/source"
+	"tql/internal/source/postgres"
+)
+
+// KindPostgres is a PostgreSQL server (one database).
+const KindPostgres = "postgres"
+
+// PostgresSettings is what it takes to reach a database.
+type PostgresSettings struct {
+	Name     string // what the sidebar shows; empty means database@host:port
+	Host     string
+	Port     int // 0: 5432
+	User     string
+	Password string
+	// PasswordEnv names the variable the password came from (see TypesenseSettings.APIKeyEnv).
+	PasswordEnv string
+	Database    string
+	SSLMode     string // "" lets the driver pick (prefer)
+}
+
+type pgConn struct {
+	s PostgresSettings
+
+	mu     sync.Mutex
+	client *postgres.Client
+}
+
+// Postgres is a connection to one database: its schemas are headings in the
+// sidebar and their tables, views and materialized views the objects. It only
+// ever reads.
+func Postgres(s PostgresSettings) Connection { return &pgConn{s: s} }
+
+// PostgresSettings makes the connection recognisable to the settings code.
+func (c *pgConn) PostgresSettings() PostgresSettings { return c.s }
+
+func (c *pgConn) Name() string {
+	if n := strings.TrimSpace(c.s.Name); n != "" {
+		return n
+	}
+	port := c.s.Port
+	if port == 0 {
+		port = postgres.DefaultPort
+	}
+	host := net.JoinHostPort(strings.TrimSpace(c.s.Host), strconv.Itoa(port))
+	if c.s.Database == "" {
+		return host
+	}
+	return c.s.Database + "@" + host
+}
+
+func (c *pgConn) Kind() string { return KindPostgres }
+
+// db opens the pool the first time it is needed. A failure to connect shows up on
+// the first query, not here, and is not remembered, so retrying works.
+func (c *pgConn) db() (*postgres.Client, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.client != nil {
+		return c.client, nil
+	}
+	cl, err := postgres.New(postgres.Config{
+		Host: c.s.Host, Port: c.s.Port, User: c.s.User, Password: c.s.Password,
+		Database: c.s.Database, SSLMode: c.s.SSLMode,
+	})
+	if err != nil {
+		return nil, err
+	}
+	c.client = cl
+	return cl, nil
+}
+
+// Objects lists the tables, grouped by schema. The count is the server's
+// estimate (pg_class.reltuples), absent for views and for tables it has not
+// counted yet.
+func (c *pgConn) Objects(ctx context.Context) ([]Object, error) {
+	cl, err := c.db()
+	if err != nil {
+		return nil, err
+	}
+	tables, err := cl.Tables(ctx)
+	if err != nil {
+		return nil, err
+	}
+	objs := make([]Object, len(tables))
+	for i, t := range tables {
+		n := -1
+		if t.Estimate > 0 && t.Kind != "view" {
+			n = int(t.Estimate)
+		}
+		objs[i] = Object{Name: t.Schema + "." + t.Name, Group: t.Schema, Label: t.Name, Count: n}
+	}
+	return objs, nil
+}
+
+func (c *pgConn) Open(_ context.Context, o Object) (source.Source, error) {
+	schema, name := o.Group, o.Label
+	if schema == "" || name == "" {
+		var ok bool
+		if schema, name, ok = strings.Cut(o.Name, "."); !ok {
+			return nil, fmt.Errorf("%s: %q is not schema.table", c.Name(), o.Name)
+		}
+	}
+	cl, err := c.db()
+	if err != nil {
+		return nil, err
+	}
+	est := int64(0)
+	if o.Count > 0 {
+		est = int64(o.Count)
+	}
+	return postgres.NewSource(cl, postgres.Table{Schema: schema, Name: name, Estimate: est}), nil
+}

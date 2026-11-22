@@ -389,3 +389,38 @@ func TestWriteKeysAddsTheDefaultsOnceAndKeepsTheRest(t *testing.T) {
 		t.Errorf("%v %q", err, read(t, fresh))
 	}
 }
+
+func TestPostgresConnectionsAreWrittenAndReadBack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	st := Store{Path: path}
+	pg := connection.PostgresSettings{Name: "app", Host: "db", Port: 5433, User: "reader", Password: "pw \"q\"", Database: "shop", SSLMode: "require"}
+	if err := st.Add(pg); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Add(ts("search", "s.example.com")); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conns := cfg.Connections(os.Getenv)
+	got, ok := conns[0].(connection.PostgresEditable)
+	if !ok || got.PostgresSettings() != pg {
+		t.Fatalf("round trip: %+v", conns[0])
+	}
+	// A password from the environment is written as a reference, never the secret.
+	env := connection.PostgresSettings{Name: "ci", Host: "h", Password: "secret-value", PasswordEnv: "PGPW", Database: "d"}
+	if err := st.Replace("app", env); err != nil {
+		t.Fatal(err)
+	}
+	if b := read(t, path); strings.Contains(b, "secret-value") || !strings.Contains(b, `password_env = "PGPW"`) {
+		t.Errorf("only the reference is written:\n%s", b)
+	}
+	if err := st.Remove("ci"); err != nil {
+		t.Fatal(err)
+	}
+	if n := names(t, path); len(n) != 1 || n[0] != "search" {
+		t.Errorf("%v", n)
+	}
+}

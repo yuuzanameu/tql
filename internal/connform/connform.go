@@ -38,7 +38,7 @@ type CancelMsg struct{}
 type HideMsg struct{}
 
 const (
-	maxBoxW = 60
+	maxBoxW = 64
 	padX    = 2
 	padY    = 1
 	labelW  = 10 // "Protocol  "
@@ -50,9 +50,14 @@ type kind int
 const (
 	kindFile kind = iota
 	kindTypesense
+	kindPostgres
 )
 
-var kinds = []struct{ label string }{{"file"}, {"typesense"}}
+var kinds = []struct{ label string }{{"file"}, {"typesense"}, {"postgres"}}
+
+// sslModes are the offered values of a Postgres connection's sslmode; one a settings
+// file uses that is not among them is added when that connection is edited.
+var sslModes = []string{"prefer", "disable", "require", "verify-full"}
 
 var formats = []struct{ label, value string }{{"auto", ""}, {"csv", "csv"}, {"json", "json"}}
 
@@ -70,6 +75,10 @@ const (
 	rPort
 	rProtocol
 	rKey
+	rUser
+	rPassword
+	rDatabase
+	rSSL
 )
 
 var (
@@ -118,11 +127,15 @@ type Model struct {
 	focus    rowID
 
 	path, name, host, port, key textedit.Input
-	format                      int // index into formats
-	protocol                    int // index into protocols
+	user, pass, database        textedit.Input // Postgres
+	format                      int            // index into formats
+	protocol                    int            // index into protocols
+	ssl                         int            // index into sslChoices
+	sslChoices                  []string
 
-	keyEnv string // the environment variable an edited connection takes its key from, if any
-	note   string // where a saved connection is kept, shown under the fields ("" = this session only)
+	keyEnv  string // the environment variable an edited connection takes its key from, if any
+	passEnv string // the same for a Postgres password
+	note    string // where a saved connection is kept, shown under the fields ("" = this session only)
 
 	err    string
 	origin image.Point // the box's top-left corner on screen
@@ -158,6 +171,25 @@ func NewEdit(i int, c connection.Connection) Model {
 			m.key.Set(s.APIKey)
 		}
 		return m
+	case connection.PostgresEditable:
+		s := e.PostgresSettings()
+		m.kind, m.focus = kindPostgres, rHost
+		m.name.Set(s.Name)
+		m.host.Set(s.Host)
+		if s.Port != 0 {
+			m.port.Set(strconv.Itoa(s.Port))
+		}
+		m.user.Set(s.User)
+		m.database.Set(s.Database)
+		if s.PasswordEnv != "" {
+			m.passEnv = s.PasswordEnv
+		} else {
+			m.pass.Set(s.Password)
+		}
+		if s.SSLMode != "" {
+			m.ssl = m.sslIndex(s.SSLMode)
+		}
+		return m
 	case connection.Editable:
 		path, format := e.Settings()
 		m.path.Set(path)
@@ -174,7 +206,18 @@ func NewEdit(i int, c connection.Connection) Model {
 }
 
 func newModel(index int) Model {
-	return Model{index: index, kind: kindFile, focus: rPath, width: maxBoxW}
+	return Model{index: index, kind: kindFile, focus: rPath, width: maxBoxW, sslChoices: sslModes}
+}
+
+// sslIndex finds mode among the choices, adding it if the file used one not offered.
+func (m *Model) sslIndex(mode string) int {
+	for i, c := range m.sslChoices {
+		if c == mode {
+			return i
+		}
+	}
+	m.sslChoices = append(append([]string(nil), m.sslChoices...), mode)
+	return len(m.sslChoices) - 1
 }
 
 // SetNote says where a saved (Typesense) connection is kept, for the line under the
@@ -191,7 +234,7 @@ func (m Model) Adding() bool { return m.index < 0 }
 func (m Model) Path() string   { return m.path.Value() }
 func (m Model) Format() string { return formats[m.format].value }
 
-// Kind is "file" or "typesense".
+// Kind is "file", "typesense" or "postgres".
 func (m Model) Kind() string { return kinds[m.kind].label }
 
 // Host, Port, Name and APIKey are the Typesense fields' values (for tests).
@@ -200,6 +243,12 @@ func (m Model) Port() string     { return m.port.Value() }
 func (m Model) Name() string     { return m.name.Value() }
 func (m Model) APIKey() string   { return m.key.Value() }
 func (m Model) Protocol() string { return protocols[m.protocol].value }
+
+// User, Database, Password and SSLMode are the Postgres fields' values (for tests).
+func (m Model) User() string     { return m.user.Value() }
+func (m Model) Database() string { return m.database.Value() }
+func (m Model) Password() string { return m.pass.Value() }
+func (m Model) SSLMode() string  { return m.sslChoices[m.ssl] }
 
 // Focus is the row that has the keyboard.
 func (m Model) Focus() rowID { return m.focus }
@@ -222,8 +271,11 @@ func (m *Model) FitTo(termWidth int) { m.width = min(maxBoxW, max(termWidth-2, 1
 // ---- rows --------------------------------------------------------------------
 
 func (m Model) rows() []rowID {
-	if m.kind == kindTypesense {
+	switch m.kind {
+	case kindTypesense:
 		return []rowID{rKind, rName, rHost, rPort, rProtocol, rKey}
+	case kindPostgres:
+		return []rowID{rKind, rName, rHost, rPort, rUser, rPassword, rDatabase, rSSL}
 	}
 	return []rowID{rKind, rPath, rFormat}
 }
@@ -244,11 +296,35 @@ func rowLabel(id rowID) string {
 		return "Port"
 	case rProtocol:
 		return "Protocol"
+	case rUser:
+		return "User"
+	case rPassword:
+		return "Password"
+	case rDatabase:
+		return "Database"
+	case rSSL:
+		return "SSL mode"
 	}
 	return "API key"
 }
 
-func rowPlaceholder(id rowID) string {
+func (m Model) rowPlaceholder(id rowID) string {
+	if m.kind == kindPostgres {
+		switch id {
+		case rName:
+			return "optional: defaults to database@host:port"
+		case rHost:
+			return "localhost or db.example.com"
+		case rPort:
+			return "5432"
+		case rUser:
+			return "a read-only role"
+		case rPassword:
+			return "optional"
+		case rDatabase:
+			return "the database to browse"
+		}
+	}
 	switch id {
 	case rPath:
 		return "path to a .csv or .json file"
@@ -269,7 +345,10 @@ func (m Model) placeholder(id rowID) string {
 	if id == rKey && m.keyEnv != "" {
 		return "from $" + m.keyEnv + " (type to replace it)"
 	}
-	return rowPlaceholder(id)
+	if id == rPassword && m.passEnv != "" {
+		return "from $" + m.passEnv + " (type to replace it)"
+	}
+	return m.rowPlaceholder(id)
 }
 
 func (m *Model) input(id rowID) *textedit.Input {
@@ -284,6 +363,12 @@ func (m *Model) input(id rowID) *textedit.Input {
 		return &m.port
 	case rKey:
 		return &m.key
+	case rUser:
+		return &m.user
+	case rPassword:
+		return &m.pass
+	case rDatabase:
+		return &m.database
 	}
 	return nil
 }
@@ -306,6 +391,8 @@ func (m Model) choices(id rowID) (labels []string, selected int) {
 			labels = append(labels, p.label)
 		}
 		return labels, m.protocol
+	case rSSL:
+		return m.sslChoices, m.ssl
 	}
 	return nil, 0
 }
@@ -320,6 +407,8 @@ func (m *Model) choose(id rowID, i int) {
 		m.format = min(max(i, 0), len(formats)-1)
 	case rProtocol:
 		m.protocol = min(max(i, 0), len(protocols)-1)
+	case rSSL:
+		m.ssl = min(max(i, 0), len(m.sslChoices)-1)
 	}
 	m.err = ""
 }
@@ -395,7 +484,7 @@ func (m Model) rowLine(id rowID, cw int) line {
 	focused := id == m.focus && !m.readOnly
 	var body string
 	switch {
-	case id == rKey && in.Value() != "":
+	case (id == rKey || id == rPassword) && in.Value() != "":
 		body = valueSty.Render(in.RenderMasked(focused))
 	case in.Value() == "" && !focused:
 		body = hintSty.Render(m.placeholder(id))
@@ -421,6 +510,12 @@ func (m Model) inputOf(id rowID) textedit.Input {
 		return m.port
 	case rKey:
 		return m.key
+	case rUser:
+		return m.user
+	case rPassword:
+		return m.pass
+	case rDatabase:
+		return m.database
 	}
 	return textedit.Input{}
 }
@@ -445,9 +540,9 @@ func (m Model) body() []line {
 		ls = append(ls, line{text: errSty.Render(ansi.Truncate(m.err, cw, "…"))})
 	case m.readOnly:
 		ls = append(ls, line{})
-	case m.kind == kindTypesense && m.note != "":
+	case m.kind != kindFile && m.note != "":
 		ls = append(ls, line{text: hintSty.Render(ansi.Truncate("enter saves to "+m.note, cw, "…"))})
-	case m.kind == kindTypesense:
+	case m.kind != kindFile:
 		ls = append(ls, line{text: hintSty.Render("enter adds it for this session only")})
 	default:
 		ls = append(ls, line{text: hintSty.Render("tab moves, enter saves, esc keeps it for later")})
@@ -506,8 +601,11 @@ var getenv = os.Getenv
 
 // build validates the fields and makes the connection.
 func (m Model) build() (connection.Connection, string) {
-	if m.kind == kindTypesense {
+	switch m.kind {
+	case kindTypesense:
 		return m.buildTypesense()
+	case kindPostgres:
+		return m.buildPostgres()
 	}
 	path := strings.TrimSpace(m.path.Value())
 	if path == "" {
@@ -548,6 +646,40 @@ func (m Model) buildTypesense() (connection.Connection, string) {
 	return connection.Typesense(connection.TypesenseSettings{
 		Name: strings.TrimSpace(m.name.Value()), Host: host, Port: port,
 		Protocol: protocols[m.protocol].value, APIKey: key, APIKeyEnv: keyEnv,
+	}), ""
+}
+
+func (m Model) buildPostgres() (connection.Connection, string) {
+	host := strings.TrimSpace(m.host.Value())
+	switch {
+	case host == "":
+		return nil, "enter the server's host"
+	case strings.ContainsAny(host, " /\t@"):
+		return nil, "the host is a name or an address, without postgres:// or a user"
+	}
+	port := 0
+	if p := strings.TrimSpace(m.port.Value()); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 {
+			return nil, "the port is a number from 1 to 65535"
+		}
+		port = n
+	}
+	db := strings.TrimSpace(m.database.Value())
+	if db == "" {
+		return nil, "enter the database to browse"
+	}
+	pass, passEnv := m.pass.Value(), ""
+	if pass == "" && m.passEnv != "" { // keep taking it from the environment
+		if pass = getenv(m.passEnv); pass == "" {
+			return nil, "$" + m.passEnv + " is not set: type a password, or set it and try again"
+		}
+		passEnv = m.passEnv
+	}
+	return connection.Postgres(connection.PostgresSettings{
+		Name: strings.TrimSpace(m.name.Value()), Host: host, Port: port,
+		User: strings.TrimSpace(m.user.Value()), Password: pass, PasswordEnv: passEnv,
+		Database: db, SSLMode: m.sslChoices[m.ssl],
 	}), ""
 }
 

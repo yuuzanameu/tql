@@ -11,17 +11,27 @@ import (
 	"tql/internal/connform"
 )
 
+func setName(s connection.Settings) string {
+	switch x := s.(type) {
+	case connection.TypesenseSettings:
+		return x.Name
+	case connection.PostgresSettings:
+		return x.Name
+	}
+	return ""
+}
+
 type fakeStore struct {
 	log  []string
 	fail error
 }
 
-func (f *fakeStore) Add(s connection.TypesenseSettings) error {
-	f.log = append(f.log, "add "+s.Name)
+func (f *fakeStore) Add(s connection.Settings) error {
+	f.log = append(f.log, "add "+setName(s))
 	return f.fail
 }
-func (f *fakeStore) Replace(old string, s connection.TypesenseSettings) error {
-	f.log = append(f.log, "replace "+old+"->"+s.Name)
+func (f *fakeStore) Replace(old string, s connection.Settings) error {
+	f.log = append(f.log, "replace "+old+"->"+setName(s))
 	return f.fail
 }
 func (f *fakeStore) Remove(n string) error {

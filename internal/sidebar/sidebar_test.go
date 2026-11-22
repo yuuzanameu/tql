@@ -1132,3 +1132,100 @@ func TestResourcesAreNestedUnderTheirConnection(t *testing.T) {
 		t.Errorf("a resource starts one cell right of its connection's name:\n%s\n%s", conn, obj)
 	}
 }
+
+func schemaObjs() []connection.Object {
+	mk := func(schema, table string, n int) connection.Object {
+		return connection.Object{Name: schema + "." + table, Group: schema, Label: table, Count: n}
+	}
+	return []connection.Object{mk("public", "users", 10), mk("public", "posts", 20), mk("shop", "orders", 30)}
+}
+
+func TestSchemasAreHeadingsTheirTablesNestUnder(t *testing.T) {
+	m := build(40, 20, stub{name: "pg", objs: schemaObjs()})
+	s := strings.Join(screen(m), "\n")
+	for _, want := range []string{"pg", "▾ public", "▾ shop", "users", "posts", "orders"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("%q missing:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "public.users") {
+		t.Errorf("a table shows its own name under its schema, not the qualified one:\n%s", s)
+	}
+	rows := m.rows()
+	kinds := []rowKind{rowConn, rowGroup, rowObject, rowObject, rowGroup, rowObject}
+	if len(rows) != len(kinds) {
+		t.Fatalf("%d rows, want %d", len(rows), len(kinds))
+	}
+	for i, k := range kinds {
+		if rows[i].kind != k {
+			t.Errorf("row %d is kind %d, want %d", i, rows[i].kind, k)
+		}
+	}
+}
+
+func TestClickingASchemaFoldsAndUnfoldsIt(t *testing.T) {
+	m := build(40, 20, stub{name: "pg", objs: schemaObjs()})
+	x, y := at(m, 1) // the public heading
+	m, cmd := click(m, x, y)
+	if cmd != nil {
+		t.Error("folding a schema opens nothing")
+	}
+	if s := strings.Join(screen(m), "\n"); strings.Contains(s, "users") || !strings.Contains(s, "▸ public") || !strings.Contains(s, "orders") {
+		t.Errorf("public folded, shop untouched:\n%s", s)
+	}
+	m, _ = click(m, x, y)
+	if !strings.Contains(strings.Join(screen(m), "\n"), "users") {
+		t.Error("a second click unfolds it")
+	}
+}
+
+func TestClickingATableOpensItByItsQualifiedName(t *testing.T) {
+	m := build(40, 20, stub{name: "pg", objs: schemaObjs()})
+	x, y := at(m, 2)
+	_, cmd := click(m, x, y)
+	if cmd == nil {
+		t.Fatal("a click opens the table")
+	}
+	om, ok := cmd().(OpenMsg)
+	if !ok || om.Object.Name != "public.users" {
+		t.Errorf("%+v", om)
+	}
+}
+
+func TestKeysWalkSchemas(t *testing.T) {
+	m := build(40, 20, stub{name: "pg", objs: schemaObjs()})
+	m.SetFocused(true)
+	m, _ = key(m, "down") // public
+	m, _ = key(m, "left")
+	if rows := m.rows(); len(rows) != 4 { // pg, public (folded), shop, orders
+		t.Errorf("left folds the schema: %d rows", len(rows))
+	}
+	m, _ = key(m, "right")
+	if len(m.rows()) != 6 {
+		t.Error("right unfolds it")
+	}
+	m, _ = key(m, "down")
+	m, _ = key(m, "left") // from a table: up to its schema, not the connection
+	if m.cursor != 1 {
+		t.Errorf("left from a table goes to its schema: cursor %d", m.cursor)
+	}
+	m, _ = key(m, "left")
+	m, _ = key(m, "left") // folded schema: on to the connection
+	if m.cursor != 0 {
+		t.Errorf("then to the connection: cursor %d", m.cursor)
+	}
+}
+
+func TestFilteringMatchesSchemaNamesAndShowsEveryHeadingItNeeds(t *testing.T) {
+	m := build(40, 20, stub{name: "pg", objs: schemaObjs()})
+	m.filter = "shop"
+	s := strings.Join(screen(m), "\n")
+	if !strings.Contains(s, "orders") || strings.Contains(s, "users") || !strings.Contains(s, "shop") {
+		t.Errorf("a schema's name finds its tables:\n%s", s)
+	}
+	m.filter = "users"
+	s = strings.Join(screen(m), "\n")
+	if !strings.Contains(s, "▾ public") || strings.Contains(s, "orders") {
+		t.Errorf("a table match keeps its heading:\n%s", s)
+	}
+}

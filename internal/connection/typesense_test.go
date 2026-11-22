@@ -38,7 +38,7 @@ func TestATypesenseConnectionListsCollectionsWithCounts(t *testing.T) {
 		t.Error("a saved connection")
 	}
 	objs, err := c.Objects(context.Background())
-	if err != nil || len(objs) != 2 || objs[0] != (Object{"books", 1200}) || objs[1] != (Object{"zebras", 3}) {
+	if err != nil || len(objs) != 2 || objs[0] != (Object{Name: "books", Count: 1200}) || objs[1] != (Object{Name: "zebras", Count: 3}) {
 		t.Errorf("sorted by name, with counts: %v %v", objs, err)
 	}
 	if c.Name() != s.Host+":"+itoa(s.Port) {
@@ -71,7 +71,7 @@ func TestAKeyThatCannotListFallsBackToTheNamedCollections(t *testing.T) {
 	})
 	s.Collections = []string{"books", "authors"}
 	objs, err := Typesense(s).Objects(context.Background())
-	if err != nil || len(objs) != 2 || objs[0] != (Object{"books", -1}) || objs[1] != (Object{"authors", -1}) {
+	if err != nil || len(objs) != 2 || objs[0] != (Object{Name: "books", Count: -1}) || objs[1] != (Object{Name: "authors", Count: -1}) {
 		t.Errorf("the configured names, counts unknown, in the order given: %v %v", objs, err)
 	}
 	s.Collections = nil

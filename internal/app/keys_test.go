@@ -9,6 +9,8 @@ import (
 	"tql/internal/connection"
 	"tql/internal/keymap"
 	"tql/internal/rail"
+	"tql/internal/source/fake"
+	"tql/internal/table"
 )
 
 func (h *harness) press(code rune, mod tea.KeyMod) {
@@ -1035,5 +1037,28 @@ func TestAltEqualsAndMinusResizeTheFocusedPane(t *testing.T) {
 	h.press('0', tea.ModAlt)
 	if got := h.tab().ViewerRect().Dx(); got == vw+2 || got == vw-2 {
 		t.Errorf("alt+0 resets the viewer: %d", got)
+	}
+}
+
+func TestDollarAndPipeJumpToTheLastAndFirstColumn(t *testing.T) {
+	h := start(t, fake.New(1000), 120, 40)
+	h.key("j")
+	pos := func() table.Pos { p, _ := h.tab().Table().Active(); return p }
+	row := pos().Row
+	h.key("$")
+	last := pos()
+	if last.Row != row || last.Col < 4 {
+		t.Errorf("$ goes to the last column of the same row: %+v", last)
+	}
+	h.key("|")
+	if a := pos(); a.Row != row || a.Col != 0 {
+		t.Errorf("| goes to the first column of the same row: %+v", a)
+	}
+	// In a selection they extend it, like any other motion.
+	h.key("v")
+	h.key("$")
+	_, cols, ok := h.tab().Table().Selection()
+	if !ok || cols[0] != 0 || cols[1] != last.Col {
+		t.Errorf("v then $ selects to the end of the row: %v", cols)
 	}
 }

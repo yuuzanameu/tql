@@ -34,7 +34,7 @@ type Store struct {
 }
 
 // Add appends a connection.
-func (s Store) Add(c connection.TypesenseSettings) error {
+func (s Store) Add(c connection.Settings) error {
 	return s.edit(func(t *text) error {
 		t.append(render(c))
 		return nil
@@ -43,7 +43,7 @@ func (s Store) Add(c connection.TypesenseSettings) error {
 
 // Replace rewrites the connection currently called oldName: its table keeps its place
 // and the comment lines above it. One that is not in the file is appended.
-func (s Store) Replace(oldName string, c connection.TypesenseSettings) error {
+func (s Store) Replace(oldName string, c connection.Settings) error {
 	return s.edit(func(t *text) error {
 		i := t.find(oldName)
 		if i < 0 {
@@ -211,7 +211,11 @@ func quote(s string) string {
 }
 
 // render writes a connection as a [[connection]] table.
-func render(c connection.TypesenseSettings) []string {
+func render(set connection.Settings) []string {
+	if p, ok := set.(connection.PostgresSettings); ok {
+		return renderPostgres(p)
+	}
+	c := set.(connection.TypesenseSettings)
 	lines := []string{"[[connection]]"}
 	if c.Name != "" {
 		lines = append(lines, "name = "+quote(c.Name))
@@ -237,6 +241,31 @@ func render(c connection.TypesenseSettings) []string {
 			items[i] = quote(n)
 		}
 		lines = append(lines, "collections = ["+strings.Join(items, ", ")+"]")
+	}
+	return lines
+}
+
+func renderPostgres(c connection.PostgresSettings) []string {
+	lines := []string{"[[connection]]"}
+	if c.Name != "" {
+		lines = append(lines, "name = "+quote(c.Name))
+	}
+	lines = append(lines, `kind = "postgres"`, "host = "+quote(c.Host))
+	if c.Port != 0 {
+		lines = append(lines, "port = "+strconv.Itoa(c.Port))
+	}
+	if c.User != "" {
+		lines = append(lines, "user = "+quote(c.User))
+	}
+	switch {
+	case c.PasswordEnv != "":
+		lines = append(lines, "password_env = "+quote(c.PasswordEnv))
+	case c.Password != "":
+		lines = append(lines, "password = "+quote(c.Password))
+	}
+	lines = append(lines, "database = "+quote(c.Database))
+	if c.SSLMode != "" {
+		lines = append(lines, "sslmode = "+quote(c.SSLMode))
 	}
 	return lines
 }

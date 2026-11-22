@@ -68,7 +68,7 @@ func TestAnEmptyFileIsNoConnections(t *testing.T) {
 func TestMistakesAreNamedPrecisely(t *testing.T) {
 	cases := []struct{ name, text, want string }{
 		{"no kind", "[[connection]]\nhost='h'\napi_key='k'", `connection #1: needs a kind`},
-		{"unknown kind", "[[connection]]\nname='x'\nkind='postgres'\nhost='h'\napi_key='k'", `connection "x": unknown kind "postgres"`},
+		{"unknown kind", "[[connection]]\nname='x'\nkind='mysql'\nhost='h'\napi_key='k'", `connection "x": unknown kind "mysql"`},
 		{"no host", "[[connection]]\nkind='typesense'\napi_key='k'", "needs a host"},
 		{"bad protocol", "[[connection]]\nkind='typesense'\nhost='h'\nprotocol='ftp'\napi_key='k'", `protocol must be http or https, not "ftp"`},
 		{"bad port", "[[connection]]\nkind='typesense'\nhost='h'\nport=70000\napi_key='k'", "port 70000 is not a port"},
@@ -79,6 +79,10 @@ func TestMistakesAreNamedPrecisely(t *testing.T) {
 		{"typo at the top", "colour='red'", "unknown setting colour"},
 		{"duplicate", "[[connection]]\nname='a'\nkind='typesense'\nhost='h'\napi_key='k'\n[[connection]]\nname='a'\nkind='typesense'\nhost='h2'\napi_key='k'", `another connection is already called "a"`},
 		{"duplicate default names", "[[connection]]\nkind='typesense'\nhost='h'\napi_key='k'\n[[connection]]\nkind='typesense'\nhost='h'\napi_key='k2'", `already called "h:8108"`},
+		{"postgres without a database", "[[connection]]\nkind='postgres'\nhost='h'", "needs a database"},
+		{"postgres bad sslmode", "[[connection]]\nkind='postgres'\nhost='h'\ndatabase='d'\nsslmode='sometimes'", "sslmode"},
+		{"postgres both passwords", "[[connection]]\nkind='postgres'\nhost='h'\ndatabase='d'\npassword='p'\npassword_env='X'", "not both"},
+		{"postgres unset password_env", "[[connection]]\nkind='postgres'\nhost='h'\ndatabase='d'\npassword_env='NOPE'", "NOPE is not set"},
 		{"not toml", "this is = = not toml", "toml"},
 		{"wrong type", "[[connection]]\nkind='typesense'\nhost='h'\nport='eight'\napi_key='k'", "port"},
 	}
@@ -222,5 +226,16 @@ func TestKeyMistakesAreReportedWithTheFile(t *testing.T) {
 	}
 	if _, err := Load(path, true); err == nil || !strings.HasPrefix(err.Error(), path+": keys.table.up") {
 		t.Errorf("Load says which file: %v", err)
+	}
+}
+
+func TestPostgresConnectionsLoad(t *testing.T) {
+	cfg, err := Parse("[[connection]]\nkind='postgres'\nhost='db.example.com'\nport=5433\nuser='u'\npassword_env='PW'\ndatabase='app'\nsslmode='require'", env(map[string]string{"PW": "secret"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conns := cfg.Connections(env(map[string]string{"PW": "secret"}))
+	if len(conns) != 1 || conns[0].Kind() != "postgres" || conns[0].Name() != "app@db.example.com:5433" {
+		t.Fatalf("one postgres connection named after its database and host: %v", conns)
 	}
 }
