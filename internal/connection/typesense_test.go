@@ -52,8 +52,8 @@ func TestATypesenseConnectionListsCollectionsWithCounts(t *testing.T) {
 	if got := c.(TypesenseEditable).TypesenseSettings(); got.Host != s.Host || got.Port != s.Port || got.APIKey != "k" || got.Name != "" {
 		t.Errorf("settings round trip: %+v", got)
 	}
-	if Title(c, Object{Name: "books"}) != c.Name()+" : books" {
-		t.Error("tab titles read connection : collection")
+	if Title(c, Object{Name: "books"}) != "books" {
+		t.Error("a tab is titled by the collection alone")
 	}
 }
 

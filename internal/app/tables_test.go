@@ -182,7 +182,7 @@ func TestSavedConnectionsComeFirstThenTheFiles(t *testing.T) {
 	// And a server's object opens with its own tab label.
 	h.click(10, 30)
 	h.clickTreeRow(1)
-	if h.openTitle() != "typesense prod : books" {
+	if h.openTitle() != "books" {
 		t.Errorf("opened %q", h.openTitle())
 	}
 }

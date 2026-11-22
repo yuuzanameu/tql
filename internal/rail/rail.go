@@ -25,6 +25,9 @@ const (
 	count
 )
 
+// Count is how many views the rail offers (the sidebar toggle is not one of them).
+func Count() int { return int(count) }
+
 // Each item, and the toggle, is a 3-row target: a blank row, the glyph, a blank
 // row. The first item starts one row down from the top.
 const (

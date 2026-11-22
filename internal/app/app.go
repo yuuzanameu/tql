@@ -113,7 +113,7 @@ func New(o Options) Model {
 		tree:      sidebar.New(o.Connections),
 		list:      connlist.New(),
 		bench:     bench.New(o.Tab),
-		focus:     FocusBench,
+		focus:     FocusSidebar, // the first thing to do is pick something to open
 		now:       time.Now,
 		conns:     o.Connections,
 		pageSize:  o.PageSize,
@@ -639,6 +639,17 @@ func (m *Model) shellKeyAlone(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			m.setFocus(FocusBench)
 		}
 		m.bench.ToggleViewer()
+		return m.bench.Prefetch(), true
+	case m.keys.Is(keymap.NextView, msg), m.keys.Is(keymap.PrevView, msg):
+		step := 1
+		if m.keys.Is(keymap.PrevView, msg) {
+			step = -1
+		}
+		n := rail.Count()
+		m.rail.Current = rail.Item((int(m.rail.Current) + step + n) % n)
+		m.shell.SetOpen(true)
+		m.setFocus(FocusSidebar)
+		m.relayout()
 		return m.bench.Prefetch(), true
 	case m.keys.Is(keymap.CloseTab, msg):
 		m.bench.CloseTab()

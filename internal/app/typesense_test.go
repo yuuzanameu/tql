@@ -105,7 +105,7 @@ func TestATypesenseServerListsItsCollectionsAndOpensOneInATab(t *testing.T) {
 		t.Error("a saved connection never opens by itself")
 	}
 	h.clickTreeRow(2) // books (authors < books, so authors is row 1)
-	if h.openTitle() != "local ts : books" {
+	if h.openTitle() != "books" {
 		t.Fatalf("opened %q", h.openTitle())
 	}
 	h.wantText("Book 1")

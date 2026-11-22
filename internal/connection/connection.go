@@ -51,15 +51,11 @@ func OneOff(c Connection) bool {
 	return k == KindFile || k == KindGenerated
 }
 
-// Title is the label for a tab showing object o of connection c: "name" when
-// the connection and its object share a name (a file), "connection : object"
-// otherwise.
-func Title(c Connection, o Object) string {
-	if c.Name() == o.Name {
-		return o.Name
-	}
-	return fmt.Sprintf("%s : %s", c.Name(), o.Name)
-}
+// Title is the label for a tab showing object o: its own name. Two objects with the
+// same name from different connections get the same label (the tab bar is narrow, and
+// a long connection name would crowd the object's name out); the tab's tooltip and the
+// sidebar say which is which.
+func Title(_ Connection, o Object) string { return o.Name }
 
 // single is a connection with exactly one object, named like the connection.
 type single struct {

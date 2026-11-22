@@ -8,6 +8,7 @@ import (
 
 	"tql/internal/connection"
 	"tql/internal/keymap"
+	"tql/internal/rail"
 )
 
 func (h *harness) press(code rune, mod tea.KeyMod) {
@@ -289,9 +290,9 @@ func TestClosingTheLastTabMovesTheFocusToTheSidebar(t *testing.T) {
 	if h2.m.Focus() != FocusBench {
 		t.Error("closing one of several tabs keeps the focus on the bench")
 	}
-	// An app that starts with nothing open is not yanked anywhere.
-	if e := multi(t, 120, 40); e.m.Focus() != FocusBench {
-		t.Error("empty at start: no focus change")
+	// An app that starts with nothing open starts on the sidebar, and stays there.
+	if e := multi(t, 120, 40); e.m.Focus() != FocusSidebar {
+		t.Error("empty at start: the sidebar has the keyboard")
 	}
 }
 
@@ -935,5 +936,45 @@ func TestKeysThatStayTheSameForEveryRebinding(t *testing.T) {
 	h.press('[', tea.ModCtrl)
 	if h.m.HelpOpen() {
 		t.Error("ctrl+[ closes the help")
+	}
+}
+
+func TestStartupFocusIsTheSidebarUnlessAFileOpensItself(t *testing.T) {
+	if h := multi(t, 120, 40, server(t, "prod", "books")); h.m.Focus() != FocusSidebar {
+		t.Error("with only a server, the sidebar has the keyboard from the start")
+	}
+	if h := multi(t, 120, 40, files(t)...); h.m.Focus() != FocusBench {
+		t.Error("`tql file` shows the file and the keyboard is on it")
+	}
+}
+
+func TestCtrlPageUpAndDownCycleTheSidebarViews(t *testing.T) {
+	h := multi(t, 120, 40, files(t)...)
+	if h.m.rail.Current != rail.Tables {
+		t.Fatal("starts on Tables")
+	}
+	h.press(tea.KeyPgUp, tea.ModCtrl)
+	if h.m.rail.Current != rail.Connections || h.m.Focus() != FocusSidebar {
+		t.Errorf("ctrl+pgup: %v focus %v", h.m.rail.Current, h.m.Focus())
+	}
+	h.press(tea.KeyPgUp, tea.ModCtrl)
+	if h.m.rail.Current != rail.Tables {
+		t.Error("it wraps")
+	}
+	h.press(tea.KeyPgDown, tea.ModCtrl)
+	if h.m.rail.Current != rail.Connections {
+		t.Error("ctrl+pgdown moves the other way")
+	}
+	// A collapsed sidebar is revealed, and the sidebar toggle is not one of the stops.
+	h.press('b', tea.ModCtrl)
+	h.press(tea.KeyPgDown, tea.ModCtrl)
+	if !h.m.Shell().Visible() || h.m.rail.Current != rail.Tables {
+		t.Error("revealed, on the next view")
+	}
+	// From the bench too.
+	h.m.setFocus(FocusBench)
+	h.press(tea.KeyPgDown, tea.ModCtrl)
+	if h.m.Focus() != FocusSidebar {
+		t.Error("it works from any pane")
 	}
 }

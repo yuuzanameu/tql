@@ -74,6 +74,8 @@ const (
 	ToggleSidebar = "shell.toggle_sidebar"
 	NewConnection = "shell.new_connection"
 	ToggleViewer  = "shell.toggle_viewer"
+	NextView      = "shell.next_view"
+	PrevView      = "shell.prev_view"
 	NextTab       = "shell.next_tab"
 	PrevTab       = "shell.prev_tab"
 
@@ -147,6 +149,8 @@ var registry = []Spec{
 	{ID: CloseTab, Keys: []string{"ctrl+w"}, Desc: "close the active tab"},
 	{ID: ToggleSidebar, Keys: []string{"ctrl+b", "ctrl+\\"}, Desc: "collapse or reveal the sidebar"},
 	{ID: NewConnection, Keys: []string{"ctrl+n"}, Desc: "open or put away the new-connection pop-up"},
+	{ID: NextView, Keys: []string{"ctrl+pgdown"}, Desc: "next sidebar view (Connections, Tables), revealing the sidebar"},
+	{ID: PrevView, Keys: []string{"ctrl+pgup"}, Desc: "previous sidebar view"},
 	{ID: ToggleViewer, Keys: []string{"ctrl+o"}, Desc: "open the JSON viewer and enter it, or close it"},
 	{ID: NextTab, Keys: []string{"] b"}, Desc: "next tab (a two-key chord)", Chord: true},
 	{ID: PrevTab, Keys: []string{"[ b"}, Desc: "previous tab (a two-key chord)", Chord: true},

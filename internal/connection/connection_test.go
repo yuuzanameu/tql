@@ -145,7 +145,7 @@ func TestTitle(t *testing.T) {
 	if got := Title(same, Object{Name: "a.csv"}); got != "a.csv" {
 		t.Errorf("%q", got)
 	}
-	if got := Title(same, Object{Name: "books"}); got != "a.csv : books" {
+	if got := Title(same, Object{Name: "books"}); got != "books" {
 		t.Errorf("%q", got)
 	}
 }

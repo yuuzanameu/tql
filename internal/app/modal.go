@@ -25,15 +25,14 @@ func (m Model) helpGroups() [][]key.Binding {
 	groups = append(groups, []key.Binding{
 		bench.Hint(k.Short(keymap.FocusSidebar)+"  "+k.Short(keymap.FocusBench), "hop: sidebar, table, open viewer"),
 		bench.Hint(k.Short(keymap.NextTab)+"  "+k.Short(keymap.PrevTab), "next / previous tab"),
-		bench.Hint(k.Short(keymap.CloseTab), "close tab"),
+		bench.Hint(k.Short(keymap.PrevView)+"  "+k.Short(keymap.NextView), "previous / next sidebar view"),
 		bench.Hint(k.Display(keymap.ToggleSidebar), "collapse sidebar"),
-		bench.Hint(k.Short(keymap.NewConnection), "new connection"),
+		bench.Hint(k.Short(keymap.CloseTab)+"  "+k.Short(keymap.NewConnection), "close tab / new connection"),
 	})
 	return append(groups, []key.Binding{
-		bench.Hint(k.Short(keymap.Help), "this help"),
 		bench.Hint("rail", "switch sidebar, collapse"),
 		bench.Hint("drag divider", "resize sidebar"),
-		bench.Hint(k.Short(keymap.Quit), "quit"),
+		bench.Hint(k.Short(keymap.Quit)+"  "+k.Short(keymap.Help), "quit / help"),
 		bench.Hint("tql -write-keys", "put the keys in the config to edit"),
 	})
 }
