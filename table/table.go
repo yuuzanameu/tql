@@ -501,11 +501,11 @@ func (m Model) View() string {
 		// bar looks twice as thick as the vertical one. Half blocks match it.
 		hsb, _ := m.bar(axisH)
 		hs, hl := hsb.thumb(m.xOff)
-		track, thumb := thinStyle(m.styles.ScrollTrack), thinStyle(m.thumbStyle(axisH))
+		track, thumb := m.thinStyle(m.styles.ScrollTrack), m.thinStyle(m.thumbStyle(axisH))
 		if !hsb.scrollable() {
 			hs, hl = m.viewW, 0 // nothing to scroll: just the empty track
 		}
-		bar := strip(thinStyle(m.styles.Gutter), m.gutterW) + // the gutter doesn't scroll
+		bar := strip(m.thinStyle(m.styles.Gutter), m.gutterW) + // the gutter doesn't scroll
 			strip(track, hs) + strip(thumb, hl) + strip(track, m.viewW-hs-hl)
 		if m.vbar {
 			bar += track.Render(hBarChar)

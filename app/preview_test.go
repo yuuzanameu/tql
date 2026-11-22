@@ -9,6 +9,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"tql/source/fake"
 	"tql/source/memory"
 )
 
@@ -35,11 +36,18 @@ func TestPreview(t *testing.T) {
 	if out == "" {
 		t.Skip("set TQL_PREVIEW=out.json to dump the screen")
 	}
-	src, err := memory.Open("../example.json", "")
-	if err != nil {
-		t.Fatal(err)
+	var h *harness
+	if os.Getenv("TQL_PREVIEW_SOURCE") == "fake" { // a tall, wide, paginated table with both scrollbars
+		fs := fake.New(5_000_000)
+		fs.Cols = 14
+		h = start(t, fs, 120, 30)
+	} else {
+		src, err := memory.Open("../example.json", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		h = start(t, src, 120, 30)
 	}
-	h := start(t, src, 120, 30)
 	switch os.Getenv("TQL_PREVIEW_STATE") {
 	case "modal":
 		h.key("?")

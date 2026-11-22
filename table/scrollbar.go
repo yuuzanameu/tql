@@ -96,8 +96,14 @@ func (m *Model) dragTo(pos int) {
 	m.clampOffsets()
 }
 
-// trackStyle derives a foreground-only style from a background-only one, for
-// the half-height horizontal bar.
-func thinStyle(s lipgloss.Style) lipgloss.Style {
-	return lipgloss.NewStyle().Inline(true).Foreground(s.GetBackground())
+// thinStyle derives a foreground-only style from a background-only one, for the
+// half-height horizontal bar. The half block only fills the top of its row, so
+// the rest of the row takes StripBG: the colour of whatever sits directly below
+// (the footer), which keeps a dark band from showing between table and footer.
+func (m Model) thinStyle(s lipgloss.Style) lipgloss.Style {
+	st := lipgloss.NewStyle().Inline(true).Foreground(s.GetBackground())
+	if m.styles.StripBG != nil {
+		st = st.Background(m.styles.StripBG)
+	}
+	return st
 }

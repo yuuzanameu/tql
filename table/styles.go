@@ -44,6 +44,10 @@ type Styles struct {
 	ColHeader   lipgloss.Style
 	ColSelected lipgloss.Style
 
+	// StripBG fills the empty half of the row that holds the thin horizontal
+	// scrollbar: set it to the colour of what is directly below the table.
+	StripBG color.Color
+
 	ScrollTrack lipgloss.Style
 	// ScrollThumbActive is the thumb while it is being dragged.
 	ScrollThumb       lipgloss.Style
@@ -101,6 +105,8 @@ func DefaultStyles() Styles {
 		// Faint column tint + amber header.
 		ColHeader:   cell("#FFD479", theme.HexRaised).Bold(true),
 		ColSelected: cell(colText, "#073A46"),
+
+		StripBG: theme.Chrome,
 
 		ScrollTrack:       lipgloss.NewStyle().Inline(true).Background(lipgloss.Color(theme.HexChrome)),
 		ScrollThumb:       lipgloss.NewStyle().Inline(true).Background(lipgloss.Color("#2F6F7E")),

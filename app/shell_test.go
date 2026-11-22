@@ -154,7 +154,7 @@ func TestDraggingTheDivider(t *testing.T) {
 		t.Errorf("rects %+v", h.m.Shell().Rects())
 	}
 	// The bench re-laid itself out: its footer and table moved with it.
-	if h.geo().TableX != 47 || h.geo().FooterX != 47 {
+	if h.geo().TableX != 46 || h.geo().FooterX != 47 { // the table starts where the bench starts
 		t.Errorf("geometry %+v", h.geo())
 	}
 	h.wantText("rows 1–100 of 1,000")
@@ -737,5 +737,45 @@ func TestPanelsKeepTheirColourWhenThingsOverlayThem(t *testing.T) {
 	inner := c.CellAt(x+3, y+2)
 	if inner == nil || inner.Style.Bg == nil || !strings.EqualFold(hexOf(inner.Style.Bg), theme.HexChrome) {
 		t.Errorf("the help box should be a chrome-coloured panel, got %v", inner)
+	}
+}
+
+func TestTheTableFillsTheBenchEdgeToEdge(t *testing.T) {
+	for _, collapsed := range []bool{false, true} {
+		h := fakeHarness(t, 120, 40)
+		if collapsed {
+			h.collapseSidebar()
+		}
+		b := h.m.Shell().Rects().Bench
+		g := h.geo()
+		if g.TableX != b.Min.X {
+			t.Fatalf("collapsed=%v: the table starts at %d, the bench at %d", collapsed, g.TableX, b.Min.X)
+		}
+		if w := h.tab().Table().Width(); w != b.Dx() {
+			t.Errorf("collapsed=%v: the table is %d wide, the bench %d: no margin left or right", collapsed, w, b.Dx())
+		}
+
+		c := lipgloss.NewCanvas(120, 40)
+		c.Compose(lipgloss.NewLayer(h.m.View().Content))
+		bgAt := func(x, y int) string { return hexOf(c.CellAt(x, y).Style.Bg) }
+		blank := strings.ToLower(theme.HexBackground)
+		for _, y := range []int{g.TableTop, g.TableTop + 3, g.FooterY - 3} {
+			if got := bgAt(b.Min.X, y); got == blank {
+				t.Errorf("collapsed=%v row %d: the first column of the bench is empty space, not the table", collapsed, y)
+			}
+			if got := bgAt(b.Max.X-1, y); got == blank {
+				t.Errorf("collapsed=%v row %d: the last column of the bench is empty space, not the table", collapsed, y)
+			}
+		}
+		// Between the table and the footer there is no dark band: the row of the thin
+		// scrollbar sits on the footer's own colour, edge to edge.
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if got := bgAt(x, g.FooterY-1); got == blank {
+				t.Fatalf("collapsed=%v: cell (%d,%d) between the table and the footer is the dark background", collapsed, x, g.FooterY-1)
+			}
+		}
+		if got := bgAt(b.Min.X+10, g.FooterY-1); !strings.EqualFold(got, theme.HexChrome) {
+			t.Errorf("collapsed=%v: the scrollbar row's empty half should match the footer (%s), got %s", collapsed, theme.HexChrome, got)
+		}
 	}
 }

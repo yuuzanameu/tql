@@ -68,7 +68,7 @@ type Geometry struct {
 func (m Model) Geometry() Geometry {
 	return Geometry{
 		TabBarY:  m.rect.Min.Y,
-		TableX:   m.rect.Min.X + 1,
+		TableX:   m.rect.Min.X,
 		TableTop: m.rect.Min.Y + 1,
 		FooterX:  m.rect.Min.X + 1,
 		FooterY:  m.rect.Max.Y - 1,
@@ -77,8 +77,8 @@ func (m Model) Geometry() Geometry {
 }
 
 // SetRect gives the bench its screen rectangle and lays the parts out: a tab
-// bar line on top, the footer line at the bottom, and the table between them
-// with a one-cell margin on each side.
+// bar line on top, the footer line at the bottom, and the table between them,
+// edge to edge (no margin).
 func (m *Model) SetRect(r image.Rectangle) {
 	m.rect = r
 	if m.tab == nil {
@@ -86,7 +86,7 @@ func (m *Model) SetRect(r image.Rectangle) {
 	}
 	g := m.Geometry()
 	m.tab.setArea(
-		image.Rect(r.Min.X+1, r.Min.Y+1, r.Max.X-1, r.Max.Y-1),
+		image.Rect(r.Min.X, r.Min.Y+1, r.Max.X, r.Max.Y-1),
 		image.Rect(g.FooterX, g.FooterY, g.FooterX+g.FooterW, g.FooterY+1),
 	)
 }
@@ -274,7 +274,7 @@ func (m Model) content(w, h int) []string {
 			if i >= h {
 				break
 			}
-			lines[i] = padTo(" "+l, w)
+			lines[i] = padTo(l, w)
 		}
 	}
 	return lines

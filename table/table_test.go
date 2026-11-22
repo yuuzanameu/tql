@@ -472,13 +472,13 @@ func TestFooterStripAlwaysPresent(t *testing.T) {
 		t.Errorf("footer has %d strip cells, want the full table width %d", got, m.Width())
 	}
 	// With nothing to scroll it is all track: no thumb colour is used.
-	if strings.Contains(last, prefixOf(thinStyle(m.styles.ScrollThumb))) {
+	if strings.Contains(last, prefixOf(m.thinStyle(m.styles.ScrollThumb))) {
 		t.Error("an empty footer must not draw a thumb")
 	}
 	// And it scrolls once content overflows.
 	wide := sample(3, 20)
 	wide.SetSize(60, 40)
-	if !strings.Contains(strings.Split(wide.View(), "\n")[wide.Height()-1], prefixOf(thinStyle(wide.styles.ScrollThumb))) {
+	if !strings.Contains(strings.Split(wide.View(), "\n")[wide.Height()-1], prefixOf(wide.thinStyle(wide.styles.ScrollThumb))) {
 		t.Error("an overflowing table should draw a thumb")
 	}
 	// No room for it in a tiny terminal: it is dropped rather than overflowing.
@@ -562,5 +562,28 @@ func TestToTopKeepsColumnScrollAndSelection(t *testing.T) {
 	}
 	if c, ok := m.SelectedColumn(); !ok || c != 3 {
 		t.Error("column selection should survive a page change")
+	}
+}
+
+func TestThinScrollbarRowTakesTheFooterColour(t *testing.T) {
+	m := sample(3, 20) // wider than the view, so the bar has a thumb
+	m.SetSize(60, 12)
+	lines := strings.Split(m.View(), "\n")
+	last := lines[len(lines)-1]
+	chrome := "48;2;7;54;66" // #073642: every cell of the strip row has it behind the half block
+	if strings.Count(last, "▀") == 0 {
+		t.Fatal("no strip row")
+	}
+	for _, seg := range strings.Split(last, "\x1b[m") {
+		if strings.Contains(seg, "▀") && !strings.Contains(seg, chrome) {
+			t.Errorf("a strip segment has no footer-coloured background: %q", seg)
+		}
+	}
+	// Without StripBG the half block keeps no background of its own (the host decides).
+	st := DefaultStyles()
+	st.StripBG = nil
+	m.SetStyles(st)
+	if bare := strings.Split(m.View(), "\n"); strings.Contains(bare[len(bare)-1], chrome) {
+		t.Error("with no StripBG the strip must not invent a background")
 	}
 }

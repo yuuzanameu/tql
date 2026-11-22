@@ -42,7 +42,7 @@ func TestGeometry(t *testing.T) {
 	m := New(nil)
 	m.SetRect(image.Rect(10, 2, 70, 22))
 	g := m.Geometry()
-	want := Geometry{TabBarY: 2, TableX: 11, TableTop: 3, FooterX: 11, FooterY: 21, FooterW: 58}
+	want := Geometry{TabBarY: 2, TableX: 10, TableTop: 3, FooterX: 11, FooterY: 21, FooterW: 58}
 	if g != want {
 		t.Errorf("%+v, want %+v", g, want)
 	}
