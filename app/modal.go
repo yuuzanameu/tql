@@ -1,35 +1,30 @@
-package main
+package app
 
 import (
+	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
 	"charm.land/lipgloss/v2"
+
+	"tql/bench"
+	"tql/table"
 )
 
-// hint is a display-only binding: it never matches a key, it only documents a
-// gesture or key handled elsewhere.
-func hint(keys, desc string) key.Binding {
-	return key.NewBinding(key.WithKeys("·"+keys), key.WithHelp(keys, desc))
-}
-
-// helpGroups is everything the modal lists: the table's own keys and mouse
-// gestures, then pagination and app-level keys.
-func (m model) helpGroups() [][]key.Binding {
-	groups := m.table.KeyMap.FullHelp()
-	var app []key.Binding
-	if m.slice != nil {
-		app = append(app, hint("click ‹ 3 ›", "change page"))
-	}
-	app = append(app,
-		hint("?", "this help"),
-		hint("r", "retry a failed load"),
-		hint("q", "quit"),
-	)
-	return append(groups, app)
+// helpGroups is everything the box lists: the bench's keys and gestures first,
+// then the shell's own.
+func (m Model) helpGroups() [][]key.Binding {
+	groups := m.bench.HelpGroups()
+	return append(groups, []key.Binding{
+		bench.Hint("?", "this help"),
+		bench.Hint("rail", "switch sidebar, collapse"),
+		bench.Hint("drag divider", "resize sidebar"),
+		bench.Hint("q", "quit"),
+	})
 }
 
 // modalBox renders the help box and returns where it sits on screen.
-func (m model) modalBox() (box string, x, y int) {
-	h := m.table.Help
+func (m Model) modalBox() (box string, x, y int) {
+	h := help.New()
+	h.Styles = table.DefaultStyles().Help
 	h.SetWidth(0) // no limit: the layout below decides what fits
 
 	// One column per group; side by side if they fit, stacked if not, so no
@@ -75,7 +70,7 @@ func interleave(items []string, sep string) []string {
 }
 
 // inModal reports whether a screen position is inside the modal box.
-func (m model) inModal(sx, sy int) bool {
+func (m Model) inModal(sx, sy int) bool {
 	box, x, y := m.modalBox()
 	return sx >= x && sx < x+lipgloss.Width(box) && sy >= y && sy < y+lipgloss.Height(box)
 }

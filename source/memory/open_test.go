@@ -1,0 +1,93 @@
+package memory
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func writeFile(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func columnNames(t *testing.T, src *Source) string {
+	t.Helper()
+	sch, err := src.Schema(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, c := range sch.Columns {
+		out = append(out, c.Name)
+	}
+	return strings.Join(out, ",")
+}
+
+func TestLoadFileDetectsTheFormat(t *testing.T) {
+	const asJSON = `[{"a":1,"b":2}]`
+	const asCSV = "a,b\n1,2\n"
+	cases := []struct {
+		file, content, format string
+	}{
+		{"data.json", asJSON, ""},
+		{"DATA.JSON", asJSON, ""},
+		{"data.csv", asCSV, ""},
+		{"Data.CSV", asCSV, ""},
+		{"export.txt", asJSON, "json"}, // an explicit format wins over any extension
+		{"export", asCSV, "csv"},
+		{"data.csv", asJSON, "json"}, // even when it contradicts the extension
+		{"data.json", asJSON, "JSON"},
+	}
+	for _, c := range cases {
+		src, err := Open(writeFile(t, c.file, c.content), c.format)
+		if err != nil {
+			t.Errorf("%s (format %q): %v", c.file, c.format, err)
+			continue
+		}
+		if got := columnNames(t, src); got != "a,b" {
+			t.Errorf("%s (format %q): columns %s", c.file, c.format, got)
+		}
+	}
+}
+
+func TestLoadFileErrorsAreClear(t *testing.T) {
+	cases := []struct {
+		name, file, content, format string
+		want                        []string
+	}{
+		{"unknown extension", "data.txt", "x", "", []string{"data.txt", "cannot tell the format", "-format json"}},
+		{"no extension", "data", "x", "", []string{"cannot tell the format"}},
+		{"json lines", "rows.jsonl", "{}\n{}\n", "", []string{"JSON Lines is not supported yet"}},
+		{"ndjson", "rows.ndjson", "{}\n", "", []string{"JSON Lines is not supported yet"}},
+		{"bad format flag", "data.json", "[]", "yaml", []string{`unknown format "yaml"`}},
+		{"object root", "o.json", `{"a":1}`, "", []string{"o.json", "expected a JSON array at the root, found an object"}},
+		{"mixed array", "m.json", `[{"a":1}, 5]`, "", []string{"m.json", "element at index 1 is a number, expected an object"}},
+		{"broken json", "b.json", `[{"a":}]`, "", []string{"b.json", "invalid JSON at byte"}},
+		{"empty csv", "e.csv", "", "", []string{"e.csv", "empty CSV"}},
+	}
+	for _, c := range cases {
+		_, err := Open(writeFile(t, c.file, c.content), c.format)
+		if err == nil {
+			t.Errorf("%s: expected an error", c.name)
+			continue
+		}
+		for _, w := range c.want {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%s: %q should contain %q", c.name, err, w)
+			}
+		}
+	}
+	if _, err := Open(filepath.Join(t.TempDir(), "missing.json"), ""); err == nil || !strings.Contains(err.Error(), "no such file") {
+		t.Errorf("a missing file should say so (not complain about the extension): %v", err)
+	}
+	if _, err := Open(filepath.Join(t.TempDir(), "missing.xyz"), ""); err == nil || !strings.Contains(err.Error(), "no such file") {
+		t.Errorf("a missing file with an odd extension: %v", err)
+	}
+}

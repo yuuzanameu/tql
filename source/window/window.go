@@ -13,6 +13,7 @@ package window
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -33,6 +34,11 @@ const (
 	localPageSize = 1 << 30
 )
 
+// nextID gives every Window a unique identity. Commands deliver their results
+// as ordinary messages that the program broadcasts, so each message carries the
+// ID of the window it belongs to and every other window ignores it.
+var nextID atomic.Int64
+
 // debounce is how long the wanted range must stay put before missing pages are
 // fetched. A variable so tests can shorten it.
 var debounce = 40 * time.Millisecond
@@ -44,6 +50,7 @@ type page struct {
 
 // Window implements table.Data over a source.Source.
 type Window struct {
+	id       int64
 	src      source.Source
 	pageSize int
 	maxPages int
@@ -89,6 +96,7 @@ func WithMaxPages(n int) Option { return func(w *Window) { w.maxPages = n } }
 
 func New(src source.Source, opts ...Option) *Window {
 	w := &Window{
+		id:       nextID.Add(1),
 		src:      src,
 		pageSize: DefaultPageSize,
 		maxPages: DefaultMaxPages,
@@ -116,33 +124,38 @@ func New(src source.Source, opts ...Option) *Window {
 // ---- messages -------------------------------------------------------------
 
 type schemaMsg struct {
+	win    int64
 	gen    int
 	schema source.Schema
 	err    error
 }
 
 type pageMsg struct {
+	win  int64
 	gen  int
 	idx  int
 	page source.Page
 	err  error
 }
 
-type wantMsg struct{ seq int }
+type wantMsg struct {
+	win int64
+	seq int
+}
 
 // ---- commands -------------------------------------------------------------
 
 // Init loads the schema, then the first page. Return it from your Init.
 func (w *Window) Init() tea.Cmd {
-	src, ctx, gen := w.src, w.ctx, w.gen
+	src, ctx, gen, id := w.src, w.ctx, w.gen, w.id
 	return func() tea.Msg {
 		s, err := src.Schema(ctx)
-		return schemaMsg{gen: gen, schema: s, err: err}
+		return schemaMsg{win: id, gen: gen, schema: s, err: err}
 	}
 }
 
 func (w *Window) fetchCmd(idx int) tea.Cmd {
-	src, ctx, gen := w.src, w.ctx, w.gen
+	src, ctx, gen, id := w.src, w.ctx, w.gen, w.id
 	q := w.query
 	q.Offset = idx * w.pageSize
 	q.Limit = w.pageSize
@@ -151,7 +164,7 @@ func (w *Window) fetchCmd(idx int) tea.Cmd {
 	}
 	return func() tea.Msg {
 		p, err := src.Fetch(ctx, q)
-		return pageMsg{gen: gen, idx: idx, page: p, err: err}
+		return pageMsg{win: id, gen: gen, idx: idx, page: p, err: err}
 	}
 }
 
@@ -170,7 +183,7 @@ func (w *Window) request(idxs []int) tea.Cmd {
 func (w *Window) Update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case schemaMsg:
-		if msg.gen != w.gen {
+		if msg.win != w.id || msg.gen != w.gen {
 			return nil
 		}
 		if msg.err != nil {
@@ -181,7 +194,7 @@ func (w *Window) Update(msg tea.Msg) tea.Cmd {
 		return w.request([]int{0})
 
 	case pageMsg:
-		if msg.gen != w.gen {
+		if msg.win != w.id || msg.gen != w.gen {
 			return nil // reply to a query that has since changed
 		}
 		delete(w.inflight, msg.idx)
@@ -207,7 +220,7 @@ func (w *Window) Update(msg tea.Msg) tea.Cmd {
 		return nil
 
 	case wantMsg:
-		if msg.seq != w.wantSeq {
+		if msg.win != w.id || msg.seq != w.wantSeq {
 			return nil // superseded by a later Want
 		}
 		w.wantSince = time.Time{}
@@ -308,8 +321,8 @@ func (w *Window) Want(lo, hi int) tea.Cmd {
 		w.wantSince = time.Time{}
 		return w.request(w.missing(first, last))
 	}
-	seq := w.wantSeq
-	return tea.Tick(debounce, func(time.Time) tea.Msg { return wantMsg{seq: seq} })
+	seq, id := w.wantSeq, w.id
+	return tea.Tick(debounce, func(time.Time) tea.Msg { return wantMsg{win: id, seq: seq} })
 }
 
 // ---- helpers --------------------------------------------------------------

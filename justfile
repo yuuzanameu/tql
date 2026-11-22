@@ -17,3 +17,11 @@ test:
 export-binary:
   just build
   cp bin/{{binary}} ~/.local/bin/{{binary}}
+
+release-speed:
+  mkdir -p bin
+  go build -trimpath -o bin/{{binary}} ./cmd
+
+release-size:
+  mkdir -p bin
+  go build -trimpath -ldflags="-s -w" -o bin/{{binary}} ./cmd

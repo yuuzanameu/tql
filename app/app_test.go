@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"fmt"
@@ -8,6 +8,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"tql/bench"
+	"tql/rail"
 	"tql/source"
 	"tql/source/fake"
 	"tql/source/memory"
@@ -17,20 +19,38 @@ import (
 // commands it returns, feed their results back, until nothing is left.
 type harness struct {
 	t    *testing.T
-	m    model
+	m    Model
 	quit bool
 }
 
 func start(t *testing.T, src source.Source, w, h int) *harness {
 	t.Helper()
-	hs := &harness{t: t, m: newApp(src, 100)}
+	hs := &harness{t: t, m: New(bench.NewTab("test", src, 100))}
 	hs.deliver(tea.WindowSizeMsg{Width: w, Height: h})
 	hs.run(hs.m.Init())
-	if !hs.m.win.Ready() {
-		t.Fatalf("source did not load: %v", hs.m.win.Err())
+	if !hs.tab().Ready() {
+		t.Fatalf("source did not load: %v", hs.tab().Window().Err())
 	}
 	return hs
 }
+
+// benchLine is screen line y without the rail, sidebar and divider.
+func (h *harness) benchLine(y int) string {
+	line := h.screen()[y]
+	return ansi.Cut(line, h.m.Shell().Rects().Bench.Min.X, ansi.StringWidth(line))
+}
+
+// collapseSidebar clicks the active rail item, as a user would.
+func (h *harness) collapseSidebar() {
+	h.t.Helper()
+	h.click(1, rail.GlyphY(h.m.Rail().Current))
+	if h.m.Shell().Visible() {
+		h.t.Fatal("the sidebar should be collapsed")
+	}
+}
+
+func (h *harness) tab() *bench.Tab     { return h.m.Bench().Tab() }
+func (h *harness) geo() bench.Geometry { return h.m.Bench().Geometry() }
 
 // run executes cmd and everything it triggers.
 func (h *harness) run(cmd tea.Cmd) {
@@ -54,7 +74,7 @@ func (h *harness) run(cmd tea.Cmd) {
 
 func (h *harness) deliverCmd(msg tea.Msg) tea.Cmd {
 	next, cmd := h.m.Update(msg)
-	h.m = next.(model)
+	h.m = next.(Model)
 	return cmd
 }
 
@@ -99,12 +119,12 @@ func (h *harness) find(s string) (x, y int) {
 // not an identical string elsewhere, such as a line number in the table.
 func (h *harness) clickBar(s string) {
 	h.t.Helper()
-	line := h.screen()[h.m.barY]
+	line := h.screen()[h.geo().FooterY]
 	i := strings.Index(line, s)
 	if i < 0 {
 		h.t.Fatalf("%q not on the bar: %q", s, line)
 	}
-	h.click(ansi.StringWidth(line[:i])+1, h.m.barY)
+	h.click(ansi.StringWidth(line[:i])+1, h.geo().FooterY)
 }
 
 func (h *harness) wantText(s string) {
@@ -122,7 +142,7 @@ func (h *harness) wantNoText(s string) {
 }
 
 // bottomLine is the line carrying the pager / row label.
-func (h *harness) bottomLine() string { return strings.TrimSpace(h.screen()[h.m.barY]) }
+func (h *harness) bottomLine() string { return strings.TrimSpace(h.screen()[h.geo().FooterY]) }
 
 func offsets(src *fake.Source) []int {
 	var out []int
@@ -138,7 +158,7 @@ func TestPaginatedSource(t *testing.T) {
 
 	h.wantText("rows 1–100 of 1,000")
 	h.wantText(" 10 ") // the last page number
-	if got := h.m.pager.TotalPages; got != 10 {
+	if got := h.tab().Pager().TotalPages; got != 10 {
 		t.Fatalf("pages %d", got)
 	}
 	h.wantText("Asha Iyer") // row 1 content
@@ -148,8 +168,8 @@ func TestPaginatedSource(t *testing.T) {
 	h.key("down")
 	h.clickBar(" › ")
 	h.wantText("rows 101–200 of 1,000")
-	if h.m.slice.RowBase() != 100 || h.m.table.SelectedRowIndex() != 0 {
-		t.Fatalf("base %d, active row %d", h.m.slice.RowBase(), h.m.table.SelectedRowIndex())
+	if h.tab().Slice().RowBase() != 100 || h.tab().Table().SelectedRowIndex() != 0 {
+		t.Fatalf("base %d, active row %d", h.tab().Slice().RowBase(), h.tab().Table().SelectedRowIndex())
 	}
 	h.wantText(" 101 ")
 	h.wantNoText("rows 1–100")
@@ -163,25 +183,25 @@ func TestPaginatedSource(t *testing.T) {
 	h.clickBar(" 10 ")
 	h.wantText("rows 901–1,000 of 1,000")
 	h.key("G")
-	if h.m.table.SelectedRowIndex() != 99 {
-		t.Errorf("G went to page row %d", h.m.table.SelectedRowIndex())
+	if h.tab().Table().SelectedRowIndex() != 99 {
+		t.Errorf("G went to page row %d", h.tab().Table().SelectedRowIndex())
 	}
 	h.wantText(" 1000 ")
 	h.key("g")
-	if h.m.table.SelectedRowIndex() != 0 {
-		t.Errorf("g went to page row %d", h.m.table.SelectedRowIndex())
+	if h.tab().Table().SelectedRowIndex() != 0 {
+		t.Errorf("g went to page row %d", h.tab().Table().SelectedRowIndex())
 	}
 }
 
 func TestPageChangeKeepsColumnSelectionAndScroll(t *testing.T) {
 	h := start(t, fake.New(500), 100, 30)
-	h.deliver(tea.MouseClickMsg{X: h.m.tableX + 12, Y: h.m.topY, Button: tea.MouseLeft}) // select a column
-	col, ok := h.m.table.SelectedColumn()
+	h.deliver(tea.MouseClickMsg{X: h.geo().TableX + 12, Y: h.geo().TableTop, Button: tea.MouseLeft}) // select a column
+	col, ok := h.tab().Table().SelectedColumn()
 	if !ok {
 		t.Fatal("no column selected")
 	}
 	h.clickBar(" › ")
-	if c, ok := h.m.table.SelectedColumn(); !ok || c != col {
+	if c, ok := h.tab().Table().SelectedColumn(); !ok || c != col {
 		t.Errorf("column selection lost across pages: %v %v", c, ok)
 	}
 }
@@ -204,14 +224,14 @@ func TestLocalSourcesAreNotPaginated(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := start(t, src, 120, 40)
-	if h.m.slice != nil {
+	if h.tab().Slice() != nil {
 		t.Fatal("local sources must not be sliced")
 	}
 	h.wantText("500 rows")
 	h.wantNoText("‹")
 	h.key("G")
-	if h.m.table.SelectedRowIndex() != 499 {
-		t.Errorf("G went to row %d, want the very last", h.m.table.SelectedRowIndex())
+	if h.tab().Table().SelectedRowIndex() != 499 {
+		t.Errorf("G went to row %d, want the very last", h.tab().Table().SelectedRowIndex())
 	}
 }
 
@@ -227,7 +247,7 @@ func TestHelpModal(t *testing.T) {
 
 	// The table doesn't see keys while it is open; q closes instead of quitting.
 	h.key("down")
-	if h.m.table.SelectedRowIndex() != 0 {
+	if h.tab().Table().SelectedRowIndex() != 0 {
 		t.Error("table moved while the help box was open")
 	}
 	h.key("q")
@@ -256,7 +276,7 @@ func TestHelpModal(t *testing.T) {
 
 	// With the box closed again, keys reach the table.
 	h.key("down")
-	if h.m.table.SelectedRowIndex() != 1 {
+	if h.tab().Table().SelectedRowIndex() != 1 {
 		t.Error("table should move again")
 	}
 
@@ -293,21 +313,21 @@ func ansiWidth(s string) int {
 func TestBarAdaptsToWidth(t *testing.T) {
 	h := start(t, fake.New(5000), 160, 40)
 	for width := 14; width <= 120; width += 7 {
-		l := h.m.barLayout(width)
-		if w := ansi.StringWidth(l.text); w > width {
+		l := h.tab().Footer(width)
+		if w := ansi.StringWidth(l.Text); w > width {
 			t.Errorf("width %d: bar is %d wide", width, w)
 		}
-		if l.helpX0 >= 0 {
-			plain := ansi.Strip(l.text)
-			cut := ansi.Cut(plain, l.helpX0, l.helpX1)
+		if l.HelpX0 >= 0 {
+			plain := ansi.Strip(l.Text)
+			cut := ansi.Cut(plain, l.HelpX0, l.HelpX1)
 			if cut != "?" && cut != "? help" {
 				t.Errorf("width %d: help button region holds %q", width, cut)
 			}
 		}
 	}
 	// Plenty of room: label and full help button.
-	l := h.m.barLayout(100)
-	if p := ansi.Strip(l.text); !strings.Contains(p, "rows 1–100 of 5,000") || !strings.HasSuffix(p, "? help") {
+	l := h.tab().Footer(100)
+	if p := ansi.Strip(l.Text); !strings.Contains(p, "rows 1–100 of 5,000") || !strings.HasSuffix(p, "? help") {
 		t.Errorf("wide bar: %q", p)
 	}
 }
@@ -332,7 +352,7 @@ func TestErrorsShowInTheBarAndKeepThePagerUsable(t *testing.T) {
 // ---- sorting -----------------------------------------------------------------
 
 // headerLine is the screen line carrying the column headers.
-func (h *harness) headerLine() string { return h.screen()[h.m.topY] }
+func (h *harness) headerLine() string { return h.screen()[h.geo().TableTop] }
 
 // arrowX is the screen x of the sort arrow in a column's header cell: the
 // first arrow glyph to the right of the column's name.
@@ -353,7 +373,7 @@ func (h *harness) arrowX(col string) int {
 
 func (h *harness) clickArrowWith(col string, button tea.MouseButton, mod tea.KeyMod) {
 	h.t.Helper()
-	h.deliver(tea.MouseClickMsg{X: h.arrowX(col), Y: h.m.topY, Button: button, Mod: mod})
+	h.deliver(tea.MouseClickMsg{X: h.arrowX(col), Y: h.geo().TableTop, Button: button, Mod: mod})
 	h.deliver(tea.MouseMotionMsg{X: 0, Y: 0}) // pointer leaves the table
 }
 
@@ -377,7 +397,7 @@ func (h *harness) order(words ...string) string {
 		w string
 	}
 	var hits []hit
-	for y, line := range h.screen()[h.m.topY+1:] {
+	for y, line := range h.screen()[h.geo().TableTop+1:] {
 		for _, w := range words {
 			if strings.Contains(line, " "+w+" ") || strings.Contains(line, " "+w) && strings.HasSuffix(strings.TrimSpace(line), w) {
 				hits = append(hits, hit{y, w})
@@ -481,7 +501,7 @@ func TestMultiColumnSortIsStable(t *testing.T) {
 // firstID is the id in the first body row (skipping the line number and cursor bar).
 func (h *harness) firstID() string {
 	h.t.Helper()
-	line := strings.ReplaceAll(h.screen()[h.m.topY+1], "▎", " ")
+	line := strings.ReplaceAll(h.benchLine(h.geo().TableTop+1), "▎", " ")
 	f := strings.Fields(line)
 	if len(f) < 2 {
 		h.t.Fatalf("no first row: %q", line)
@@ -505,7 +525,7 @@ func TestSortingAPaginatedSourceRestartsAtPageOne(t *testing.T) {
 	}
 	line := h.headerLine()
 	i := strings.Index(line, "name")
-	h.deliver(tea.MouseMotionMsg{X: ansi.StringWidth(line[:i]), Y: h.m.topY})
+	h.deliver(tea.MouseMotionMsg{X: ansi.StringWidth(line[:i]), Y: h.geo().TableTop})
 	if h.headerLine() != line {
 		t.Error("hovering an unsortable header must not change it")
 	}
@@ -521,8 +541,8 @@ func TestSortingAPaginatedSourceRestartsAtPageOne(t *testing.T) {
 	h.wantText("rows 201–300 of 1,000")
 	h.clickArrow("id", 0)
 	h.wantText("rows 1–100 of 1,000")
-	if h.m.table.SelectedRowIndex() != 0 || h.m.slice.RowBase() != 0 {
-		t.Errorf("a sort starts from the top: row %d base %d", h.m.table.SelectedRowIndex(), h.m.slice.RowBase())
+	if h.tab().Table().SelectedRowIndex() != 0 || h.tab().Slice().RowBase() != 0 {
+		t.Errorf("a sort starts from the top: row %d base %d", h.tab().Table().SelectedRowIndex(), h.tab().Slice().RowBase())
 	}
 	if h.firstID() != "1000" {
 		t.Errorf("descending: first id %s, want 1000", h.firstID())
@@ -547,7 +567,7 @@ func TestSortingAPaginatedSourceRestartsAtPageOne(t *testing.T) {
 	h.clickBar(" 10 ")
 	h.wantText("rows 901–1,000 of 1,000")
 	h.key("G")
-	lastLine := strings.ReplaceAll(h.screen()[h.m.topY+h.m.table.Height()-2], "▎", " ") // minus the cursor bar
+	lastLine := strings.ReplaceAll(h.benchLine(h.geo().TableTop+h.tab().Table().Height()-2), "▎", " ") // minus the cursor bar
 	if got := strings.Fields(lastLine)[1]; got != "1" {
 		t.Errorf("last row of the descending order has id %q, want 1", got)
 	}

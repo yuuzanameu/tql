@@ -333,3 +333,29 @@ func TestErrInOnlyReportsTheRangeInView(t *testing.T) {
 		t.Error("load-time errors apply everywhere")
 	}
 }
+
+func TestWindowsIgnoreEachOthersMessages(t *testing.T) {
+	// Two windows over different data; every message is delivered to both, as
+	// the program broadcasts them.
+	a, b := New(fake.New(1000)), New(fake.New(10))
+	cmds := []tea.Cmd{a.Init(), b.Init()}
+	for len(cmds) > 0 {
+		c := cmds[0]
+		cmds = cmds[1:]
+		if c == nil {
+			continue
+		}
+		switch m := c().(type) {
+		case tea.BatchMsg:
+			cmds = append(cmds, m...)
+		default:
+			cmds = append(cmds, a.Update(m), b.Update(m))
+		}
+	}
+	if n, _ := a.Len(); n != 1000 {
+		t.Errorf("window a has %d rows, want 1000", n)
+	}
+	if n, _ := b.Len(); n != 10 {
+		t.Errorf("window b has %d rows, want 10 (it took a's page?)", n)
+	}
+}

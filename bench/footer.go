@@ -1,4 +1,4 @@
-package main
+package bench
 
 import (
 	"fmt"
@@ -17,36 +17,36 @@ var (
 // minLabel is the least space worth giving the row label before dropping it.
 const minLabel = 6
 
-// barLayout is the bottom line: pager on the left, row label next to it and a
-// clickable "? help" on the right.
-type barLayout struct {
-	text           string
-	helpX0, helpX1 int // the help button, relative to the bar's left edge; -1 if absent
+// Footer is the bench's bottom line: pager on the left, row label next to it
+// and a clickable "? help" on the right.
+type Footer struct {
+	Text           string
+	HelpX0, HelpX1 int // the help button, relative to the footer's left edge; -1 if absent
 }
 
 // viewErr is the load error affecting the rows on the current page.
-func (m model) viewErr() error {
+func (t *Tab) viewErr() error {
 	lo, hi := 0, 1<<40 // everything, for continuously scrolled local sources
-	if m.slice != nil {
-		lo = m.pager.Start()
-		hi = lo + m.pager.PerPage
+	if t.slice != nil {
+		lo = t.pager.Start()
+		hi = lo + t.pager.PerPage
 	}
-	return m.win.ErrIn(lo, hi)
+	return t.win.ErrIn(lo, hi)
 }
 
 // label is the status text: the last error, or where we are in the data.
-func (m model) label() (text string, style lipgloss.Style) {
-	if err := m.viewErr(); err != nil {
+func (t *Tab) label() (text string, style lipgloss.Style) {
+	if err := t.viewErr(); err != nil {
 		return "error: " + err.Error() + "  (r: retry)", warn
 	}
-	n, exact := m.win.Len()
+	n, exact := t.win.Len()
 	approx := ""
 	if !exact {
 		approx = "~"
 	}
-	if m.slice != nil && m.pager.Visible() {
-		start := m.pager.Start()
-		count, _ := m.slice.Len()
+	if t.slice != nil && t.pager.Visible() {
+		start := t.pager.Start()
+		count, _ := t.slice.Len()
 		return fmt.Sprintf("rows %s–%s of %s%s", commas(start+1), commas(start+count), approx, commas(n)), dim
 	}
 	noun := "rows"
@@ -65,38 +65,52 @@ func helpButton(full bool) (string, int) {
 
 func spaces(n int) string { return strings.Repeat(" ", max(n, 0)) }
 
-// barLayout composes the bar for the given width, dropping the label and then
+// Footer composes the footer for the given width, dropping the label and then
 // the word "help" when there is not enough room.
-func (m model) barLayout(width int) barLayout {
+func (t *Tab) Footer(width int) Footer {
 	pagerStr, pw := "", 0
-	if m.slice != nil && m.pager.Visible() {
-		pagerStr, pw = m.pager.View(), m.pager.Width()
+	if t.slice != nil && t.pager.Visible() {
+		pagerStr, pw = t.pager.View(), t.pager.Width()
 	}
 	gap := 0
 	if pw > 0 {
 		gap = 2
 	}
-	text, style := m.label()
+	text, style := t.label()
+	return compose(pagerStr, pw, gap, text, style, width)
+}
 
+// emptyFooter is the footer when no tab is open: only the help button.
+func emptyFooter(width int) Footer {
+	return compose("", 0, 0, "", dim, width)
+}
+
+func compose(pagerStr string, pw, gap int, text string, style lipgloss.Style, width int) Footer {
 	for _, full := range []bool{true, false} {
 		hb, hw := helpButton(full)
 		space := width - pw - gap - hw - 1
-		if space < minLabel {
+		if space < minLabel && text != "" {
 			continue
 		}
-		lbl := style.Render(ansi.Truncate(text, space, "…"))
+		lbl := ""
+		if text != "" {
+			lbl = style.Render(ansi.Truncate(text, space, "…"))
+		}
 		used := pw + gap + ansi.StringWidth(ansi.Strip(lbl))
-		return barLayout{
-			text:   pagerStr + spaces(gap) + lbl + spaces(width-used-hw) + hb,
-			helpX0: width - hw, helpX1: width,
+		if hw+used > width {
+			continue
+		}
+		return Footer{
+			Text:   pagerStr + spaces(gap) + lbl + spaces(width-used-hw) + hb,
+			HelpX0: width - hw, HelpX1: width,
 		}
 	}
 	// No room for a label: pager and a bare "?" if they fit, else the pager alone.
 	hb, hw := helpButton(false)
 	if pw+hw+1 <= width {
-		return barLayout{text: pagerStr + spaces(width-pw-hw) + hb, helpX0: width - hw, helpX1: width}
+		return Footer{Text: pagerStr + spaces(width-pw-hw) + hb, HelpX0: width - hw, HelpX1: width}
 	}
-	return barLayout{text: ansi.Truncate(pagerStr, width, ""), helpX0: -1, helpX1: -1}
+	return Footer{Text: ansi.Truncate(pagerStr, width, ""), HelpX0: -1, HelpX1: -1}
 }
 
 // commas formats 1234567 as "1,234,567".
