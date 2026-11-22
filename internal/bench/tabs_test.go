@@ -305,3 +305,67 @@ func TestCloseAndDropConn(t *testing.T) {
 		t.Error("and Find follows")
 	}
 }
+
+func originTab(m Model, title, origin string, conn int) Model {
+	tab := NewTab(title, fake.New(5), 100)
+	tab.SetKey(Key{Conn: conn, Object: title})
+	tab.SetOrigin(origin)
+	m.AddTab(tab)
+	return m
+}
+
+func TestOnlyTabsThatShareANameGetTheirConnectionAdded(t *testing.T) {
+	m := New(nil)
+	m.SetRect(image.Rect(0, 0, 120, 12))
+	m = originTab(m, "books", "prod", 0)
+	m = originTab(m, "authors", "prod", 0)
+	bar := barLine(m)
+	if strings.Contains(bar, "·") || !strings.Contains(bar, "books") || !strings.Contains(bar, "authors") {
+		t.Errorf("no clash, no suffix: %q", bar)
+	}
+	m = originTab(m, "books", "staging", 1)
+	bar = barLine(m)
+	if !strings.Contains(bar, "books · prod") || !strings.Contains(bar, "books · staging") || strings.Contains(bar, "authors ·") {
+		t.Errorf("the clashing two say where they are from: %q", bar)
+	}
+	// Close the clash and the suffix goes away again.
+	m.CloseTab()
+	if strings.Contains(barLine(m), "·") {
+		t.Errorf("%q", barLine(m))
+	}
+}
+
+func TestTheObjectNameComesFirstWhenTabsAreNarrow(t *testing.T) {
+	m := New(nil)
+	m.SetRect(image.Rect(0, 0, 40, 12))
+	m = originTab(m, "brands", "horizon staging", 0)
+	m = originTab(m, "brands", "horizon production", 1)
+	if bar := barLine(m); strings.Count(bar, "brands") != 2 {
+		t.Errorf("both names survive truncation: %q", bar)
+	}
+}
+
+func TestHoveringATabShowsItsFullName(t *testing.T) {
+	m := New(nil)
+	m.SetRect(image.Rect(10, 2, 130, 14))
+	m = originTab(m, "brands", "horizon staging", 0)
+	m = originTab(m, "a.csv", "a.csv", 1)
+	if _, _, _, ok := m.TabTip(); ok {
+		t.Error("nothing hovered")
+	}
+	st := m.strip(m.rect.Dx())
+	x := m.rect.Min.X + st.slots[0].x + 2
+	m, _ = m.Update(tea.MouseMotionMsg{X: x, Y: m.rect.Min.Y})
+	text, tx, ty, ok := m.TabTip()
+	if !ok || text != "horizon staging : brands" || ty != m.rect.Min.Y+1 || tx != m.rect.Min.X+st.slots[0].x {
+		t.Errorf("%q %d,%d %v", text, tx, ty, ok)
+	}
+	m, _ = m.Update(tea.MouseMotionMsg{X: m.rect.Min.X + st.slots[1].x + 2, Y: m.rect.Min.Y})
+	if text, _, _, _ := m.TabTip(); text != "a.csv" {
+		t.Errorf("a file's tip is just its name: %q", text)
+	}
+	m, _ = m.Update(tea.MouseMotionMsg{X: x, Y: m.rect.Min.Y + 3})
+	if _, _, _, ok := m.TabTip(); ok {
+		t.Error("moving off the tab bar hides it")
+	}
+}

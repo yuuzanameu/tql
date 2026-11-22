@@ -405,6 +405,7 @@ func (m *Model) show(msg openedMsg) tea.Cmd {
 	}
 	tab := bench.NewTab(connection.Title(m.conns[msg.conn], msg.obj), msg.src, m.pageSize)
 	tab.SetKeymap(m.keys)
+	tab.SetOrigin(m.conns[msg.conn].Name())
 	tab.SetKey(key)
 	m.bench.AddTab(tab)
 	m.syncMarks()
@@ -865,6 +866,9 @@ func (m Model) formY() int { _, h := m.form.Size(); return max((m.h-h)/2, 0) }
 // withTooltip labels the hovered rail item, or the toggle, with a small box
 // beside it.
 func (m Model) withTooltip(base string) string {
+	if text, x, y, ok := m.bench.TabTip(); ok {
+		return overlay(base, m.w, m.h, tooltips.Render(" "+text+" "), x, y)
+	}
 	switch item, ok := m.rail.Hover(); {
 	case m.rail.HoverToggle():
 		label := tooltips.Render(" " + rail.ToggleLabel(m.shell.Visible()) + " ")

@@ -50,29 +50,67 @@ type strip struct {
 }
 
 // natural is a tab's width with room for its whole title, up to the maximum.
-func natural(t *Tab) int { return min(ansi.StringWidth(t.title)+5, tabMaxW) }
+func natural(label string) int { return min(ansi.StringWidth(label)+5, tabMaxW) }
+
+// labels are the tab titles as shown. A title that two or more tabs share gets the
+// name of the connection it came from after it ("books · prod"), so the object's own
+// name stays at the front where truncation reaches last. Nothing is added otherwise.
+func (m Model) labels() []string {
+	count := map[string]int{}
+	for _, t := range m.tabs {
+		count[t.title]++
+	}
+	out := make([]string, len(m.tabs))
+	for i, t := range m.tabs {
+		out[i] = t.title
+		if count[t.title] > 1 && t.origin != "" {
+			out[i] = t.title + " · " + t.origin
+		}
+	}
+	return out
+}
+
+// TabTip is the full name of the tab under the pointer, for a tooltip, and where its
+// box goes (the cell below the tab's left edge). ok is false when no tab is hovered.
+func (m Model) TabTip() (text string, x, y int, ok bool) {
+	if m.hoverTab < 0 || m.hoverTab >= len(m.tabs) {
+		return "", 0, 0, false
+	}
+	t := m.tabs[m.hoverTab]
+	text = t.title
+	if t.origin != "" && t.origin != t.title {
+		text = t.origin + " : " + t.title
+	}
+	for _, s := range m.strip(m.rect.Dx()).slots {
+		if s.idx == m.hoverTab {
+			return text, m.rect.Min.X + s.x, m.rect.Min.Y + 1, true
+		}
+	}
+	return "", 0, 0, false
+}
 
 // strip lays the tab line out for a bench w cells wide, starting from m.scroll.
 func (m Model) strip(w int) strip {
 	n := len(m.tabs)
+	labels := m.labels()
 	avail := w - 1 // one cell of bar before the first tab
 	if n == 0 || avail <= 0 {
 		return strip{}
 	}
 	if n == 1 { // a lone tab is cut to the room there is; there is nothing to scroll to
-		return strip{slots: []slot{{0, 1, min(natural(m.tabs[0]), avail)}}}
+		return strip{slots: []slot{{0, 1, min(natural(labels[0]), avail)}}}
 	}
 	// Everything fits at some cap between the maximum and the minimum?
 	for cap := tabMaxW; cap >= tabMinW; cap-- {
 		sum := 0
-		for _, t := range m.tabs {
-			sum += min(natural(t), cap)
+		for i := range m.tabs {
+			sum += min(natural(labels[i]), cap)
 		}
 		if sum <= avail {
 			st := strip{}
 			x := 1
-			for i, t := range m.tabs {
-				sw := min(natural(t), cap)
+			for i := range m.tabs {
+				sw := min(natural(labels[i]), cap)
 				st.slots = append(st.slots, slot{i, x, sw})
 				x += sw
 			}
@@ -85,8 +123,8 @@ func (m Model) strip(w int) strip {
 		inner = max(avail, 1)
 	}
 	widths := make([]int, n)
-	for i, t := range m.tabs {
-		widths[i] = min(natural(t), tabMinW)
+	for i := range m.tabs {
+		widths[i] = min(natural(labels[i]), tabMinW)
 	}
 	// The furthest the strip may scroll: the first tab from which the rest fit.
 	maxOff, sum := n-1, 0
@@ -285,7 +323,7 @@ func (m *Model) CloseAt(i int) {
 	}
 	m.tabs[i].Close()
 	m.tabs = append(m.tabs[:i:i], m.tabs[i+1:]...)
-	m.hoverClose = -1
+	m.hoverClose, m.hoverTab = -1, -1
 	switch {
 	case len(m.tabs) == 0:
 		m.active = -1
@@ -383,7 +421,7 @@ func (m Model) renderTab(s slot) string {
 			fg = tabFocusedFG
 		}
 	}
-	title := m.tabs[s.idx].title
+	title := m.labels()[s.idx]
 	if s.closeX() < 0 {
 		label := ansi.Truncate(title, max(s.w-2, 0), "…")
 		return style.Foreground(fg).Render(padTo(" "+label, s.w))

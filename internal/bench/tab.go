@@ -34,7 +34,8 @@ const (
 // continuously and have neither slice nor pager.
 type Tab struct {
 	title  string
-	key    Key // which object this tab shows, once the shell says so
+	origin string // the connection the object came from (shown only to tell same-named tabs apart)
+	key    Key    // which object this tab shows, once the shell says so
 	hasKey bool
 	win    *window.Window
 	table  table.Model
@@ -77,6 +78,9 @@ type Key struct {
 	Conn   int
 	Object string
 }
+
+// SetOrigin names the connection the tab's object came from.
+func (t *Tab) SetOrigin(name string) { t.origin = name }
 
 // SetKey records which object the tab shows.
 func (t *Tab) SetKey(k Key) { t.key, t.hasKey = k, true }

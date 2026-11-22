@@ -682,3 +682,16 @@ func TestNoServerIsContactedUntilTheUserOpensIt(t *testing.T) {
 	}
 	h.wantSidebar("books")
 }
+
+func TestSameNamedCollectionsFromTwoServersAreToldApartAndHoverShowsTheOrigin(t *testing.T) {
+	h := multi(t, 140, 30, server(t, "prod", "books"), server(t, "staging", "books"))
+	h.clickTreeRow(1) // prod: books
+	h.clickTreeRow(3) // staging: books
+	if n := len(h.m.Bench().Tabs()); n != 2 {
+		t.Fatalf("%d tabs", n)
+	}
+	h.wantText("books · prod")
+	h.wantText("books · staging")
+	h.deliver(tea.MouseMotionMsg{X: h.m.Bench().Geometry().TableX + 4, Y: h.m.Bench().Geometry().TabBarY})
+	h.wantText("prod : books")
+}

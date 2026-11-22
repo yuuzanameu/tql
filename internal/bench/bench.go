@@ -39,11 +39,12 @@ type Model struct {
 	rect       image.Rectangle
 	focused    bool
 	hoverClose int // the tab whose close button the pointer is over, or -1
+	hoverTab   int // the tab the pointer is over, or -1
 }
 
 // New returns a bench showing tab (nil for the empty state).
 func New(tab *Tab) Model {
-	m := Model{active: -1, hoverClose: -1}
+	m := Model{active: -1, hoverClose: -1, hoverTab: -1}
 	if tab != nil {
 		m.tabs, m.active = []*Tab{tab}, 0
 	}
@@ -168,6 +169,10 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	switch ev := msg.(type) {
 	case tea.MouseMotionMsg:
 		m.hoverClose = m.closeAt(ev.X, ev.Y)
+		m.hoverTab = -1
+		if i, onClose, ok := m.tabAt(ev.X, ev.Y); ok && !onClose { // over the ×, only it lights up
+			m.hoverTab = i
+		}
 	case tea.MouseClickMsg:
 		if m.clickTabBar(ev) {
 			return m, nil
