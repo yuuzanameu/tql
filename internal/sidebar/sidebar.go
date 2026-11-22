@@ -21,6 +21,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"tql/internal/connection"
+	"tql/internal/keymap"
 	"tql/internal/theme"
 )
 
@@ -111,6 +112,8 @@ type Model struct {
 
 	mounted map[Mount]bool // every object that has a tab, the active one included
 
+	keys keymap.Map // what each key does
+
 	mouseX, mouseY int
 	hasMouse       bool
 	dragging       bool
@@ -119,7 +122,7 @@ type Model struct {
 
 // New returns a sidebar listing the connections, all expanded and loading.
 func New(conns []connection.Connection) Model {
-	m := Model{hover: -1}
+	m := Model{hover: -1, keys: keymap.Default()}
 	for _, c := range conns {
 		m.entries = append(m.entries, newEntry(c))
 	}
@@ -129,6 +132,9 @@ func New(conns []connection.Connection) Model {
 func newEntry(c connection.Connection) *entry {
 	return &entry{uid: int(nextUID.Add(1)), conn: c, oneOff: connection.OneOff(c), state: loading, expanded: true}
 }
+
+// SetKeymap changes what the sidebar's keys do.
+func (m *Model) SetKeymap(km keymap.Map) { m.keys = km }
 
 // UID is the identity of entry i (0 when there is none), so the shell can tell
 // whether an answer is for the connection that is there now.
@@ -531,22 +537,23 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	}
 	rows := m.rows()
 	move := func(to int) { m.cursor = to; m.reveal() }
-	switch msg.String() {
-	case "down", "j":
+	is := func(id string) bool { return m.keys.Is(id, msg) }
+	switch {
+	case is(keymap.SidebarDown):
 		move(m.cursor + 1)
-	case "up", "k":
+	case is(keymap.SidebarUp):
 		move(m.cursor - 1)
-	case "g", "home":
+	case is(keymap.SidebarTop):
 		move(0)
-	case "G", "end":
+	case is(keymap.SidebarBottom):
 		move(len(rows) - 1)
-	case "pgdown":
+	case is(keymap.SidebarPageDown):
 		move(m.cursor + max(m.treeH()-1, 1))
-	case "pgup":
+	case is(keymap.SidebarPageUp):
 		move(m.cursor - max(m.treeH()-1, 1))
-	case "enter", "space", " ":
+	case is(keymap.SidebarOpen):
 		return m.activate(m.cursor)
-	case "right", "l":
+	case is(keymap.SidebarExpand):
 		if m.cursor < len(rows) {
 			switch r := rows[m.cursor]; r.kind {
 			case rowConn:
@@ -558,7 +565,7 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 				return m.activate(m.cursor)
 			}
 		}
-	case "left", "h":
+	case is(keymap.SidebarCollapse):
 		if m.cursor < len(rows) {
 			r := rows[m.cursor]
 			if r.kind == rowConn {
@@ -574,16 +581,16 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 				}
 			}
 		}
-	case "r": // retry a failed connection
+	case is(keymap.SidebarRetry): // retry a failed connection
 		if m.cursor < len(rows) {
 			if r := rows[m.cursor]; m.entries[r.conn].state == failed {
 				m.entries[r.conn].state = loading
 				return m, m.list(r.conn)
 			}
 		}
-	case "/":
+	case is(keymap.SidebarFilter):
 		m.editing = true
-	case "esc":
+	case msg.String() == "esc":
 		if m.filter != "" {
 			m.filter = ""
 			m.clamp()

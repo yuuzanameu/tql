@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"tql/internal/connection"
+	"tql/internal/keymap"
 )
 
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
@@ -129,5 +130,97 @@ func TestDefaultPathFollowsXDG(t *testing.T) {
 	t.Setenv("HOME", "/home/someone")
 	if got := DefaultPath(); got != "/home/someone/.config/tql/config.toml" {
 		t.Errorf("%s", got)
+	}
+}
+
+func TestKeySettingsAreReadFromTheFile(t *testing.T) {
+	cfg, err := Parse(`
+[keys.table]
+page_next = "."
+page_prev = ","
+up = ["up", "w"]
+retry = []
+
+[keys.shell]
+toggle_sidebar = "ctrl+t"
+next_tab = "alt+n alt+m"
+
+[keys.viewer]
+search = ["f", "/"]
+
+[[connection]]
+kind = "typesense"
+host = "h"
+api_key = "k"
+`, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	km, err := cfg.Keymap()
+	if err != nil {
+		t.Fatal(err)
+	}
+	has := func(id string, keys ...string) bool {
+		got := km.Keys(id)
+		if len(got) != len(keys) {
+			return false
+		}
+		for i := range got {
+			if got[i] != keys[i] {
+				return false
+			}
+		}
+		return true
+	}
+	if !has(keymap.TablePageNext, ".") || !has(keymap.TablePagePrev, ",") || !has(keymap.TableUp, "up", "w") || !has(keymap.TableRetry) {
+		t.Errorf("table keys: %v %v %v %v", km.Keys(keymap.TablePageNext), km.Keys(keymap.TablePagePrev), km.Keys(keymap.TableUp), km.Keys(keymap.TableRetry))
+	}
+	if !has(keymap.ToggleSidebar, "ctrl+t") || !has(keymap.NextTab, "alt+n alt+m") || !has(keymap.ViewerSearch, "f", "/") {
+		t.Error("shell and viewer keys")
+	}
+	if !has(keymap.TableDown, "down", "j") || !has(keymap.Quit, "q") {
+		t.Error("everything not mentioned keeps its default")
+	}
+	if len(cfg.Entries) != 1 {
+		t.Error("the connections next to the keys are still read")
+	}
+}
+
+func TestNoKeySettingsMeansTheDefaults(t *testing.T) {
+	cfg, err := Parse("", env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	km, err := cfg.Keymap()
+	if err != nil || km.Display(keymap.TablePageNext) != "n" {
+		t.Errorf("%v %v", km.Display(keymap.TablePageNext), err)
+	}
+}
+
+func TestKeyMistakesAreReportedWithTheFile(t *testing.T) {
+	cases := []struct{ name, text, want string }{
+		{"unknown action", "[keys.table]\npage_nxt = 'n'", `keys.table: unknown action "page_nxt" (did you mean page_next?)`},
+		{"unknown section", "[keys.tabel]\nup = 'k'", "keys.tabel: unknown section (did you mean table?)"},
+		{"bad key", "[keys.table]\nup = 'ctlr+k'", `keys.table.up: "ctlr" is not a modifier`},
+		{"esc", "[keys.viewer]\nfold = 'esc'", "esc cannot be rebound"},
+		{"conflict", "[keys.table]\npage_next = 'k'", "k is bound to both table.up and table.page_next"},
+		{"shell hides", "[keys.table]\nup = 'ctrl+b'", "shell keys work everywhere"},
+		{"a number", "[keys.table]\nup = 5", "string or a list of strings"},
+		{"keys at the top", "keys = 'k'", "keys must be tables"},
+		{"a context that is not a table", "[keys]\ntable = 'k'", "keys.table must be a table of actions"},
+	}
+	for _, c := range cases {
+		_, err := Parse(c.text, env(nil))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want it to say %q", c.name, err, c.want)
+		}
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "c.toml")
+	if err := os.WriteFile(path, []byte("[keys.table]\nup = 'ctlr+k'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path, true); err == nil || !strings.HasPrefix(err.Error(), path+": keys.table.up") {
+		t.Errorf("Load says which file: %v", err)
 	}
 }

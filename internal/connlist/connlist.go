@@ -11,6 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"tql/internal/keymap"
 	"tql/internal/theme"
 )
 
@@ -51,10 +52,15 @@ type Model struct {
 	cursor   int // the keyboard's row
 	hover    int // the row under the pointer, or -1
 	hoverAdd bool
+
+	keys keymap.Map // what each key does
 }
 
 // New returns an empty list.
-func New() Model { return Model{hover: -1} }
+func New() Model { return Model{hover: -1, keys: keymap.Default()} }
+
+// SetKeymap changes what the list's keys do.
+func (m *Model) SetKeymap(km keymap.Map) { m.keys = km }
 
 // SetItems replaces the list.
 func (m *Model) SetItems(items []Item) {
@@ -135,16 +141,16 @@ func (m *Model) point(x, y int) {
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	switch ev := msg.(type) {
 	case tea.KeyPressMsg:
-		switch ev.String() {
-		case "down", "j":
+		switch {
+		case m.keys.Is(keymap.ConnectionsDown, ev):
 			m.move(m.cursor + 1)
-		case "up", "k":
+		case m.keys.Is(keymap.ConnectionsUp, ev):
 			m.move(m.cursor - 1)
-		case "g", "home":
+		case m.keys.Is(keymap.ConnectionsTop, ev):
 			m.move(0)
-		case "G", "end":
+		case m.keys.Is(keymap.ConnectionsBottom, ev):
 			m.move(len(m.items) - 1)
-		case "enter", "space", " ":
+		case m.keys.Is(keymap.ConnectionsEdit, ev):
 			if m.cursor < len(m.items) {
 				idx := m.items[m.cursor].Index
 				return m, func() tea.Msg { return EditMsg{Index: idx} }

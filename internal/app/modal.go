@@ -6,6 +6,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"tql/internal/bench"
+	"tql/internal/keymap"
 	"tql/internal/table"
 	"tql/internal/theme"
 )
@@ -13,25 +14,26 @@ import (
 // helpGroups is everything the box lists: the bench's keys and gestures first,
 // then the shell's own.
 func (m Model) helpGroups() [][]key.Binding {
+	k := m.keys
 	groups := m.bench.HelpGroups()
 	groups = append(groups, []key.Binding{
 		bench.Hint("click a name", "open it, or expand"),
-		bench.Hint("/", "filter the tree"),
-		bench.Hint("↑↓ ←→ enter", "move in the tree"),
-		bench.Hint("Connections: +", "add; click or enter to edit"),
+		bench.Hint(k.Short(keymap.SidebarFilter), "filter the tree"),
+		bench.Hint(k.Short(keymap.SidebarUp)+" "+k.Short(keymap.SidebarDown)+" "+k.Short(keymap.SidebarCollapse)+" "+k.Short(keymap.SidebarExpand)+" "+k.Short(keymap.SidebarOpen), "move in the tree"),
+		bench.Hint("Connections: +", "add; click or "+k.Short(keymap.ConnectionsEdit)+" to edit"),
 	})
 	groups = append(groups, []key.Binding{
-		bench.Hint("alt+←  alt+→", "hop: sidebar, table, viewer"),
-		bench.Hint("]b  [b", "next / previous tab"),
-		bench.Hint("ctrl+w", "close tab"),
-		bench.Hint("ctrl+b  ctrl+\\", "collapse sidebar"),
-		bench.Hint("ctrl+n", "new connection"),
+		bench.Hint(k.Short(keymap.FocusSidebar)+"  "+k.Short(keymap.FocusBench), "hop: sidebar, table, viewer"),
+		bench.Hint(k.Short(keymap.NextTab)+"  "+k.Short(keymap.PrevTab), "next / previous tab"),
+		bench.Hint(k.Short(keymap.CloseTab), "close tab"),
+		bench.Hint(k.Display(keymap.ToggleSidebar), "collapse sidebar"),
+		bench.Hint(k.Short(keymap.NewConnection), "new connection"),
 	})
 	return append(groups, []key.Binding{
-		bench.Hint("?", "this help"),
+		bench.Hint(k.Short(keymap.Help), "this help"),
 		bench.Hint("rail", "switch sidebar, collapse"),
 		bench.Hint("drag divider", "resize sidebar"),
-		bench.Hint("q", "quit"),
+		bench.Hint(k.Short(keymap.Quit), "quit"),
 	})
 }
 

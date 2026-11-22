@@ -19,6 +19,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"tql/internal/jsontree"
+	"tql/internal/keymap"
 	"tql/internal/textedit"
 	"tql/internal/theme"
 )
@@ -102,11 +103,18 @@ type Model struct {
 	matches   []int  // the lines that match it, in document order
 	origin    int    // where the cursor was when / was pressed
 
-	yankPending bool // y was pressed: waiting for what to copy
+	yankPending bool // the copy key was pressed: waiting for what to copy
+
+	keys keymap.Map // what each key does
 }
 
 // New returns an empty viewer.
-func New() Model { return Model{hover: -1, message: "no row", lay: &layoutCache{}} }
+func New() Model {
+	return Model{hover: -1, message: "no row", lay: &layoutCache{}, keys: keymap.Default()}
+}
+
+// SetKeymap changes what the viewer's keys do.
+func (m *Model) SetKeymap(km keymap.Map) { m.keys = km }
 
 // SetRect places the viewer on screen.
 func (m *Model) SetRect(r image.Rectangle) {
@@ -358,49 +366,50 @@ func (m Model) key(ev tea.KeyPressMsg) (Model, tea.Cmd) {
 	t := m.tree
 	p := m.pos()
 	n := t.Node(m.cur)
-	switch ev.String() {
-	case "esc":
+	is := func(id string) bool { return m.keys.Is(id, ev) }
+	switch {
+	case ev.String() == "esc":
 		if m.query != "" { // the first esc takes the search away; the next leaves
 			m.query, m.matches = "", nil
 			m.clamp()
 			return m, nil
 		}
 		return m, blur
-	case "/":
+	case is(keymap.ViewerSearch):
 		m.searching, m.origin = true, m.cur
-		m.in.Set("") // a new search starts empty, as in vim; n and N reuse the last one
+		m.in.Set("") // a new search starts empty, as in vim; the next-match keys reuse the last one
 		m.clamp()
-	case "n":
+	case is(keymap.ViewerNextMatch):
 		m.stepMatch(1)
-	case "N":
+	case is(keymap.ViewerPrevMatch):
 		m.stepMatch(-1)
-	case "y":
+	case is(keymap.ViewerYank):
 		m.yankPending = true
 		m.clamp()
-	case "down", "j":
+	case is(keymap.ViewerDown):
 		if q := t.NextStop(p); q >= 0 {
 			m.move(q)
 		}
-	case "up", "k":
+	case is(keymap.ViewerUp):
 		if q := t.PrevStop(p); q >= 0 {
 			m.move(q)
 		}
-	case "g", "home":
+	case is(keymap.ViewerTop):
 		m.move(0)
-	case "G", "end":
+	case is(keymap.ViewerBottom):
 		m.move(t.Visible() - 1) // the root's closing bracket
-	case "pgdown", "ctrl+d":
+	case is(keymap.ViewerPageDown):
 		m.stepBy(max(m.bodyH()/2, 1))
-	case "pgup", "ctrl+u":
+	case is(keymap.ViewerPageUp):
 		m.stepBy(-max(m.bodyH()/2, 1))
-	case "right", "l", "enter":
+	case is(keymap.ViewerUnfold):
 		// Unfolds the line under the cursor (fx does the same: it never steps in).
 		// A closing bracket belongs to an open container: nothing to unfold.
 		if t.Expand(m.cur) {
 			m.snap()
 			m.reveal()
 		}
-	case "left", "h", "backspace":
+	case is(keymap.ViewerFold):
 		// Folds an open container, from its opening line or from its closing
 		// bracket; anywhere else it climbs to the enclosing one, so pressing it
 		// repeatedly walks up and out.
@@ -417,13 +426,13 @@ func (m Model) key(ev tea.KeyPressMsg) (Model, tea.Cmd) {
 			m.cur = int(n.Parent)
 			m.reveal()
 		}
-	case "shift+right", "L":
+	case is(keymap.ViewerUnfoldAll):
 		if c := t.Container(m.cur); c >= 0 {
 			t.ExpandAll(c)
 			m.snap()
 			m.reveal()
 		}
-	case "shift+left", "H":
+	case is(keymap.ViewerFoldAll):
 		if c := t.Container(m.cur); c >= 0 {
 			t.CollapseInside(c)
 			m.snap()
@@ -450,14 +459,14 @@ func (m Model) finishYank(ev tea.KeyPressMsg) (Model, tea.Cmd) {
 	}
 	t, i := m.tree, m.cur
 	var text, what string
-	switch ev.String() {
-	case "y", "v":
+	switch {
+	case m.keys.Is(keymap.ViewerYankValue, ev):
 		text, what = t.Value(i), "value"
-	case "p":
+	case m.keys.Is(keymap.ViewerYankPath, ev):
 		text, what = t.PathText(i), "path"
-	case "k":
+	case m.keys.Is(keymap.ViewerYankKey, ev):
 		text, what = t.KeyText(i), "key"
-	case "b":
+	case m.keys.Is(keymap.ViewerYankBoth, ev):
 		text, what = t.KeyText(i)+": "+t.Value(i), "key and value"
 	default:
 		return m, nil
@@ -897,11 +906,13 @@ func (m Model) statusLine(w int) string {
 	var text string
 	switch {
 	case m.yankPending:
-		text = " copy:  y value   p path   k key   b key and value"
+		text = " copy:  " + m.keys.Short(keymap.ViewerYankValue) + " value   " + m.keys.Short(keymap.ViewerYankPath) + " path   " +
+			m.keys.Short(keymap.ViewerYankKey) + " key   " + m.keys.Short(keymap.ViewerYankBoth) + " key and value"
 	case m.searching:
 		text = " / " + m.in.Render() + m.counter()
 	default:
-		text = " /" + m.query + m.counter() + "   n next  N previous  esc clears"
+		text = " /" + m.query + m.counter() + "   " + m.keys.Short(keymap.ViewerNextMatch) + " next  " +
+			m.keys.Short(keymap.ViewerPrevMatch) + " previous  esc clears"
 	}
 	text = ansi.Truncate(text, w, "…")
 	st := key

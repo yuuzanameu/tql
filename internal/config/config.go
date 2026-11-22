@@ -4,6 +4,10 @@
 //
 //	# $XDG_CONFIG_HOME/tql/config.toml  (or ~/.config/tql/config.toml)
 //
+//	[keys.table]                        # optional: change what keys do (tql -print-keys
+//	page_next = "n"                     # lists every action and its keys)
+//	retry = []                          # an empty list unbinds an action
+//
 //	[[connection]]
 //	name = "prod"                       # what the sidebar shows (default host:port)
 //	kind = "typesense"
@@ -30,6 +34,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"tql/internal/connection"
+	"tql/internal/keymap"
 )
 
 // Connection is one [[connection]] table.
@@ -48,6 +53,41 @@ type Connection struct {
 // Config is the whole file.
 type Config struct {
 	Entries []Connection `toml:"connection"`
+
+	// Keys are the [keys.*] tables: for each context, action name to the key or keys.
+	// Read loosely and checked in Keymap, since the toml package ignores a value of
+	// the wrong kind where a table is expected.
+	Keys any `toml:"keys"`
+}
+
+// Keymap is the key map the file asks for: the defaults with its [keys.*] settings
+// applied, or the first mistake in them.
+func (c Config) Keymap() (keymap.Map, error) {
+	o, err := overrides(c.Keys)
+	if err != nil {
+		return keymap.Map{}, err
+	}
+	return keymap.Default().With(o)
+}
+
+// overrides turns the loosely read [keys] value into the tables it must be.
+func overrides(raw any) (keymap.Overrides, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	top, ok := raw.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("keys must be tables such as [keys.table], not a %T", raw)
+	}
+	out := keymap.Overrides{}
+	for ctx, v := range top {
+		inner, ok := v.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("keys.%s must be a table of actions (up = [\"up\", \"k\"]), not a %T", ctx, v)
+		}
+		out[ctx] = inner
+	}
+	return out, nil
 }
 
 // DefaultPath is where the file is looked for: $XDG_CONFIG_HOME/tql/config.toml,
@@ -100,8 +140,14 @@ func Parse(text string, getenv func(string) string) (Config, error) {
 	}
 	// A misspelt setting must not be silently ignored: api_kye would leave a
 	// connection with no key and a confusing 401 later.
-	if un := md.Undecoded(); len(un) > 0 {
-		return Config{}, fmt.Errorf("unknown setting %s", un[0])
+	for _, key := range md.Undecoded() {
+		if key[0] == "keys" {
+			continue // [keys.*] is read loosely above and checked by Keymap
+		}
+		return Config{}, fmt.Errorf("unknown setting %s", key)
+	}
+	if _, err := cfg.Keymap(); err != nil {
+		return Config{}, err
 	}
 	seen := map[string]bool{}
 	for i := range cfg.Entries {
@@ -159,7 +205,7 @@ func (c *Connection) check(getenv func(string) string) error {
 func (c *Connection) settings(key string) connection.TypesenseSettings {
 	return connection.TypesenseSettings{
 		Name: c.Name, Host: c.Host, Port: c.Port, Protocol: strings.ToLower(strings.TrimSpace(c.Protocol)),
-		Path: c.Path, APIKey: key, Collections: c.Collections,
+		Path: c.Path, APIKey: key, APIKeyEnv: c.APIKeyEnv, Collections: c.Collections,
 	}
 }
 

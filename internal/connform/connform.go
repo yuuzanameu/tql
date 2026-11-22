@@ -8,6 +8,7 @@ import (
 	"errors"
 	"image"
 	"io/fs"
+	"os"
 	"strconv"
 	"strings"
 
@@ -120,6 +121,9 @@ type Model struct {
 	format                      int // index into formats
 	protocol                    int // index into protocols
 
+	keyEnv string // the environment variable an edited connection takes its key from, if any
+	note   string // where a saved connection is kept, shown under the fields ("" = this session only)
+
 	err    string
 	origin image.Point // the box's top-left corner on screen
 	hover  target
@@ -148,7 +152,11 @@ func NewEdit(i int, c connection.Connection) Model {
 				m.protocol = i
 			}
 		}
-		m.key.Set(s.APIKey)
+		if s.APIKeyEnv != "" {
+			m.keyEnv = s.APIKeyEnv // the secret stays out of the form, and out of the file
+		} else {
+			m.key.Set(s.APIKey)
+		}
 		return m
 	case connection.Editable:
 		path, format := e.Settings()
@@ -168,6 +176,13 @@ func NewEdit(i int, c connection.Connection) Model {
 func newModel(index int) Model {
 	return Model{index: index, kind: kindFile, focus: rPath, width: maxBoxW}
 }
+
+// SetNote says where a saved (Typesense) connection is kept, for the line under the
+// fields; empty means it lasts for this session only.
+func (m *Model) SetNote(where string) { m.note = where }
+
+// WithError returns the form showing a problem, for the shell to report one it found.
+func (m Model) WithError(msg string) Model { m.err = msg; return m }
 
 // Adding reports whether the form is for a new connection.
 func (m Model) Adding() bool { return m.index < 0 }
@@ -247,6 +262,14 @@ func rowPlaceholder(id rowID) string {
 		return "a read-only API key"
 	}
 	return ""
+}
+
+// placeholder is the hint shown in an empty field.
+func (m Model) placeholder(id rowID) string {
+	if id == rKey && m.keyEnv != "" {
+		return "from $" + m.keyEnv + " (type to replace it)"
+	}
+	return rowPlaceholder(id)
 }
 
 func (m *Model) input(id rowID) *textedit.Input {
@@ -375,9 +398,9 @@ func (m Model) rowLine(id rowID, cw int) line {
 	case id == rKey && in.Value() != "":
 		body = valueSty.Render(in.RenderMasked(focused))
 	case in.Value() == "" && !focused:
-		body = hintSty.Render(rowPlaceholder(id))
+		body = hintSty.Render(m.placeholder(id))
 	case in.Value() == "":
-		body = valueSty.Render("▏") + hintSty.Render(rowPlaceholder(id))
+		body = valueSty.Render("▏") + hintSty.Render(m.placeholder(id))
 	case focused:
 		body = valueSty.Render(in.Render())
 	default:
@@ -422,6 +445,10 @@ func (m Model) body() []line {
 		ls = append(ls, line{text: errSty.Render(ansi.Truncate(m.err, cw, "…"))})
 	case m.readOnly:
 		ls = append(ls, line{})
+	case m.kind == kindTypesense && m.note != "":
+		ls = append(ls, line{text: hintSty.Render(ansi.Truncate("enter saves to "+m.note, cw, "…"))})
+	case m.kind == kindTypesense:
+		ls = append(ls, line{text: hintSty.Render("enter adds it for this session only")})
 	default:
 		ls = append(ls, line{text: hintSty.Render("tab moves, enter saves, esc keeps it for later")})
 	}
@@ -474,6 +501,9 @@ func (m Model) View() string {
 
 // ---- behaviour ----------------------------------------------------------------------
 
+// getenv resolves an api_key_env (a variable so that tests can supply one).
+var getenv = os.Getenv
+
 // build validates the fields and makes the connection.
 func (m Model) build() (connection.Connection, string) {
 	if m.kind == kindTypesense {
@@ -505,13 +535,19 @@ func (m Model) buildTypesense() (connection.Connection, string) {
 		}
 		port = n
 	}
-	key := strings.TrimSpace(m.key.Value())
+	key, keyEnv := strings.TrimSpace(m.key.Value()), ""
+	if key == "" && m.keyEnv != "" { // keep taking it from the environment
+		if key = getenv(m.keyEnv); key == "" {
+			return nil, "$" + m.keyEnv + " is not set: type a key, or set it and try again"
+		}
+		keyEnv = m.keyEnv
+	}
 	if key == "" {
 		return nil, "enter an API key (a read-only one is enough)"
 	}
 	return connection.Typesense(connection.TypesenseSettings{
 		Name: strings.TrimSpace(m.name.Value()), Host: host, Port: port,
-		Protocol: protocols[m.protocol].value, APIKey: key,
+		Protocol: protocols[m.protocol].value, APIKey: key, APIKeyEnv: keyEnv,
 	}), ""
 }
 

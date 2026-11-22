@@ -4,8 +4,8 @@ package app
 
 import (
 	"context"
+	"os"
 
-	"charm.land/bubbles/v2/key"
 	"strings"
 	"time"
 
@@ -16,6 +16,7 @@ import (
 	"tql/internal/connection"
 	"tql/internal/connform"
 	"tql/internal/connlist"
+	"tql/internal/keymap"
 	"tql/internal/layout"
 	"tql/internal/rail"
 	"tql/internal/sidebar"
@@ -46,21 +47,23 @@ var (
 
 // Model is the whole application.
 type Model struct {
-	shell    layout.Shell
-	rail     rail.Model
-	tree     sidebar.Model // the Tables view of the sidebar
-	bench    bench.Model
-	list     connlist.Model // the Connections view of the sidebar
-	form     connform.Model // the add/edit pop-up, while formOpen
-	draft    connform.Model // the add form as it was left, kept for the session
-	hasDraft bool
-	formOpen bool
-	focus    Focus
-	pending  string // the first key of a two-key chord (see Keys), waiting for the second
-	keys     Keys
-	lastTabs int  // how many tabs there were at the last sync: closing the last one moves the focus
-	modal    bool // the keys & mouse help box is open
-	w, h     int
+	shell     layout.Shell
+	rail      rail.Model
+	tree      sidebar.Model // the Tables view of the sidebar
+	bench     bench.Model
+	list      connlist.Model // the Connections view of the sidebar
+	form      connform.Model // the add/edit pop-up, while formOpen
+	draft     connform.Model // the add form as it was left, kept for the session
+	hasDraft  bool
+	formOpen  bool
+	focus     Focus
+	pending   string     // the first key of a two-key chord (next_tab, prev_tab), waiting for the second
+	keys      keymap.Map // what each key does
+	store     ConnectionStore
+	storeNote string // where saved connections are kept, as the pop-up says it
+	lastTabs  int    // how many tabs there were at the last sync: closing the last one moves the focus
+	modal     bool   // the keys & mouse help box is open
+	w, h      int
 
 	conns     []connection.Connection
 	pageSize  int
@@ -83,8 +86,13 @@ type Options struct {
 	// OpenFirst opens the first object that loads, so `tql file` shows the file at
 	// once instead of waiting for a click.
 	OpenFirst bool
-	// Keys replaces the shell's key bindings (the zero value means DefaultKeys).
-	Keys Keys
+	// Store, if set, keeps saved connections (servers) in the settings file as they
+	// are added, changed and removed. Without it they last for the session only.
+	Store ConnectionStore
+	// StorePath is where the store writes, for the pop-up to say so.
+	StorePath string
+	// Keymap says what each key does (the zero value is the default key map).
+	Keymap keymap.Map
 	// Tab is a tab that is open from the start (for tests and simple setups).
 	Tab *bench.Tab
 }
@@ -94,12 +102,12 @@ func New(o Options) Model {
 	if o.PageSize <= 0 {
 		o.PageSize = bench.DefaultPageSize
 	}
-	keys := o.Keys
-	if len(keys.ToggleSidebar.Keys()) == 0 {
-		keys = DefaultKeys()
+	km := o.Keymap
+	if km.IsZero() {
+		km = keymap.Default()
 	}
 	m := Model{
-		keys:      keys,
+		keys:      km,
 		shell:     layout.New(layout.DefaultConfig()),
 		rail:      rail.New(),
 		tree:      sidebar.New(o.Connections),
@@ -112,6 +120,12 @@ func New(o Options) Model {
 		openFirst: o.OpenFirst,
 		opened:    o.Tab != nil,
 		listed:    make([]*sidebar.ObjectsMsg, len(o.Connections)),
+	}
+	m.store, m.storeNote = o.Store, tilde(o.StorePath)
+	m.tree.SetKeymap(km)
+	m.list.SetKeymap(km)
+	if o.Tab != nil {
+		o.Tab.SetKeymap(km)
 	}
 	m.syncList()
 	return m
@@ -189,8 +203,77 @@ func (m *Model) placeForm() {
 	m.form.SetOrigin(max((m.w-w)/2, 0), max((m.h-h)/2, 0))
 }
 
+// ConnectionStore keeps saved connections in the settings file. Only servers are
+// saved: a file is opened for a look, and a file can move at any time.
+type ConnectionStore interface {
+	Add(connection.TypesenseSettings) error
+	Replace(oldName string, s connection.TypesenseSettings) error
+	Remove(name string) error
+}
+
+// typesenseOf returns a connection's settings if it is a Typesense one.
+func typesenseOf(c connection.Connection) (connection.TypesenseSettings, bool) {
+	if e, ok := c.(connection.TypesenseEditable); ok {
+		return e.TypesenseSettings(), true
+	}
+	return connection.TypesenseSettings{}, false
+}
+
+// persist saves what a form asked for, if it concerns a saved connection, and
+// returns the reason it could not (or "").
+func (m *Model) persist(msg tea.Msg) string {
+	var old connection.Connection
+	var oldTS connection.TypesenseSettings
+	var oldIsTS bool
+	switch msg := msg.(type) {
+	case connform.SaveMsg:
+		if msg.Index >= 0 && msg.Index < len(m.conns) {
+			old = m.conns[msg.Index]
+			oldTS, oldIsTS = typesenseOf(old)
+		}
+		newTS, newIsTS := typesenseOf(msg.Conn)
+		if newIsTS {
+			// Two saved connections cannot share a name: the file would not read back.
+			for i, c := range m.conns {
+				if _, saved := typesenseOf(c); saved && i != msg.Index && c.Name() == msg.Conn.Name() {
+					return "a saved connection called " + msg.Conn.Name() + " already exists: give this one another name"
+				}
+			}
+		}
+		if m.store == nil {
+			return ""
+		}
+		var err error
+		switch {
+		case newIsTS && oldIsTS:
+			err = m.store.Replace(old.Name(), newTS)
+		case newIsTS:
+			err = m.store.Add(newTS)
+		case oldIsTS: // a saved server turned into a file: it is no longer a saved connection
+			err = m.store.Remove(old.Name())
+		}
+		if err != nil {
+			return "could not save the settings: " + err.Error()
+		}
+	case connform.RemoveMsg:
+		if msg.Index >= 0 && msg.Index < len(m.conns) {
+			old = m.conns[msg.Index]
+			if _, ok := typesenseOf(old); ok && m.store != nil {
+				if err := m.store.Remove(old.Name()); err != nil {
+					return "could not save the settings: " + err.Error()
+				}
+			}
+		}
+	}
+	_ = oldTS
+	return ""
+}
+
 // openForm shows the add/edit pop-up.
 func (m *Model) openForm(f connform.Model) {
+	if m.store != nil {
+		f.SetNote(m.storeNote)
+	}
 	m.form, m.formOpen = f, true
 	m.placeForm()
 }
@@ -218,6 +301,12 @@ func (m *Model) hideForm() {
 // applyForm carries out what the pop-up asked for. Connections live for the
 // session only: nothing is written anywhere.
 func (m *Model) applyForm(msg tea.Msg) tea.Cmd {
+	// A saved connection goes to the settings file first. If that fails nothing else
+	// happens: the form stays open with the reason, so what was typed is not lost.
+	if problem := m.persist(msg); problem != "" {
+		m.form = m.form.WithError(problem)
+		return nil
+	}
 	m.formOpen = false
 	m.hasDraft = false // saved or removed: the draft has been used
 	var cmd tea.Cmd
@@ -314,6 +403,7 @@ func (m *Model) show(msg openedMsg) tea.Cmd {
 		return m.bench.Prefetch()
 	}
 	tab := bench.NewTab(connection.Title(m.conns[msg.conn], msg.obj), msg.src, m.pageSize)
+	tab.SetKeymap(m.keys)
 	tab.SetKey(key)
 	m.bench.AddTab(tab)
 	m.syncMarks()
@@ -423,7 +513,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.formOpen {
-			if key.Matches(msg, m.keys.NewConnection) {
+			if m.keys.Is(keymap.NewConnection, msg) {
 				m.hideForm() // the same key that opened it puts it away, contents kept
 				return m, nil
 			}
@@ -432,8 +522,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd // everything else is typing: q and ? are letters here
 		}
 		if m.modal {
-			switch msg.String() {
-			case "esc", "?", "q", "enter":
+			// The box closes with esc, enter, or the keys that open it and quit.
+			if s := msg.String(); s == "esc" || s == "enter" || m.keys.Is(keymap.Help, msg) || m.keys.Is(keymap.Quit, msg) {
 				m.modal = false
 			}
 			return m, nil // nothing else sees keys while the box is open
@@ -454,10 +544,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if cmd, handled := m.shellKey(msg); handled {
 			return m, cmd
 		}
-		switch msg.String() {
-		case "q":
+		switch {
+		case m.keys.Is(keymap.Quit, msg):
 			return m, tea.Quit
-		case "?":
+		case m.keys.Is(keymap.Help, msg):
 			m.modal = true
 			return m, nil
 		}
@@ -500,12 +590,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // filter box). It reports whether it used the key.
 func (m *Model) shellKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	k := msg.String()
+	nf, ns, nOK := m.keys.Chord(keymap.NextTab)
+	pf, ps, pOK := m.keys.Chord(keymap.PrevTab)
 	if p := m.pending; p != "" {
 		m.pending = "" // whatever comes next, the first key of the chord has been spent
 		switch {
-		case p == m.keys.NextTab[0] && k == m.keys.NextTab[1]:
+		case nOK && p == nf && k == ns:
 			m.bench.CycleTab(1)
-		case p == m.keys.PrevTab[0] && k == m.keys.PrevTab[1]:
+		case pOK && p == pf && k == ps:
 			m.bench.CycleTab(-1)
 		default:
 			// Not a chord after all: the key is judged on its own (it may start one).
@@ -514,7 +606,7 @@ func (m *Model) shellKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		m.syncMarks()
 		return m.bench.Prefetch(), true
 	}
-	if k == m.keys.NextTab[0] || k == m.keys.PrevTab[0] {
+	if (nOK && k == nf) || (pOK && k == pf) {
 		m.pending = k
 		return nil, true
 	}
@@ -523,7 +615,7 @@ func (m *Model) shellKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 
 func (m *Model) shellKeyAlone(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	switch {
-	case key.Matches(msg, m.keys.ToSidebar):
+	case m.keys.Is(keymap.FocusSidebar, msg):
 		if m.focus == FocusBench && m.bench.ViewerFocused() {
 			m.bench.FocusTable() // one hop left from the viewer is the table
 			return nil, true
@@ -534,28 +626,28 @@ func (m *Model) shellKeyAlone(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		m.setFocus(FocusSidebar)
 		m.relayout()
 		return m.bench.Prefetch(), true
-	case key.Matches(msg, m.keys.ToBench):
+	case m.keys.Is(keymap.FocusBench, msg):
 		if m.focus == FocusBench && m.bench.Tab() != nil {
 			m.bench.FocusViewer() // from the table, one hop right is the viewer (opened if need be)
 			return m.bench.Prefetch(), true
 		}
 		m.setFocus(FocusBench)
 		return nil, true
-	case key.Matches(msg, m.keys.ToggleViewer):
+	case m.keys.Is(keymap.ToggleViewer, msg):
 		if m.focus == FocusSidebar {
 			m.setFocus(FocusBench)
 		}
 		m.bench.ToggleViewer()
 		return m.bench.Prefetch(), true
-	case key.Matches(msg, m.keys.CloseTab):
+	case m.keys.Is(keymap.CloseTab, msg):
 		m.bench.CloseTab()
 		m.syncMarks()
 		return m.bench.Prefetch(), true
-	case key.Matches(msg, m.keys.ToggleSidebar):
+	case m.keys.Is(keymap.ToggleSidebar, msg):
 		m.shell.Toggle()
 		m.relayout()
 		return m.bench.Prefetch(), true
-	case key.Matches(msg, m.keys.NewConnection):
+	case m.keys.Is(keymap.NewConnection, msg):
 		m.openAdd()
 		return nil, true
 	}
@@ -770,4 +862,12 @@ func (m Model) withTooltip(base string) string {
 		return overlay(base, m.w, m.h, label, rail.Width, rail.GlyphY(item))
 	}
 	return base
+}
+
+// tilde writes a path with the home directory as ~ (it is going on screen).
+func tilde(p string) string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(p, home+string(os.PathSeparator)) {
+		return "~" + p[len(home):]
+	}
+	return p
 }

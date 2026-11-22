@@ -426,3 +426,70 @@ func TestHoverRecoloursButtonsAndOptions(t *testing.T) {
 		t.Error("only buttons and options light up")
 	}
 }
+
+func TestAConnectionThatTakesItsKeyFromTheEnvironmentKeepsDoingSo(t *testing.T) {
+	old := getenv
+	getenv = func(k string) string {
+		if k == "TS_KEY" {
+			return "env-secret"
+		}
+		return ""
+	}
+	t.Cleanup(func() { getenv = old })
+	src := connection.Typesense(connection.TypesenseSettings{Name: "ci", Host: "h", APIKey: "env-secret", APIKeyEnv: "TS_KEY"})
+	m := placed(NewEdit(2, src))
+	if m.APIKey() != "" || strings.Contains(ansi.Strip(m.View()), "env-secret") {
+		t.Error("the secret is not put in the form")
+	}
+	if v := ansi.Strip(m.View()); !strings.Contains(v, "from $TS_KEY") {
+		t.Errorf("the field says where the key comes from:\n%s", v)
+	}
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	save, ok := msgOf(cmd).(SaveMsg)
+	if !ok {
+		t.Fatalf("%v (%q)", msgOf(cmd), m.Err())
+	}
+	s := asTypesense(t, save.Conn)
+	if s.APIKeyEnv != "TS_KEY" || s.APIKey != "env-secret" {
+		t.Errorf("saved without touching the key: it still points at the variable: %+v", s)
+	}
+	// Typing a key replaces the reference with that key.
+	typed := clickT(m, target{kind: hitRow, row: rKey})
+	typed = typeText(typed, "new-literal")
+	_, cmd = typed.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	s = asTypesense(t, msgOf(cmd).(SaveMsg).Conn)
+	if s.APIKeyEnv != "" || s.APIKey != "new-literal" {
+		t.Errorf("a typed key takes over: %+v", s)
+	}
+	// The variable is gone: a clear message, and nothing is saved.
+	getenv = func(string) string { return "" }
+	m2, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd != nil || !strings.Contains(m2.Err(), "$TS_KEY is not set") {
+		t.Errorf("%v %q", msgOf(cmd), m2.Err())
+	}
+}
+
+func TestTheFormSaysWhereASavedConnectionGoes(t *testing.T) {
+	m := clickT(placed(NewAdd()), target{kind: hitOption, row: rKind, idx: 1})
+	if v := ansi.Strip(m.View()); !strings.Contains(v, "adds it for this session only") {
+		t.Errorf("no store: %s", v)
+	}
+	m.SetNote("~/.config/tql/config.toml")
+	if v := ansi.Strip(m.View()); !strings.Contains(v, "enter saves to ~/.config/tql/config.toml") {
+		t.Errorf("with a store:\n%s", v)
+	}
+	long := strings.Repeat("a/", 40) + "config.toml"
+	m.SetNote(long)
+	for _, l := range strings.Split(m.View(), "\n") {
+		if ansi.StringWidth(l) != 60 {
+			t.Fatalf("a long path is cut to fit: %d", ansi.StringWidth(l))
+		}
+	}
+	if f := NewAdd(); strings.Contains(ansi.Strip(f.View()), "saves to") {
+		t.Error("a file is never saved: no note for the file kind")
+	}
+	e := m.WithError("could not save the settings")
+	if !strings.Contains(ansi.Strip(e.View()), "could not save the settings") {
+		t.Error("an error from the shell is shown")
+	}
+}

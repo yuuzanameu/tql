@@ -1,6 +1,12 @@
 package table
 
-import "charm.land/bubbles/v2/key"
+import (
+	"strings"
+
+	"charm.land/bubbles/v2/key"
+
+	"tql/internal/keymap"
+)
 
 // KeyMap defines the table's keybindings. It satisfies help.KeyMap, so the
 // bubbles help component renders it directly.
@@ -19,26 +25,39 @@ type KeyMap struct {
 	moveHint, wheelHint, shiftWheelHint, headerHint, clickHint, dragHint, sortHint, multiSortHint, unsortHint key.Binding
 }
 
-func DefaultKeyMap() KeyMap {
+// DefaultKeyMap is the table's keys as shipped.
+func DefaultKeyMap() KeyMap { return KeyMapFor(keymap.Default()) }
+
+// KeyMapFor builds the table's bindings from the program's key map, so that
+// rebinding an action in the settings changes both what the table obeys and what
+// the help box says.
+func KeyMapFor(km keymap.Map) KeyMap {
+	bind := func(id, desc string) key.Binding {
+		keys := km.Keys(id)
+		if len(keys) == 0 {
+			return key.NewBinding(key.WithKeys("·unbound"), key.WithHelp(km.Display(id), desc))
+		}
+		return key.NewBinding(key.WithKeys(keys...), key.WithHelp(strings.ReplaceAll(km.Display(id), " / ", "/"), desc))
+	}
 	return KeyMap{
-		Up:       key.NewBinding(key.WithKeys("up", "k"), key.WithHelp("↑/k", "up")),
-		Down:     key.NewBinding(key.WithKeys("down", "j"), key.WithHelp("↓/j", "down")),
-		Left:     key.NewBinding(key.WithKeys("left", "h"), key.WithHelp("←/h", "left")),
-		Right:    key.NewBinding(key.WithKeys("right", "l"), key.WithHelp("→/l", "right")),
-		JumpUp:   key.NewBinding(key.WithKeys("shift+up", "K"), key.WithHelp("shift+↑/K", "half page up")),
-		JumpDown: key.NewBinding(key.WithKeys("shift+down", "J"), key.WithHelp("shift+↓/J", "half page down")),
-		RowStart: key.NewBinding(key.WithKeys("home"), key.WithHelp("home", "first column")),
-		RowEnd:   key.NewBinding(key.WithKeys("end"), key.WithHelp("end", "last column")),
-		Top:      key.NewBinding(key.WithKeys("g", "ctrl+home"), key.WithHelp("g", "first row")),
-		Bottom:   key.NewBinding(key.WithKeys("G", "ctrl+end"), key.WithHelp("G", "last row")),
+		Up:       bind(keymap.TableUp, "up"),
+		Down:     bind(keymap.TableDown, "down"),
+		Left:     bind(keymap.TableLeft, "left"),
+		Right:    bind(keymap.TableRight, "right"),
+		JumpUp:   bind(keymap.TableJumpUp, "half page up"),
+		JumpDown: bind(keymap.TableJumpDown, "half page down"),
+		RowStart: bind(keymap.TableRowStart, "first column"),
+		RowEnd:   bind(keymap.TableRowEnd, "last column"),
+		Top:      bind(keymap.TableTop, "first row"),
+		Bottom:   bind(keymap.TableBottom, "last row"),
 
 		ClearColumn: key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "deselect")),
-		Select:      key.NewBinding(key.WithKeys("v"), key.WithHelp("v", "select cells")),
-		SelectRows:  key.NewBinding(key.WithKeys("V"), key.WithHelp("V", "select rows")),
-		Yank:        key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "copy cell / selection")),
-		YankRow:     key.NewBinding(key.WithKeys("Y"), key.WithHelp("Y", "copy row / selection")),
-		Sort:        key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "sort column")),
-		SortAdd:     key.NewBinding(key.WithKeys("S"), key.WithHelp("S", "add sort column")),
+		Select:      bind(keymap.TableSelect, "select cells"),
+		SelectRows:  bind(keymap.TableSelectRows, "select rows"),
+		Yank:        bind(keymap.TableYank, "copy cell / selection"),
+		YankRow:     bind(keymap.TableYankRow, "copy row / selection"),
+		Sort:        bind(keymap.TableSort, "sort column"),
+		SortAdd:     bind(keymap.TableSortAdd, "add sort column"),
 
 		clickHint:      key.NewBinding(key.WithKeys("·click"), key.WithHelp("click", "select cell")),
 		dragHint:       key.NewBinding(key.WithKeys("·drag"), key.WithHelp("drag bar", "scroll")),

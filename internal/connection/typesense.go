@@ -24,6 +24,10 @@ type TypesenseSettings struct {
 	Protocol string // "http" (default) or "https"
 	Path     string // a URL prefix when the server is behind a proxy
 	APIKey   string
+	// APIKeyEnv names the environment variable the key came from. A connection
+	// loaded that way keeps pointing at the variable when it is saved again, rather
+	// than writing the secret into the settings file.
+	APIKeyEnv string
 	// Collections names the collections to list when the API key may search them
 	// but not list them (a search-only key). Empty: ask the server.
 	Collections []string

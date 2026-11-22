@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"tql/internal/jsontree"
+	"tql/internal/keymap"
 	"tql/internal/pager"
 	"tql/internal/source"
 	"tql/internal/source/window"
@@ -40,6 +41,7 @@ type Tab struct {
 	slice  *table.Slice
 	pager  pager.Model
 
+	keys         keymap.Map   // what each key does (see package keymap)
 	viewer       viewer.Model // the JSON viewer, drawn beside the table while open
 	viewerOpen   bool         // the user has it open
 	viewerW      int          // the width they dragged it to (0: the default share)
@@ -84,7 +86,7 @@ func (t *Tab) Key() (Key, bool) { return t.key, t.hasKey }
 
 // NewTab wires a source to a table. pageSize applies to non-local sources.
 func NewTab(title string, src source.Source, pageSize int) *Tab {
-	t := &Tab{title: title, viewer: viewer.New(), viewRow: -1, now: time.Now}
+	t := &Tab{title: title, viewer: viewer.New(), viewRow: -1, now: time.Now, keys: keymap.Default()}
 	var data table.Data
 	if src.Caps().Local {
 		t.win = window.New(src)
@@ -247,27 +249,27 @@ func (t *Tab) Update(msg tea.Msg, focused bool) tea.Cmd {
 		if t.editing {
 			return t.editFilter(msg)
 		}
-		switch msg.String() {
-		case "/":
+		switch {
+		case t.keys.Is(keymap.TableFilter, msg):
 			t.editing = true
 			t.filterIn.End()
 			return nil
-		case "esc":
+		case msg.String() == "esc":
 			// First esc clears a selection or a selected column (the table's own
 			// business); with neither, it clears the filter.
 			if _, col := t.table.SelectedColumn(); t.filterIn.Value() != "" && !t.table.Selecting() && !col {
 				t.setFilter("")
 				return t.Prefetch()
 			}
-		case "r":
+		case t.keys.Is(keymap.TableRetry, msg):
 			cmds = append(cmds, t.win.Retry())
-		case "n", "p":
+		case t.keys.Is(keymap.TablePageNext, msg) || t.keys.Is(keymap.TablePagePrev, msg):
 			// Next and previous page, for sources that are paginated. These keys
 			// are the table's only while it has the keyboard: the shell routes keys
 			// to the focused pane, so a future query editor would get them as text.
 			if t.slice != nil {
 				d := 1
-				if msg.String() == "p" {
+				if t.keys.Is(keymap.TablePagePrev, msg) {
 					d = -1
 				}
 				if t.pager.SetPage(t.pager.Page + d) {
@@ -321,19 +323,33 @@ func Hint(keys, desc string) key.Binding {
 	return key.NewBinding(key.WithKeys("·"+keys), key.WithHelp(keys, desc))
 }
 
-// HelpGroups lists this tab's keys and mouse gestures for the help box.
+// HelpGroups lists this tab's keys and mouse gestures for the help box. The keys
+// are the ones in force, not the defaults.
 func (t *Tab) HelpGroups() [][]key.Binding {
 	groups := t.table.KeyMap.FullHelp()
+	k := t.keys
 	var extra []key.Binding
 	if t.slice != nil {
 		extra = append(extra, Hint("click ‹ 3 ›", "change page"))
+		extra = append(extra, Hint(k.Short(keymap.TablePageNext)+"  "+k.Short(keymap.TablePagePrev), "next / previous page"))
 	}
-	if t.slice != nil {
-		extra = append(extra, Hint("n  p", "next / previous page"))
-	}
-	extra = append(extra, Hint("ctrl+o", "JSON viewer"), Hint("shift+←→", "fold/unfold all"), Hint("/ n N", "search viewer"), Hint("yy yp yk", "copy in viewer"))
-	extra = append(extra, Hint("r", "retry a failed load"))
+	extra = append(extra,
+		Hint(k.Short(keymap.TableFilter), "filter the rows in view"),
+		Hint(k.Short(keymap.ToggleViewer), "JSON viewer"),
+		Hint(k.Short(keymap.ViewerFoldAll), "fold all inside"),
+		Hint(k.Short(keymap.ViewerUnfoldAll), "unfold all beneath"),
+		Hint(k.Short(keymap.ViewerSearch)+" "+k.Short(keymap.ViewerNextMatch)+" "+k.Short(keymap.ViewerPrevMatch), "search viewer"),
+		Hint(k.Short(keymap.ViewerYank)+" "+k.Short(keymap.ViewerYankValue)+"/"+k.Short(keymap.ViewerYankPath)+"/"+k.Short(keymap.ViewerYankKey), "copy in viewer"),
+		Hint(k.Short(keymap.TableRetry), "retry a failed load"))
 	return append(groups, extra)
+}
+
+// SetKeymap changes what the tab's keys do (the table's, the viewer's and the tab's
+// own: filter, retry, paging) and what the help box says about them.
+func (t *Tab) SetKeymap(km keymap.Map) {
+	t.keys = km
+	t.table.KeyMap = table.KeyMapFor(km)
+	t.viewer.SetKeymap(km)
 }
 
 // Editing reports whether the filter box is capturing keys, in which case the

@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
 	"tql/internal/connection"
+	"tql/internal/keymap"
 )
 
 func (h *harness) press(code rune, mod tea.KeyMod) {
@@ -172,7 +172,7 @@ func TestShellKeysStayOutOfTheWayOfTyping(t *testing.T) {
 func TestTheHelpBoxListsTheShellKeys(t *testing.T) {
 	h := multi(t, 160, 50, files(t)...)
 	h.key("?")
-	for _, s := range []string{"alt+←", "]b", "ctrl+w", "ctrl+b"} {
+	for _, s := range []string{"alt+←", "] b", "ctrl+w", "ctrl+b"} {
 		h.wantText(s)
 	}
 }
@@ -332,11 +332,11 @@ func TestCtrlNOpensTheNewConnectionPopup(t *testing.T) {
 }
 
 func TestTheShellKeysCanBeReplaced(t *testing.T) {
-	k := DefaultKeys()
-	k.ToggleSidebar = key.NewBinding(key.WithKeys("ctrl+t"))
-	k.CloseTab = key.NewBinding(key.WithKeys("ctrl+q"))
-	m := New(Options{Keys: k, PageSize: 100})
-	h := &harness{t: t, m: m}
+	km, err := keymap.Default().With(keymap.Overrides{"shell": {"toggle_sidebar": "ctrl+t", "close_tab": "ctrl+q"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{t: t, m: New(Options{Keymap: km, PageSize: 100})}
 	h.deliver(tea.WindowSizeMsg{Width: 120, Height: 40})
 	h.press('b', tea.ModCtrl)
 	if !h.m.Shell().Visible() {
@@ -647,7 +647,7 @@ func TestTheFooterButtonAndTheHelpBoxMentionTheViewer(t *testing.T) {
 	h.click(x+1, y)
 	h.wantText("Row 1")
 	h.key("?")
-	for _, s := range []string{"ctrl+o", "JSON viewer", "shift+←→"} {
+	for _, s := range []string{"ctrl+o", "JSON viewer", "shift+←"} {
 		h.wantText(s)
 	}
 }
@@ -778,4 +778,151 @@ func TestYankingFromTheViewerThroughTheShell(t *testing.T) {
 	// The message goes with the next key.
 	h.key("j")
 	h.wantNoText("copied value")
+}
+
+// ---- rebound keys ------------------------------------------------------------------
+
+func withKeys(t *testing.T, o keymap.Overrides, conns ...connection.Connection) *harness {
+	t.Helper()
+	km, err := keymap.Default().With(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{t: t, m: New(Options{Connections: conns, PageSize: 100, OpenFirst: true, Keymap: km})}
+	h.deliver(tea.WindowSizeMsg{Width: 150, Height: 40})
+	h.run(h.m.Init())
+	return h
+}
+
+func TestReboundTableKeysWorkAndTheOldOnesStop(t *testing.T) {
+	h := withKeys(t, keymap.Overrides{"table": {"page_next": ".", "page_prev": ",", "down": []any{"down", "s"}, "sort": "x"}},
+		connection.Generated(1000, 0, 0))
+	h.wantText("rows 1–100 of 1,000")
+	h.key("n")
+	h.wantText("rows 1–100 of 1,000") // n is no longer next page
+	h.key(".")
+	h.wantText("rows 101–200 of 1,000")
+	h.key(",")
+	h.wantText("rows 1–100 of 1,000")
+	row := h.m.Bench().Tab().Table().SelectedRowIndex()
+	h.key("s")
+	if h.m.Bench().Tab().Table().SelectedRowIndex() != row+1 {
+		t.Error("s now moves down (and no longer sorts)")
+	}
+	h.key("j")
+	if h.m.Bench().Tab().Table().SelectedRowIndex() != row+1 {
+		t.Error("j was replaced by the list: down and s only")
+	}
+}
+
+func TestReboundViewerAndTabKeys(t *testing.T) {
+	h := withKeys(t, keymap.Overrides{
+		"viewer": {"fold": "z", "unfold": "x", "search": "f", "yank": "c", "yank_value": "v"},
+		"shell":  {"next_tab": "alt+n alt+m", "toggle_viewer": "ctrl+e", "quit": "Q"},
+	}, jsonRows(t)...)
+	h.press('e', tea.ModCtrl)
+	if !h.m.Bench().ViewerFocused() {
+		t.Fatal("the new toggle opens the viewer")
+	}
+	full := h.m.Bench().Tab().Viewer().Tree().Visible()
+	h.key("j")
+	h.key("j")
+	h.key("j") // tags
+	h.key("z")
+	if h.m.Bench().Tab().Viewer().Tree().Visible() >= full {
+		t.Error("z folds")
+	}
+	h.key("x")
+	if h.m.Bench().Tab().Viewer().Tree().Visible() != full {
+		t.Error("x unfolds")
+	}
+	h.key("h") // the old fold key does nothing now (it is not the parent hop either)
+	if h.m.Bench().Tab().Viewer().Tree().Visible() != full {
+		t.Error("h is no longer bound")
+	}
+	h.key("f")
+	if !h.m.Bench().Editing() {
+		t.Error("f opens the search")
+	}
+	h.key("esc") // cancels the search, and the viewer keeps the keyboard
+	h.key("c")
+	h.wantText("copy:")
+	h.key("esc")
+	// The old toggle and quit keys are dead; the new quit works, and q is just a key.
+	h.key("q")
+	if h.quit {
+		t.Error("q no longer quits")
+	}
+	h.key("Q")
+	if !h.quit {
+		t.Error("Q quits")
+	}
+}
+
+func TestReboundSidebarAndConnectionsKeys(t *testing.T) {
+	a := newFile(t, "a.csv", "id\n1\n")
+	h := withKeys(t, keymap.Overrides{"sidebar": {"down": "n", "open": "o"}, "connections": {"edit": "e"}}, newSaved(a))
+	h.press(tea.KeyLeft, tea.ModAlt)
+	h.key("n") // the saved connection's row, then its object
+	h.key("o")
+	if h.openTitle() == "" {
+		t.Error("o opens the object under the cursor")
+	}
+	h.toConnections()
+	h.press(tea.KeyLeft, tea.ModAlt)
+	h.key("enter")
+	if h.m.FormOpen() {
+		t.Error("enter no longer edits")
+	}
+	h.key("e")
+	if !h.m.FormOpen() {
+		t.Error("e edits")
+	}
+}
+
+func TestTheHelpBoxShowsTheKeysInForce(t *testing.T) {
+	h := withKeys(t, keymap.Overrides{
+		"table": {"page_next": ".", "page_prev": ","},
+		"shell": {"help": "F1", "close_tab": "alt+q", "next_tab": "alt+n alt+m", "prev_tab": "alt+b alt+n"},
+	}, connection.Generated(500, 0, 0))
+	h.key("?") // the old help key is gone
+	if h.m.HelpOpen() {
+		t.Fatal("? no longer opens the help")
+	}
+	h.deliver(tea.KeyPressMsg{Code: tea.KeyF1})
+	if !h.m.HelpOpen() {
+		t.Fatal("F1 does")
+	}
+	for _, want := range []string{".  ,", "alt+q", "alt+n alt+m", "alt+b alt+n"} {
+		h.wantText(want)
+	}
+	h.wantNoText("] b")
+	h.wantNoText("n  p")
+	h.key("esc")
+}
+
+func TestAnUnboundActionIsInertAndSaysSoInTheHelp(t *testing.T) {
+	h := withKeys(t, keymap.Overrides{"table": {"retry": []any{}, "filter": []any{}}}, files(t)...)
+	h.key("r")
+	h.key("/")
+	if h.m.Bench().Editing() {
+		t.Error("an unbound filter key opens nothing")
+	}
+	h.key("?")
+	h.wantText("(unbound)")
+}
+
+func TestKeysThatStayTheSameForEveryRebinding(t *testing.T) {
+	// esc, ctrl+[ and ctrl+c are never rebindable, so they work whatever the settings say.
+	h := withKeys(t, keymap.Overrides{"table": {"up": "w"}}, files(t)...)
+	h.key("V")
+	h.press('c', tea.ModCtrl)
+	if h.m.Bench().Tab().Table().Selecting() {
+		t.Error("ctrl+c is esc")
+	}
+	h.key("?")
+	h.press('[', tea.ModCtrl)
+	if h.m.HelpOpen() {
+		t.Error("ctrl+[ closes the help")
+	}
 }

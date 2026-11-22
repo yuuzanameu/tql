@@ -17,17 +17,13 @@ import (
 	"tql/internal/source/memory"
 )
 
-// savedConnections reads the saved connections from the settings file. A file at
-// the default place is optional; one named with -config must exist.
-func savedConnections(path string, explicit bool) ([]connection.Connection, error) {
+// loadConfig reads the settings file. A file at the default place is optional; one
+// named with -config must exist.
+func loadConfig(path string, explicit bool) (config.Config, error) {
 	if path == "" {
 		path, explicit = config.DefaultPath(), false
 	}
-	cfg, err := config.Load(path, explicit)
-	if err != nil {
-		return nil, err
-	}
-	return cfg.Connections(os.Getenv), nil
+	return config.Load(path, explicit)
 }
 
 // motionInterval is the most often a mouse-motion event is handled: one per
@@ -72,6 +68,7 @@ func main() {
 	fakeCols := flag.Int("cols", 0, "number of columns for -fake (default 8); try 30 to scroll sideways")
 	pageSize := flag.Int("page-size", bench.DefaultPageSize, "rows per page for non-local sources (10-500)")
 	latency := flag.Duration("latency", 0, "artificial per-request latency for -fake, e.g. 150ms")
+	printKeys := flag.Bool("print-keys", false, "print every key binding in force, as settings-file tables to copy and edit, and exit")
 	configPath := flag.String("config", "", "settings file with saved connections (default: $XDG_CONFIG_HOME/tql/config.toml)")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "%s\n\n", usageHeader(os.Args[0]))
@@ -86,10 +83,19 @@ func main() {
 	// With no file the app simply opens, empty; the usage text is only for -h and
 	// -help (the flag package prints it and exits).
 	files := flag.Args()
-	saved, err := savedConnections(*configPath, *configPath != "")
+	cfg, err := loadConfig(*configPath, *configPath != "")
 	if err != nil {
 		fatal(err)
 	}
+	km, err := cfg.Keymap()
+	if err != nil {
+		fatal(err)
+	}
+	if *printKeys {
+		fmt.Print(km.TOML())
+		return
+	}
+	saved := cfg.Connections(os.Getenv)
 	fileConns, err := connections(files, *format, *fakeRows, *fakeCols, *latency)
 	if err != nil {
 		fatal(err)
@@ -99,8 +105,12 @@ func main() {
 	// The mouse reports far more motion than can be drawn; without this the hover
 	// trails a quick pointer (see app.MotionThrottle).
 	throttle := app.NewMotionThrottle(motionInterval)
+	storePath := *configPath
+	if storePath == "" {
+		storePath = config.DefaultPath()
+	}
 	p := tea.NewProgram(
-		app.New(app.Options{Connections: conns, PageSize: *pageSize, OpenFirst: true}),
+		app.New(app.Options{Connections: conns, PageSize: *pageSize, OpenFirst: true, Keymap: km, Store: config.Store{Path: storePath}, StorePath: storePath}),
 		tea.WithFilter(throttle.Filter),
 	)
 	throttle.Attach(p)
