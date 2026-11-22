@@ -72,6 +72,9 @@ const (
 	FocusBench    = "shell.focus_bench"
 	CloseTab      = "shell.close_tab"
 	ToggleSidebar = "shell.toggle_sidebar"
+	GrowPane      = "shell.grow_pane"
+	ShrinkPane    = "shell.shrink_pane"
+	ResetPane     = "shell.reset_pane"
 	NewConnection = "shell.new_connection"
 	ToggleViewer  = "shell.toggle_viewer"
 	NextView      = "shell.next_view"
@@ -149,6 +152,9 @@ var registry = []Spec{
 	{ID: FocusBench, Keys: []string{"alt+right"}, Desc: "focus the bench; from the table, the JSON viewer if it is open"},
 	{ID: CloseTab, Keys: []string{"ctrl+w"}, Desc: "close the active tab"},
 	{ID: ToggleSidebar, Keys: []string{"ctrl+b", "ctrl+\\"}, Desc: "collapse or reveal the sidebar"},
+	{ID: GrowPane, Keys: []string{"alt+="}, Desc: "make the focused pane wider"},
+	{ID: ShrinkPane, Keys: []string{"alt+-"}, Desc: "make the focused pane narrower"},
+	{ID: ResetPane, Keys: []string{"alt+0"}, Desc: "reset the focused pane's width"},
 	{ID: NewConnection, Keys: []string{"ctrl+n"}, Desc: "open or put away the new-connection pop-up"},
 	{ID: NextView, Keys: []string{"ctrl+pgdown"}, Desc: "next sidebar view (Connections, Tables), revealing the sidebar"},
 	{ID: PrevView, Keys: []string{"ctrl+pgup"}, Desc: "previous sidebar view"},

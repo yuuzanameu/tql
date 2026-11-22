@@ -639,6 +639,9 @@ func (m *Model) shellKeyAlone(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		}
 		m.setFocus(FocusBench)
 		return nil, true
+	case m.keys.Is(keymap.GrowPane, msg), m.keys.Is(keymap.ShrinkPane, msg), m.keys.Is(keymap.ResetPane, msg):
+		m.resizeFocused(m.keys.Is(keymap.GrowPane, msg), m.keys.Is(keymap.ResetPane, msg))
+		return m.bench.Prefetch(), true
 	case m.keys.Is(keymap.ToggleViewer, msg):
 		if m.focus == FocusSidebar {
 			m.setFocus(FocusBench)
@@ -890,4 +893,40 @@ func tilde(p string) string {
 		return "~" + p[len(home):]
 	}
 	return p
+}
+
+// resizeStep is how many cells a grow or shrink key moves a divider.
+const resizeStep = 2
+
+// resizeFocused makes the focused pane wider (grow) or narrower, or puts its width
+// back (reset). It moves the divider next to the pane: the sidebar's, or the
+// viewer's. From the table the viewer gives way if it is open, else the sidebar.
+func (m *Model) resizeFocused(grow, reset bool) {
+	d := resizeStep
+	if !grow {
+		d = -resizeStep
+	}
+	viewer := m.focus == FocusBench && m.bench.ViewerOpen()
+	switch {
+	case viewer && m.bench.ViewerFocused(): // the viewer itself: wider means wider
+	case viewer:
+		d = -d // the table: wider means a narrower viewer
+	case m.focus == FocusBench:
+		d = -d // the table with no viewer: wider means a narrower sidebar
+	}
+	switch {
+	case viewer:
+		if reset {
+			m.bench.ResetViewerWidth()
+		} else {
+			m.bench.ResizeViewer(d)
+		}
+	case m.shell.Visible():
+		if reset {
+			m.shell.ResetSidebarWidth()
+		} else {
+			m.shell.SetSidebarWidth(m.shell.SidebarWidth() + d)
+		}
+		m.relayout()
+	}
 }

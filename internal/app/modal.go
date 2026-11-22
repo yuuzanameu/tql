@@ -31,7 +31,7 @@ func (m Model) helpGroups() [][]key.Binding {
 	})
 	return append(groups, []key.Binding{
 		bench.Hint("rail", "switch sidebar, collapse"),
-		bench.Hint("drag divider", "resize sidebar"),
+		bench.Hint("drag divider", "resize ("+k.Short(keymap.GrowPane)+" "+k.Short(keymap.ShrinkPane)+" "+k.Short(keymap.ResetPane)+")"),
 		bench.Hint(k.Short(keymap.Quit)+"  "+k.Short(keymap.Help), "quit / help"),
 		bench.Hint("tql -write-keys", "put the keys in the config to edit"),
 	})

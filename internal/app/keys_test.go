@@ -987,3 +987,53 @@ func TestCtrlPageUpAndDownCycleTheSidebarViews(t *testing.T) {
 		t.Error("it works from any pane")
 	}
 }
+
+func TestAltEqualsAndMinusResizeTheFocusedPane(t *testing.T) {
+	h := multi(t, 160, 40, jsonRows(t)...)
+	w0 := h.m.Shell().SidebarWidth()
+	h.press(tea.KeyLeft, tea.ModAlt) // the sidebar has the keyboard
+	h.press('=', tea.ModAlt)
+	if got := h.m.Shell().SidebarWidth(); got != w0+2 {
+		t.Errorf("alt+= widens the focused sidebar: %d -> %d", w0, got)
+	}
+	h.press('-', tea.ModAlt)
+	h.press('-', tea.ModAlt)
+	if got := h.m.Shell().SidebarWidth(); got != w0-2 {
+		t.Errorf("alt+- narrows it: %d", got)
+	}
+	h.press('0', tea.ModAlt)
+	if got := h.m.Shell().SidebarWidth(); got != w0 {
+		t.Errorf("alt+0 resets: %d, want %d", got, w0)
+	}
+	// From the table, growing means the sidebar gives way.
+	h.press(tea.KeyRight, tea.ModAlt)
+	h.press('=', tea.ModAlt)
+	if got := h.m.Shell().SidebarWidth(); got != w0-2 {
+		t.Errorf("the table growing narrows the sidebar: %d", got)
+	}
+	h.press('0', tea.ModAlt)
+
+	// With the viewer open the divider next to the table is the one that moves.
+	h.press('o', tea.ModCtrl)
+	if !h.m.Bench().ViewerFocused() {
+		t.Fatal("the viewer is open and focused")
+	}
+	vw := h.tab().ViewerRect().Dx()
+	h.press('=', tea.ModAlt)
+	if got := h.tab().ViewerRect().Dx(); got != vw+2 {
+		t.Errorf("alt+= in the viewer widens it: %d -> %d", vw, got)
+	}
+	h.press(tea.KeyLeft, tea.ModAlt) // back to the table
+	h.press('=', tea.ModAlt)
+	if got := h.tab().ViewerRect().Dx(); got != vw {
+		t.Errorf("growing the table narrows the viewer: %d, want %d", got, vw)
+	}
+	if got := h.m.Shell().SidebarWidth(); got != w0 {
+		t.Errorf("the sidebar is left alone: %d", got)
+	}
+	h.press('-', tea.ModAlt)
+	h.press('0', tea.ModAlt)
+	if got := h.tab().ViewerRect().Dx(); got == vw+2 || got == vw-2 {
+		t.Errorf("alt+0 resets the viewer: %d", got)
+	}
+}

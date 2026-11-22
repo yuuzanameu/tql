@@ -161,6 +161,20 @@ func (m *Model) ToggleViewer() {
 	}
 }
 
+// ResizeViewer widens (or, if negative, narrows) the active tab's JSON viewer.
+func (m *Model) ResizeViewer(d int) {
+	if t := m.Tab(); t != nil {
+		t.ResizeViewer(d)
+	}
+}
+
+// ResetViewerWidth restores the active tab's viewer to its default width.
+func (m *Model) ResetViewerWidth() {
+	if t := m.Tab(); t != nil {
+		t.ResetViewerWidth()
+	}
+}
+
 // CloseViewer closes the active tab's JSON viewer, returning the keyboard to the table.
 func (m *Model) CloseViewer() {
 	if t := m.Tab(); t != nil {

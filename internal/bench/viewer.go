@@ -275,3 +275,19 @@ func (t *Tab) contentLines(w, h int) []string {
 	}
 	return lines
 }
+
+// ResizeViewer widens the viewer by d cells (narrows it when d is negative); the
+// table gives way. The width is clamped as when dragging.
+func (t *Tab) ResizeViewer(d int) {
+	t.viewerW = t.viewerWidth() + d
+	t.layout()
+	t.syncViewer()
+}
+
+// ResetViewerWidth returns the viewer to its default share, as a double click on
+// the divider does.
+func (t *Tab) ResetViewerWidth() {
+	t.viewerW = 0
+	t.layout()
+	t.syncViewer()
+}
