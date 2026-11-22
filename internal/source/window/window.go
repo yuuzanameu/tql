@@ -45,7 +45,8 @@ var debounce = 40 * time.Millisecond
 
 type page struct {
 	rows  [][]table.Cell
-	stamp int // last time this page was in the wanted range (for LRU eviction)
+	raw   [][]source.Value // the rows as the source returned them (nested values intact)
+	stamp int              // last time this page was in the wanted range (for LRU eviction)
 }
 
 // Window implements table.Data over a source.Source.
@@ -211,7 +212,7 @@ func (w *Window) Update(msg tea.Msg) tea.Cmd {
 			}
 		}
 		w.stamp++
-		w.pages[msg.idx] = &page{rows: rows, stamp: w.stamp}
+		w.pages[msg.idx] = &page{rows: rows, raw: msg.page.Rows, stamp: w.stamp}
 		w.total, w.loaded = msg.page.Total, true
 		if len(w.failed) == 0 {
 			w.err = nil
@@ -290,6 +291,20 @@ func (w *Window) Row(i int) ([]table.Cell, bool) {
 		return nil, false
 	}
 	return p.rows[i%w.pageSize], true
+}
+
+// Values returns row i as the source returned it, with nested values intact
+// (source.Value.Raw), for anything that inspects a row beyond its display text.
+// The slice is the source's own: do not modify it.
+func (w *Window) Values(i int) ([]source.Value, bool) {
+	if i < 0 {
+		return nil, false
+	}
+	p := w.pages[i/w.pageSize]
+	if p == nil || i%w.pageSize >= len(p.raw) {
+		return nil, false
+	}
+	return p.raw[i%w.pageSize], true
 }
 
 // Want declares rows [lo, hi) about to be visible. It returns a command only

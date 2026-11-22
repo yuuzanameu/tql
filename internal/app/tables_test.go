@@ -222,7 +222,7 @@ func TestClickingAFileOpensItInTheBench(t *testing.T) {
 	h.wantText("pages")
 }
 
-func TestSortPaginationAndScrollSurviveOpeningFromTheSidebar(t *testing.T) {
+func TestSortPaginationAndScrollSurviveSwitchingTabs(t *testing.T) {
 	conns := append(files(t), connection.Generated(1000, 0, 0))
 	h := multi(t, 140, 40, conns...)
 	h.clickTreeRow(2) // generated rows
@@ -252,11 +252,12 @@ func TestSortPaginationAndScrollSurviveOpeningFromTheSidebar(t *testing.T) {
 	if got := h.order("ann", "bob", "cy"); got != "cy bob ann" {
 		t.Errorf("name desc: %s", got)
 	}
-	// And going back to the paginated one starts it afresh, still working.
+	// Going back to the paginated one switches to its tab, exactly as it was left:
+	// still sorted, still scrolled.
 	h.clickTreeRow(2)
 	h.wantText("rows 1–100 of 1,000")
-	if h.firstID() != "1" {
-		t.Errorf("a re-opened table starts unsorted: first id %s", h.firstID())
+	if h.firstID() != "997" {
+		t.Errorf("switching back restores sort and scroll: first id %s", h.firstID())
 	}
 }
 

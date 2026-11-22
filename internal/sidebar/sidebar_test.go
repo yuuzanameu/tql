@@ -938,3 +938,26 @@ func TestWordDeleteKeys(t *testing.T) {
 		t.Errorf("plain backspace removes one letter: %q", m.Filter())
 	}
 }
+
+func TestMountedObjectsAreMarkedLighterThanTheActiveOne(t *testing.T) {
+	m := build(30, 12, two()...)
+	plain := m.View()
+	m.SetMounted([]Mount{{Conn: 1, Object: "books.json"}})
+	mounted := m.View()
+	if mounted == plain || ansi.Strip(mounted) != ansi.Strip(plain) {
+		t.Error("a mounted object changes colour only")
+	}
+	if strings.Contains(strings.Join(screen(m), ""), "▎") {
+		t.Error("no accent bar: that is for the active tab")
+	}
+	m.SetOpen(1, "books.json", true)
+	active := m.View()
+	if active == mounted {
+		t.Error("the active object looks different from a merely mounted one")
+	}
+	m.SetMounted(nil)
+	m.SetOpen(0, "", false)
+	if m.View() != plain {
+		t.Error("unmounting everything restores the plain look")
+	}
+}

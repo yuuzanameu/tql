@@ -98,6 +98,8 @@ type Model struct {
 	openCon int
 	openObj string
 
+	mounted map[Mount]bool // every object that has a tab, the active one included
+
 	mouseX, mouseY int
 	hasMouse       bool
 	dragging       bool
@@ -144,7 +146,22 @@ func (m *Model) SetFocused(f bool) {
 	}
 }
 
-// SetOpen marks which object is open in the bench (ok false: none).
+// Mount names an object that has a tab in the bench.
+type Mount struct {
+	Conn   int
+	Object string
+}
+
+// SetMounted marks every object that has a tab; the active one is marked
+// separately by SetOpen and drawn brightest.
+func (m *Model) SetMounted(ms []Mount) {
+	m.mounted = make(map[Mount]bool, len(ms))
+	for _, x := range ms {
+		m.mounted[x] = true
+	}
+}
+
+// SetOpen marks which object is the active tab in the bench (ok false: none).
 func (m *Model) SetOpen(conn int, object string, ok bool) {
 	m.open, m.openCon, m.openObj = ok, conn, object
 }
@@ -674,6 +691,13 @@ func (m Model) renderRow(r row, idx, cw int) string {
 	case rowFlat:
 		isOpen = m.open && m.openCon == r.conn && len(e.objects) > 0 && m.openObj == e.objects[0].Name
 	}
+	isMounted := false
+	switch r.kind {
+	case rowObject:
+		isMounted = m.mounted[Mount{r.conn, e.objects[r.obj].Name}]
+	case rowFlat:
+		isMounted = len(e.objects) > 0 && m.mounted[Mount{r.conn, e.objects[0].Name}]
+	}
 	hot := (idx == m.hover) || (m.focused && !m.editing && idx == m.cursor)
 	rowBG := theme.Chrome
 	switch {
@@ -707,6 +731,8 @@ func (m Model) renderRow(r row, idx, cw int) string {
 		left = e.conn.Name()
 		if isOpen {
 			leftStyle = on(textStyle).Bold(true).Foreground(lipgloss.Color("#EEE8D5"))
+		} else if isMounted {
+			leftStyle = on(textStyle).Foreground(lipgloss.Color("#B5C0C0")) // has a tab, not the active one
 		}
 		switch e.state {
 		case loading:
@@ -724,6 +750,8 @@ func (m Model) renderRow(r row, idx, cw int) string {
 		left = o.Name
 		if isOpen {
 			leftStyle = on(textStyle).Bold(true).Foreground(lipgloss.Color("#EEE8D5"))
+		} else if isMounted {
+			leftStyle = on(textStyle).Foreground(lipgloss.Color("#B5C0C0")) // has a tab, not the active one
 		}
 		if o.Count >= 0 {
 			right = commas(o.Count)

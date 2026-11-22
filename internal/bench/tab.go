@@ -28,11 +28,13 @@ const (
 // Non-local sources are paginated; local ones (files already in memory) scroll
 // continuously and have neither slice nor pager.
 type Tab struct {
-	title string
-	win   *window.Window
-	table table.Model
-	slice *table.Slice
-	pager pager.Model
+	title  string
+	key    Key // which object this tab shows, once the shell says so
+	hasKey bool
+	win    *window.Window
+	table  table.Model
+	slice  *table.Slice
+	pager  pager.Model
 
 	schema   source.Schema // the source's columns, to turn sort clicks back into names
 	haveCols bool          // columns are sized once the first page has arrived
@@ -40,6 +42,19 @@ type Tab struct {
 	area   image.Rectangle // where the table goes, in screen coordinates
 	footer image.Rectangle // the footer row
 }
+
+// Key identifies the object a tab shows: which connection, which object. The
+// shell uses it to open an object that is already mounted by switching to its tab.
+type Key struct {
+	Conn   int
+	Object string
+}
+
+// SetKey records which object the tab shows.
+func (t *Tab) SetKey(k Key) { t.key, t.hasKey = k, true }
+
+// Key returns the object the tab shows (ok false when none was set).
+func (t *Tab) Key() (Key, bool) { return t.key, t.hasKey }
 
 // NewTab wires a source to a table. pageSize applies to non-local sources.
 func NewTab(title string, src source.Source, pageSize int) *Tab {

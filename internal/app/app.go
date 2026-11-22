@@ -55,8 +55,6 @@ type Model struct {
 	openFirst bool                  // open the first connection that loads, once, when nothing is open
 	opened    bool                  // that has happened (or the user opened something themselves)
 	listed    []*sidebar.ObjectsMsg // each connection's listing once it has arrived, in connection order
-	openConn  int                   // which object is in the bench, for the sidebar's highlight
-	openObj   string
 
 	dragging   bool // the divider is being dragged
 	dividerHot bool // the pointer is over the divider
@@ -156,15 +154,40 @@ func (m Model) openCmd(i int, o connection.Object) tea.Cmd {
 	}
 }
 
-// show puts an opened object in the bench and gives it the keyboard.
+// syncMarks tells the sidebar which objects have tabs and which one is active.
+func (m *Model) syncMarks() {
+	var ms []sidebar.Mount
+	for _, k := range m.bench.Mounted() {
+		ms = append(ms, sidebar.Mount{Conn: k.Conn, Object: k.Object})
+	}
+	m.tree.SetMounted(ms)
+	if t := m.bench.Tab(); t != nil {
+		if k, ok := t.Key(); ok {
+			m.tree.SetOpen(k.Conn, k.Object, true)
+			return
+		}
+	}
+	m.tree.SetOpen(0, "", false)
+}
+
+// show mounts an opened object as a new tab at the end of the strip, activates
+// it and gives it the keyboard. An object that already has a tab just gets it
+// activated (it can have lost the race with a second click while opening).
 func (m *Model) show(msg openedMsg) tea.Cmd {
-	tab := bench.NewTab(connection.Title(m.conns[msg.conn], msg.obj), msg.src, m.pageSize)
-	m.bench.SetTab(tab)
-	m.opened, m.openConn, m.openObj = true, msg.conn, msg.obj.Name
-	m.tree.SetOpen(msg.conn, msg.obj.Name, true)
+	key := bench.Key{Conn: msg.conn, Object: msg.obj.Name}
+	m.opened = true
 	m.setFocus(FocusBench)
+	if i := m.bench.Find(key); i >= 0 {
+		m.bench.Activate(i)
+		m.syncMarks()
+		return m.bench.Prefetch()
+	}
+	tab := bench.NewTab(connection.Title(m.conns[msg.conn], msg.obj), msg.src, m.pageSize)
+	tab.SetKey(key)
+	m.bench.AddTab(tab)
+	m.syncMarks()
 	m.relayout()
-	return tea.Batch(m.bench.Init(), m.bench.Prefetch())
+	return tea.Batch(tab.Init(), m.bench.Prefetch())
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -206,9 +229,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case sidebar.OpenMsg:
-		if m.bench.Tab() != nil && m.openConn == msg.Conn && m.openObj == msg.Object.Name {
-			m.setFocus(FocusBench) // already open: just go there
-			return m, nil
+		if i := m.bench.Find(bench.Key{Conn: msg.Conn, Object: msg.Object.Name}); i >= 0 {
+			m.opened = true
+			m.bench.Activate(i) // already mounted: just go to its tab
+			m.syncMarks()
+			m.setFocus(FocusBench)
+			return m, m.bench.Prefetch()
 		}
 		m.opened = true // the user chose; no auto-open after this
 		return m, m.openCmd(msg.Conn, msg.Object)
@@ -265,9 +291,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	var cmd tea.Cmd
 	m.bench, cmd = m.bench.Update(msg)
-	if m.bench.Tab() == nil { // the tab was closed with its ×
-		m.tree.SetOpen(0, "", false)
-	}
+	m.syncMarks() // a tab may have been selected or closed
 	return m, tea.Batch(cmd, m.bench.Prefetch())
 }
 

@@ -382,3 +382,23 @@ func TestCloseStopsRequestsInFlight(t *testing.T) {
 		t.Fatal("Close did not cancel the request in flight")
 	}
 }
+
+func TestValuesKeepTheSourcesOriginalRows(t *testing.T) {
+	w, _ := loaded(t, 30)
+	vals, ok := w.Values(3)
+	if !ok || len(vals) == 0 {
+		t.Fatal("row 3 is loaded")
+	}
+	cells, _ := w.Row(3)
+	for i, v := range vals {
+		if v.Text != cells[i].Text || v.Null != cells[i].Null {
+			t.Errorf("column %d: value %+v does not match the displayed cell %+v", i, v, cells[i])
+		}
+	}
+	if _, ok := w.Values(-1); ok {
+		t.Error("negative rows do not exist")
+	}
+	if _, ok := w.Values(10_000); ok {
+		t.Error("rows that are not loaded are not there")
+	}
+}
