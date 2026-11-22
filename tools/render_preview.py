@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Draw the app's screen as a PNG, to judge colours and contrast without a terminal.
 
-    TQL_PREVIEW=/tmp/screen.json go test ./app -run Preview      # dump the cells
+    TQL_PREVIEW=/tmp/screen.json go test ./internal/app -run Preview      # dump the cells
     TQL_PREVIEW_STATE=modal|tooltip|collapsed|focused  (optional, picks a state)
     python3 tools/render_preview.py /tmp/screen.json /tmp/screen.png [font.ttf]
 

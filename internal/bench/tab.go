@@ -1,0 +1,207 @@
+// Package bench is the main working area: a tab bar, the content of the active
+// tab (a table with its pager and sort) and a footer. A Tab is everything that
+// belongs to one open object; the bench around it only lays it out.
+package bench
+
+import (
+	"image"
+
+	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
+
+	"tql/internal/pager"
+	"tql/internal/source"
+	"tql/internal/source/window"
+	"tql/internal/table"
+)
+
+const (
+	// DefaultPageSize is the number of rows per page of a paginated source.
+	DefaultPageSize = 100
+	// MaxPageSize caps a requested page size.
+	MaxPageSize = 500
+
+	maxColWidth = 28 // cap for auto-sized columns
+)
+
+// Tab is one open object: its data window, table, pager and sort state.
+// Non-local sources are paginated; local ones (files already in memory) scroll
+// continuously and have neither slice nor pager.
+type Tab struct {
+	title string
+	win   *window.Window
+	table table.Model
+	slice *table.Slice
+	pager pager.Model
+
+	schema   source.Schema // the source's columns, to turn sort clicks back into names
+	haveCols bool          // columns are sized once the first page has arrived
+
+	area   image.Rectangle // where the table goes, in screen coordinates
+	footer image.Rectangle // the footer row
+}
+
+// NewTab wires a source to a table. pageSize applies to non-local sources.
+func NewTab(title string, src source.Source, pageSize int) *Tab {
+	t := &Tab{title: title}
+	var data table.Data
+	if src.Caps().Local {
+		t.win = window.New(src)
+		data = t.win
+	} else {
+		size := min(max(pageSize, 10), MaxPageSize)
+		// One request per page, and no prefetching beyond the page on screen.
+		t.win = window.New(src, window.WithPageSize(size), window.WithMargin(0))
+		t.slice = table.NewSlice(t.win, size)
+		t.pager = pager.New(size)
+		data = t.slice
+	}
+	t.table = table.New(table.WithData(data))
+	return t
+}
+
+// Close stops everything the tab has in flight. The tab is not used afterwards.
+func (t *Tab) Close() { t.win.Close() }
+
+// Init starts loading the source.
+func (t *Tab) Init() tea.Cmd { return t.win.Init() }
+
+// Read-only views for the shell and for tests.
+func (t *Tab) Title() string          { return t.title }
+func (t *Tab) Table() table.Model     { return t.table }
+func (t *Tab) Pager() pager.Model     { return t.pager }
+func (t *Tab) Slice() *table.Slice    { return t.slice }
+func (t *Tab) Window() *window.Window { return t.win }
+
+// Ready reports whether the first page has loaded.
+func (t *Tab) Ready() bool { return t.win.Ready() }
+
+// setArea positions the table and footer, in screen coordinates.
+func (t *Tab) setArea(tableRect, footerRect image.Rectangle) {
+	t.area, t.footer = tableRect, footerRect
+	t.layout()
+}
+
+func (t *Tab) layout() {
+	if t.area.Empty() {
+		return
+	}
+	t.table.SetSize(t.area.Dx(), t.area.Dy())
+	t.table.SetOrigin(t.area.Min.X, t.area.Min.Y)
+	t.pager.SetOrigin(t.footer.Min.X, t.footer.Min.Y)
+}
+
+// syncPager keeps the pager's page count and the table's slice in step with
+// the data, which may grow or shrink as pages arrive.
+func (t *Tab) syncPager() {
+	if t.slice == nil {
+		return
+	}
+	n, _ := t.win.Len()
+	t.pager.SetTotal(n)
+	t.slice.SetRange(t.pager.Start(), t.pager.PerPage)
+}
+
+// tableColumns maps a source's schema onto the table's columns: key glyphs,
+// type labels, sort arrows and number alignment all come from the metadata, and
+// all of it is optional.
+func tableColumns(schema source.Schema, caps source.Caps) []table.Column {
+	cols := make([]table.Column, len(schema.Columns))
+	for i, c := range schema.Columns {
+		tc := table.Column{Title: c.Name, Label: c.Label}
+		switch {
+		case c.Flags&source.PrimaryKey != 0:
+			tc.Key = table.KeyPrimary
+		case c.Flags&source.Reference != 0:
+			tc.Key = table.KeyForeign
+		}
+		tc.Sortable = c.Flags&source.Sortable != 0 && caps.MaxSortKeys > 0
+		if c.Kind == source.KindNumber {
+			tc.Align = table.AlignRight
+		}
+		cols[i] = tc
+	}
+	return cols
+}
+
+// applySort makes the source re-query in the new order. The table never
+// reorders anything itself; it asked, and here the answer is fetched. A new
+// sort starts again from the top of page 1.
+func (t *Tab) applySort(keys []table.SortKey) tea.Cmd {
+	sort := make([]source.SortKey, 0, len(keys))
+	for _, k := range keys {
+		if k.Col >= 0 && k.Col < len(t.schema.Columns) {
+			sort = append(sort, source.SortKey{Column: t.schema.Columns[k.Col].Name, Desc: k.Desc})
+		}
+	}
+	cmds := []tea.Cmd{t.win.SetQuery(source.Query{Sort: sort})}
+	t.table.SetSort(keys)
+	if t.slice != nil {
+		t.pager.SetPage(0)
+		t.slice.SetRange(0, t.pager.PerPage)
+	}
+	t.table.ToTop()
+	t.layout()
+	cmds = append(cmds, t.table.Prefetch())
+	return tea.Batch(cmds...)
+}
+
+// Update handles a message for this tab. Window messages and mouse messages
+// are always processed (a scrollbar drag must end wherever the pointer is
+// released); keys only count when the bench has focus.
+func (t *Tab) Update(msg tea.Msg, focused bool) tea.Cmd {
+	var cmds []tea.Cmd
+	switch msg := msg.(type) {
+	case table.SortMsg:
+		return t.applySort(msg.Keys)
+	case tea.KeyPressMsg:
+		if !focused {
+			return nil
+		}
+		if msg.String() == "r" {
+			cmds = append(cmds, t.win.Retry())
+		}
+	}
+
+	cmds = append(cmds, t.win.Update(msg)) // data first, so the rest sees fresh counts
+	if !t.haveCols && t.win.Ready() {
+		t.schema, _ = t.win.Schema()
+		caps := t.win.Caps()
+		t.table.SetMaxSortKeys(caps.MaxSortKeys)
+		t.table.SetColumns(table.FitColumns(tableColumns(t.schema, caps), t.win.Sample(), 6, maxColWidth))
+		t.haveCols = true
+	}
+
+	t.syncPager()
+	if t.slice != nil {
+		var changed bool
+		if t.pager, changed = t.pager.Update(msg); changed {
+			t.slice.SetRange(t.pager.Start(), t.pager.PerPage)
+			t.table.ToTop() // a new page starts at its first row
+		}
+	}
+
+	var cmd tea.Cmd
+	t.table, cmd = t.table.Update(msg)
+	cmds = append(cmds, cmd)
+	t.layout()                              // size, page and row count may all have changed
+	cmds = append(cmds, t.table.Prefetch()) // ask for whatever is now on screen
+	return tea.Batch(cmds...)
+}
+
+// Hint is a display-only binding: it never matches a key, it only documents a
+// gesture or key handled elsewhere.
+func Hint(keys, desc string) key.Binding {
+	return key.NewBinding(key.WithKeys("·"+keys), key.WithHelp(keys, desc))
+}
+
+// HelpGroups lists this tab's keys and mouse gestures for the help box.
+func (t *Tab) HelpGroups() [][]key.Binding {
+	groups := t.table.KeyMap.FullHelp()
+	var extra []key.Binding
+	if t.slice != nil {
+		extra = append(extra, Hint("click ‹ 3 ›", "change page"))
+	}
+	extra = append(extra, Hint("r", "retry a failed load"))
+	return append(groups, extra)
+}
