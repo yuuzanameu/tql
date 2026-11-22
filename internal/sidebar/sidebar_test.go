@@ -149,9 +149,9 @@ func TestTreeShowsConnectionsObjectsAndCounts(t *testing.T) {
 		" / filter",
 		"",
 		" ▾ people.csv",
-		"   people.csv" + strings.Repeat(" ", 11) + "1,250", // right-aligned, one cell of padding after
+		"    people.csv" + strings.Repeat(" ", 10) + "1,250", // right-aligned, one cell of padding after
 		" ▾ books.json",
-		"   books.json" + strings.Repeat(" ", 15) + "7",
+		"    books.json" + strings.Repeat(" ", 14) + "7",
 	}
 	for i, w := range want {
 		if got := strings.TrimRight(lines[i], " "); got != w {
@@ -169,7 +169,7 @@ func TestTreeShowsConnectionsObjectsAndCounts(t *testing.T) {
 
 func TestUnknownCountsShowNothing(t *testing.T) {
 	m := build(30, 8, stub{name: "x", objs: []connection.Object{{Name: "thing", Count: -1}}})
-	if l := strings.TrimRight(screen(m)[4], " "); l != "   thing" {
+	if l := strings.TrimRight(screen(m)[4], " "); l != "    thing" {
 		t.Errorf("%q", l)
 	}
 }
@@ -351,7 +351,7 @@ func TestLoadingErrorAndRetry(t *testing.T) {
 
 func TestEmptyConnection(t *testing.T) {
 	m := build(30, 8, stub{name: "nothing"})
-	if l := strings.TrimRight(screen(m)[4], " "); l != "   (nothing to open)" {
+	if l := strings.TrimRight(screen(m)[4], " "); l != "    (nothing to open)" {
 		t.Errorf("%q", l)
 	}
 	if x, y := at(m, 1); true {
@@ -438,9 +438,8 @@ func TestKeyboardNavigation(t *testing.T) {
 			t.Errorf("%q: %+v", k, cmd())
 		}
 	}
-	m, _ = key(m, "right")
-	if _, ok := func() (tea.Msg, bool) { _, c := key(m, "right"); return c(), true }(); !ok {
-		t.Error("right on an object opens it")
+	if _, cmd := key(m, "right"); cmd != nil {
+		t.Error("right on an object opens nothing")
 	}
 }
 
@@ -879,7 +878,7 @@ func TestFlatEntryKeyboardAndHighlight(t *testing.T) {
 	m := build(30, 12, file("a.csv", 3), file("b.csv", 4))
 	m.SetFocused(true)
 	m, _ = key(m, "down")
-	for _, k := range []string{"enter", "right", " "} {
+	for _, k := range []string{"enter", " "} {
 		_, cmd := key(m, k)
 		if cmd == nil {
 			t.Fatalf("%q opens nothing", k)
@@ -1102,5 +1101,34 @@ func TestAServerDoesNotConnectUntilItIsOpened(t *testing.T) {
 	m, _ = drive(m, cmd)
 	if calls != 1 {
 		t.Errorf("%d calls", calls)
+	}
+}
+
+func TestTheRightArrowNeverOpensATab(t *testing.T) {
+	m := build(30, 12, stub{name: "prod", objs: objs("books", "authors")}, stub{name: "a.csv", kind: "file", objs: objs("a.csv")})
+	m, _ = key(m, "down") // books
+	m, cmd := key(m, "right")
+	if cmd != nil {
+		t.Error("right on an object opens nothing")
+	}
+	m, _ = key(m, "enter")
+	_, cmd = key(m, "enter")
+	if cmd == nil {
+		t.Error("enter on an object still opens it")
+	}
+	f := build(30, 12, stub{name: "a.csv", kind: "file", objs: objs("a.csv")})
+	if _, cmd := key(f, "right"); cmd != nil {
+		t.Error("right on a file opens nothing either")
+	}
+}
+
+func TestResourcesAreNestedUnderTheirConnection(t *testing.T) {
+	m := build(30, 12, stub{name: "prod", objs: objs("books")})
+	l := screen(m)
+	conn, obj := l[3], l[4]
+	ci := ansi.StringWidth(conn[:strings.Index(conn, "prod")])
+	oi := ansi.StringWidth(obj[:strings.Index(obj, "books")])
+	if oi != ci+1 {
+		t.Errorf("a resource starts one cell right of its connection's name:\n%s\n%s", conn, obj)
 	}
 }

@@ -602,8 +602,10 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 					return m.activate(m.cursor)
 				}
 				move(m.cursor + 1) // already open: step into it
-			case rowObject, rowError, rowFlat:
-				return m.activate(m.cursor)
+			case rowError:
+				return m.activate(m.cursor) // retrying is not opening anything
+				// An object or a file is opened with enter (or a click) only: expanding
+				// with the arrow keys must never leave a trail of tabs.
 			}
 		}
 	case is(keymap.SidebarCollapse):
@@ -865,13 +867,13 @@ func (m Model) renderRow(r row, idx, cw int) string {
 		if o.Count >= 0 {
 			right = commas(o.Count)
 		}
-		lead = "   "
+		lead = "    " // nested one cell under its connection
 	case rowLoading:
-		left, leftStyle, lead = "loading…", on(dimStyle), "   "
+		left, leftStyle, lead = "loading…", on(dimStyle), "    "
 	case rowError:
-		left, leftStyle, lead = "! "+e.err.Error(), on(warnStyle), "   "
+		left, leftStyle, lead = "! "+e.err.Error(), on(warnStyle), "    "
 	case rowEmpty:
-		left, leftStyle, lead = "(nothing to open)", on(dimStyle), "   "
+		left, leftStyle, lead = "(nothing to open)", on(dimStyle), "    "
 	}
 
 	// [lead][left ...][gap][right][pad]. When the row is too narrow for both the

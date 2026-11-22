@@ -720,20 +720,15 @@ func (m Model) renderLine(r int) string {
 	return sb.String()
 }
 
-// fill paints the space after the last column for line r (-1 = header) in the colour
-// the line's other cells have: the header's, the highlight of the active or selected
-// row, or the even/odd row colour.
+// fill paints the space after the last column for line r (-1 = header) as if the row
+// colour simply went on: the header's, or the even/odd row colour. Highlights (the
+// active cell or row, a selection) stay within the real columns.
 func (m Model) fill(r int) string {
 	if r < 0 {
 		return m.styles.Header.Render(spaces(m.fillW))
 	}
 	base := lookRow
-	switch {
-	case m.rowMode && r == m.active.Row:
-		base = lookActive
-	case m.rowSelected(r):
-		base = lookSelected
-	case r%2 != 0:
+	if r%2 != 0 {
 		base = lookAltRow
 	}
 	return m.paints.get(m.styles, base, fgNone).wrap(spaces(m.fillW))

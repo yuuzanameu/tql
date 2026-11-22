@@ -632,14 +632,27 @@ func TestSpaceAfterTheLastColumnIsPaintedLikeTheRows(t *testing.T) {
 	}
 }
 
-func TestRowModeAndSelectionExtendThroughTheFill(t *testing.T) {
+func TestHighlightsStayInsideTheColumnsNotTheFill(t *testing.T) {
 	m := sample(4, 2)
 	m.SetSize(120, 20)
 	m.SetRowMode(true)
 	st := m.styles
+	fill := strings.Repeat(" ", m.fillW)
 	lines := strings.Split(m.View(), "\n")
-	if !strings.Contains(lines[1], prefixOf(st.Active)+strings.Repeat(" ", m.fillW)) {
-		t.Error("the active row's highlight reaches the edge in row mode")
+	if strings.Contains(lines[1], prefixOf(st.Active)+fill) || !strings.Contains(lines[1], prefixOf(st.Row)+fill) {
+		t.Error("the active row's highlight stops at the last column")
+	}
+	m.SetRowMode(false)
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'V', Text: "V"}) // select rows
+	lines = strings.Split(m.View(), "\n")
+	if strings.Contains(lines[1], prefixOf(st.Selected)+fill) || !strings.Contains(lines[1], prefixOf(st.Row)+fill) {
+		t.Error("a row selection stops at the last column too")
+	}
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'v', Text: "v"})
+	lines = strings.Split(m.View(), "\n")
+	if strings.Contains(lines[1], prefixOf(st.Selected)+fill) {
+		t.Error("and so does a cell selection")
 	}
 }
 

@@ -442,7 +442,7 @@ func TestAFileThatCannotBeReadShowsInTheSidebar(t *testing.T) {
 	h := multi(t, 120, 40, connection.File(bad, ""), connection.File(good, ""))
 	// The app started fine; the failure is a row in the list.
 	h.wantSidebar("bad.json")
-	h.wantSidebar("expected a JSON array")
+	h.wantSidebar("expected a JSON")
 	if !strings.HasSuffix(h.sidebarLine(3), "!") {
 		t.Errorf("the file's own row carries the marker: %q", h.sidebarLine(3))
 	}
@@ -457,7 +457,7 @@ func TestAFileThatCannotBeReadShowsInTheSidebar(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.clickTreeRow(0)
-	h.wantNoSidebarText("expected a JSON array")
+	h.wantNoSidebarText("expected a JSON")
 	if !strings.HasSuffix(h.sidebarLine(3), " 2") {
 		t.Fatalf("after the retry bad.json lists its 2 rows: %q", h.sidebarLine(3))
 	}
@@ -471,12 +471,12 @@ func TestAFileThatCannotBeReadShowsInTheSidebar(t *testing.T) {
 func TestClickingTheErrorLineRetriesToo(t *testing.T) {
 	bad := writeTemp(t, "bad.json", `{"not":"an array"}`)
 	h := multi(t, 120, 40, connection.File(bad, ""))
-	h.wantSidebar("expected a JSON array")
+	h.wantSidebar("expected a JSON")
 	if err := os.WriteFile(bad, []byte(twoBooksJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	h.clickTreeRow(1) // the error line under the file
-	h.wantNoSidebarText("expected a JSON array")
+	h.wantNoSidebarText("expected a JSON")
 	if !strings.HasSuffix(h.sidebarLine(3), " 2") {
 		t.Errorf("%q", h.sidebarLine(3))
 	}
