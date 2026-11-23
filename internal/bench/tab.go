@@ -347,6 +347,9 @@ func (t *Tab) Update(msg tea.Msg, focused bool) tea.Cmd {
 		t.schemaView, cmd = t.schemaView.Update(msg)
 		return cmd
 	}
+	if mm, ok := msg.(tea.MouseMsg); ok && t.query != nil && t.queryMouse(mm) {
+		return nil
+	}
 	if mm, ok := msg.(tea.MouseMsg); ok {
 		if cmd, done := t.viewerMouse(mm); done {
 			t.layout()

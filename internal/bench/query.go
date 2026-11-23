@@ -59,7 +59,23 @@ type queryState struct {
 	editorR image.Rectangle // where the editor, the rule under it and the results are
 	ruleY   int
 	resultR image.Rectangle
+
+	relayout     func()    // lays the tab out again (an enlarged pane follows the keyboard)
+	edRows       int       // the editor's height the user chose (0: the default share)
+	maxed        int       // maxEditor or maxResults while one pane is enlarged, else 0
+	dragDiv      bool      // the divider is being dragged
+	divHot       bool      // the pointer is over it
+	lastDivClick time.Time // for a double click, which puts the split back
 }
+
+const (
+	maxEditor  = 1
+	maxResults = 2
+
+	minPaneRows = 3  // neither pane is made smaller than this when there is room
+	resizeStep  = 2  // rows per alt+= / alt+-
+	maxedShare  = 85 // the enlarged pane's share, in percent: the other one stays in view
+)
 
 // NewQueryTab opens an editor on a connection. title is what the tab says.
 func NewQueryTab(conn int, connName string, run RunFunc, pageSize int, km keymap.Map) *Tab {
@@ -67,6 +83,7 @@ func NewQueryTab(conn int, connName string, run RunFunc, pageSize int, km keymap
 	q := &queryState{conn: conn, connName: connName, run: run, id: int(nextQueryID.Add(1)), editorFocus: true}
 	q.editor = editor.New()
 	q.editor.SetFocused(true)
+	q.relayout = t.layout
 	t.query = q
 	t.SetKeymap(km)
 	return t
@@ -123,6 +140,16 @@ func (t *Tab) Running() bool { return t.query != nil && t.query.running }
 
 // setFocus chooses between the editor and the results for the keyboard.
 func (q *queryState) setFocus(editor bool) {
+	if editor != q.editorFocus && q.maxed != 0 {
+		// The enlarged pane follows the keyboard, so the one you are in stays big.
+		q.maxed = maxResults
+		if editor {
+			q.maxed = maxEditor
+		}
+		if q.relayout != nil {
+			defer q.relayout()
+		}
+	}
 	q.editorFocus = editor
 	q.syncEditor(q.active)
 }
@@ -159,6 +186,14 @@ func (t *Tab) EditorInsert() bool {
 	return t.EditorFocused() && t.query.editor.Mode() == editor.Insert
 }
 
+// ResultRows is how many rows the results pane has (0 for a tab with no editor).
+func (t *Tab) ResultRows() int {
+	if t.query == nil {
+		return 0
+	}
+	return t.query.resultR.Dy()
+}
+
 // EditorRect is where the editor is on screen.
 func (t *Tab) EditorRect() image.Rectangle {
 	if t.query == nil {
@@ -188,11 +223,80 @@ func (t *Tab) EditorMode() string {
 func (t *Tab) layoutQuery() {
 	q, a := t.query, t.area
 	h := a.Dy()
-	edH := max(min(h*45/100, h-2), 1)
+	edH := q.editorRows(h)
 	q.editorR = image.Rect(a.Min.X, a.Min.Y, a.Max.X, a.Min.Y+edH)
 	q.ruleY = a.Min.Y + edH
 	q.resultR = image.Rect(a.Min.X, min(q.ruleY+1, a.Max.Y), a.Max.X, a.Max.Y)
 	q.editor.SetSize(a.Dx(), edH)
+}
+
+// editorRows is how tall the editor is in a tab h rows high (the rule takes one row).
+func (q *queryState) editorRows(h int) int {
+	total := h - 1
+	edH := max(min(h*45/100, h-2), 1) // the default share
+	if q.edRows > 0 {
+		edH = q.edRows
+	}
+	if q.maxed != 0 {
+		other := max(minPaneRows, total*(100-maxedShare)/100)
+		if q.maxed == maxEditor {
+			edH = total - other
+		} else {
+			edH = other
+		}
+	}
+	if total >= 2*minPaneRows {
+		return min(max(edH, minPaneRows), total-minPaneRows)
+	}
+	return min(max(edH, 1), max(total-1, 1))
+}
+
+// setEditorRows puts the divider so that the editor is n rows tall, leaving a maximized
+// state (the user is choosing a size now).
+func (t *Tab) setEditorRows(n int) {
+	t.query.edRows, t.query.maxed = n, 0
+	t.layout()
+}
+
+// ResizeQuery makes the focused pane of a query tab bigger (d > 0) or smaller by d rows,
+// or puts the split back (reset). It reports whether it was a query tab that this applies
+// to: with the JSON viewer open and the results focused, the keys are the viewer's width.
+func (t *Tab) ResizeQuery(d int, reset bool) bool {
+	q := t.query
+	if q == nil || (!q.editorFocus && t.viewerShown()) {
+		return false
+	}
+	if reset {
+		q.edRows, q.maxed = 0, 0
+		t.layout()
+		return true
+	}
+	cur := q.editorR.Dy()
+	if q.editorFocus {
+		t.setEditorRows(cur + d)
+	} else {
+		t.setEditorRows(cur - d)
+	}
+	return true
+}
+
+// ToggleMaximize makes the focused pane take most of the tab (the other stays in view,
+// small, so it is clear it is still there), or gives the space back.
+func (t *Tab) ToggleMaximize() {
+	q := t.query
+	if q == nil {
+		return
+	}
+	want := maxResults
+	if q.editorFocus {
+		want = maxEditor
+	}
+	if q.maxed == want {
+		q.maxed = 0
+	} else {
+		q.maxed = want
+	}
+	t.layout()
 }
 
 // dataArea is where the table (and the JSON viewer beside it) goes: all the content
@@ -295,6 +399,9 @@ func (t *Tab) queryKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			q.setFocus(false)
 		}
 		return nil, true
+	case t.keys.Is(keymap.QueryMaximize, msg):
+		t.ToggleMaximize()
+		return nil, true
 	case msg.String() == "esc" && q.running:
 		t.cancelQuery()
 		return nil, true
@@ -310,6 +417,45 @@ func (t *Tab) queryPaste(msg tea.PasteMsg) tea.Cmd {
 		return nil
 	}
 	return t.query.editor.Update(msg)
+}
+
+// queryMouse handles the mouse on the divider between the editor and the results: a
+// click starts a drag (a double click puts the split back), motion with the button
+// held moves it, release ends it. It reports whether it consumed the event.
+func (t *Tab) queryMouse(msg tea.MouseMsg) bool {
+	q := t.query
+	m := msg.Mouse()
+	onRule := m.Y == q.ruleY && m.X >= t.area.Min.X && m.X < t.area.Max.X
+	switch ev := msg.(type) {
+	case tea.MouseClickMsg:
+		if ev.Button != tea.MouseLeft || !onRule {
+			return false
+		}
+		now := t.now()
+		if now.Sub(q.lastDivClick) < doubleClick {
+			q.edRows, q.maxed, q.dragDiv, q.lastDivClick = 0, 0, false, time.Time{}
+			t.layout()
+			return true
+		}
+		q.lastDivClick, q.dragDiv = now, true
+		return true
+	case tea.MouseMotionMsg:
+		if q.dragDiv {
+			if ev.Button != tea.MouseLeft { // released outside the window
+				q.dragDiv = false
+				return false
+			}
+			t.setEditorRows(ev.Y - t.area.Min.Y)
+			return true
+		}
+		q.divHot = onRule
+	case tea.MouseReleaseMsg:
+		if q.dragDiv {
+			q.dragDiv = false
+			return true
+		}
+	}
+	return false
 }
 
 // queryClick moves the keyboard to the part of the tab that was clicked.
@@ -378,6 +524,8 @@ func elapsed(d time.Duration) string {
 
 var (
 	ruleStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("#1E4951"))
+	ruleHot    = lipgloss.NewStyle().Foreground(lipgloss.Color("#93A1A1"))
+	ruleDrag   = lipgloss.NewStyle().Foreground(lipgloss.Color("#FFB454"))
 	chipStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("#B5C0C0")).Background(theme.Raised)
 	hintLabel  = lipgloss.NewStyle().Foreground(lipgloss.Color("#657B83"))
 	resultNote = lipgloss.NewStyle().Foreground(lipgloss.Color("#93A1A1"))
@@ -409,7 +557,14 @@ func (t *Tab) queryLines(w, h int) []string {
 		out = append(out, padStyled(ansi.Truncate(l, w, ""), w, editorBG))
 	}
 	if len(out) < h {
-		out = append(out, ruleStyle.Render(strings.Repeat("─", w)))
+		rule := ruleStyle
+		switch {
+		case q.dragDiv:
+			rule = ruleDrag
+		case q.divHot:
+			rule = ruleHot
+		}
+		out = append(out, rule.Render(strings.Repeat("─", w)))
 	}
 	rest := h - len(out)
 	if rest <= 0 {

@@ -961,6 +961,9 @@ func (m *Model) resizeFocused(grow, reset bool) {
 	if !grow {
 		d = -resizeStep
 	}
+	if m.focus == FocusBench && m.bench.ResizeQuery(d, reset) {
+		return // a query tab: the split between its editor and its results
+	}
 	viewer := m.focus == FocusBench && m.bench.ViewerOpen()
 	switch {
 	case viewer && m.bench.ViewerFocused(): // the viewer itself: wider means wider

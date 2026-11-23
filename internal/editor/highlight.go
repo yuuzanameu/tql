@@ -141,6 +141,9 @@ func categoryOf(tok chroma.Token, toks []chroma.Token, i int) cat {
 		switch strings.ToLower(v) {
 		case "true", "false", "null", "unknown":
 			return catConstant
+		case "name", "value", "status":
+			// Words Chroma lists as keywords that are, in practice, column names.
+			return catText
 		}
 		return catKeyword
 	case t.InCategory(chroma.Name):

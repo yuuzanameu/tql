@@ -188,6 +188,15 @@ func (m *Model) FocusEditor() {
 // capturing keys.
 func (m Model) EditingBox() bool { return m.Tab() != nil && m.Tab().EditingBox() }
 
+// ResizeQuery resizes the panes of the active tab if it is a query tab (see
+// Tab.ResizeQuery); it reports whether it did.
+func (m *Model) ResizeQuery(d int, reset bool) bool {
+	if t := m.Tab(); t != nil {
+		return t.ResizeQuery(d, reset)
+	}
+	return false
+}
+
 // EditorCursorCell is where the active tab's editor wants the terminal cursor.
 func (m Model) EditorCursorCell() (x, y int, bar, ok bool) {
 	if t := m.Tab(); t != nil {

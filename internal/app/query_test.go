@@ -594,3 +594,109 @@ func TestTheEditorColoursWhatIsTypedInTheConnectionsDialect(t *testing.T) {
 		t.Error("generic SQL colours keywords too")
 	}
 }
+
+// ---- resizing and maximizing the editor and the results ------------------------------------------
+
+func TestAltEqualsAndMinusResizeTheFocusedPaneOfAQueryTab(t *testing.T) {
+	h := multi(t, 140, 40, newQueryConn("prod"))
+	openQuery(t, h)
+	typeInto(h, "select 1")
+	ctrlEnter(h)
+	ed := func() int { return h.tab().EditorRect().Dy() }
+	def := ed()
+	h.press('=', tea.ModAlt) // the editor has the keyboard: it grows
+	if ed() != def+2 {
+		t.Errorf("editor %d, want %d", ed(), def+2)
+	}
+	h.press('-', tea.ModAlt)
+	h.press('-', tea.ModAlt)
+	if ed() != def-2 {
+		t.Errorf("editor %d, want %d", ed(), def-2)
+	}
+	for i := 0; i < 40; i++ {
+		h.press('-', tea.ModAlt)
+	}
+	if ed() < 3 {
+		t.Errorf("the editor keeps three rows: %d", ed())
+	}
+	h.press('0', tea.ModAlt)
+	if ed() != def {
+		t.Errorf("alt+0 puts the split back: %d, want %d", ed(), def)
+	}
+	// With the results focused, growing them takes rows from the editor.
+	h.press(tea.KeyDown, tea.ModAlt)
+	h.press('=', tea.ModAlt)
+	if ed() != def-2 {
+		t.Errorf("results grew: editor %d, want %d", ed(), def-2)
+	}
+	if h.m.Shell().SidebarWidth() != 28 {
+		t.Errorf("and the sidebar is not touched: %d", h.m.Shell().SidebarWidth())
+	}
+}
+
+func TestWithTheViewerOpenTheResultsKeysAreStillTheViewersWidth(t *testing.T) {
+	h := multi(t, 160, 40, newQueryConn("prod"))
+	openQuery(t, h)
+	typeInto(h, "select 1")
+	ctrlEnter(h)
+	h.press(tea.KeyDown, tea.ModAlt)
+	h.press('o', tea.ModCtrl) // the JSON viewer, with the keyboard
+	if !h.m.Bench().ViewerOpen() {
+		t.Fatal("the viewer is open")
+	}
+	ed, vw := h.tab().EditorRect().Dy(), h.tab().ViewerRect().Dx()
+	h.press('=', tea.ModAlt)
+	if h.tab().EditorRect().Dy() != ed || h.tab().ViewerRect().Dx() != vw+2 {
+		t.Errorf("the viewer widened (%d -> %d) and the split stayed (%d)", vw, h.tab().ViewerRect().Dx(), h.tab().EditorRect().Dy())
+	}
+	// From the editor the same keys move the split.
+	h.hoverBench()
+	h.press(tea.KeyUp, tea.ModAlt)
+	h.press('=', tea.ModAlt)
+	if h.tab().EditorRect().Dy() != ed+2 {
+		t.Errorf("from the editor: %d", h.tab().EditorRect().Dy())
+	}
+}
+
+func TestAltMGivesTheFocusedPaneMostOfTheTabAndAltMAgainGivesItBack(t *testing.T) {
+	h := multi(t, 140, 40, newQueryConn("prod"))
+	openQuery(t, h)
+	typeInto(h, "select 1")
+	ctrlEnter(h)
+	share := func(r int) int { return r * 100 / (h.tab().EditorRect().Dy() + h.tab().ResultRows()) }
+	def := h.tab().EditorRect().Dy()
+	h.press('m', tea.ModAlt)
+	if s := share(h.tab().EditorRect().Dy()); s < 80 || s > 90 || h.tab().ResultRows() < 3 {
+		t.Errorf("the editor takes %d%% and the results keep %d rows", s, h.tab().ResultRows())
+	}
+	h.wantText("select 1")
+	h.wantText("(NULL)") // the results are still visible, small
+	h.press(tea.KeyDown, tea.ModAlt)
+	if s := share(h.tab().ResultRows()); s < 80 || s > 90 || h.tab().EditorRect().Dy() < 3 {
+		t.Errorf("the results take %d%% once the keyboard is there", s)
+	}
+	h.press('m', tea.ModAlt)
+	if h.tab().EditorRect().Dy() != def {
+		t.Errorf("given back: %d, was %d", h.tab().EditorRect().Dy(), def)
+	}
+	// alt+m in the editor works while typing (it is not a letter).
+	h.press(tea.KeyUp, tea.ModAlt)
+	typeInto(h, "m")
+	h.press('m', tea.ModAlt)
+	if h.tab().Text() != "select 1m" {
+		t.Errorf("the plain m was typed: %q", h.tab().Text())
+	}
+}
+
+func TestDraggingTheDividerWithTheMouseInTheApp(t *testing.T) {
+	h := multi(t, 140, 40, newQueryConn("prod"))
+	openQuery(t, h)
+	r := h.tab().EditorRect()
+	y := r.Max.Y // the rule is the row under the editor
+	h.deliver(tea.MouseClickMsg{X: r.Min.X + 10, Y: y, Button: tea.MouseLeft})
+	h.deliver(tea.MouseMotionMsg{X: r.Min.X + 10, Y: y + 6, Button: tea.MouseLeft})
+	h.deliver(tea.MouseReleaseMsg{X: r.Min.X + 10, Y: y + 6, Button: tea.MouseLeft})
+	if got := h.tab().EditorRect().Dy(); got != r.Dy()+6 {
+		t.Errorf("the editor is %d rows, want %d", got, r.Dy()+6)
+	}
+}

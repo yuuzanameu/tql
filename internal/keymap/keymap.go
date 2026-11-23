@@ -127,9 +127,10 @@ const (
 	ViewerYankKey    = "viewer.yank_key"
 	ViewerYankBoth   = "viewer.yank_both"
 
-	QueryRun     = "query.run"
-	QueryEditor  = "query.focus_editor"
-	QueryResults = "query.focus_results"
+	QueryRun      = "query.run"
+	QueryEditor   = "query.focus_editor"
+	QueryResults  = "query.focus_results"
+	QueryMaximize = "query.maximize"
 
 	SchemaNext = "schema.next_section"
 	SchemaPrev = "schema.prev_section"
@@ -219,6 +220,7 @@ var registry = []Spec{
 	{ID: QueryRun, Keys: []string{"ctrl+enter"}, Desc: "run the query"},
 	{ID: QueryEditor, Keys: []string{"alt+up"}, Desc: "go to the editor"},
 	{ID: QueryResults, Keys: []string{"alt+down"}, Desc: "go to the results"},
+	{ID: QueryMaximize, Keys: []string{"alt+m"}, Desc: "make the focused pane (editor or results) take most of the tab, or give it back"},
 
 	{ID: SchemaNext, Keys: []string{"n", "tab"}, Desc: "next section (Columns, Relations, ...), wrapping"},
 	{ID: SchemaPrev, Keys: []string{"p", "shift+tab"}, Desc: "previous section, wrapping"},

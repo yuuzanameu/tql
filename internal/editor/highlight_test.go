@@ -156,3 +156,20 @@ func TestTheViewCarriesTheColours(t *testing.T) {
 		t.Error("the cursor line background (#053541) is behind the text")
 	}
 }
+
+func TestCommonColumnNamesAreNotKeywords(t *testing.T) {
+	n := New()
+	m := &n
+	m.SetLanguage("postgresql")
+	m.SetValue("select name, value, status from t where name = 'x'")
+	for _, w := range []string{"name", "value", "status"} {
+		r, c := find(t, m, w)
+		if catAt(t, m, r, c) != catText {
+			t.Errorf("%s is an identifier", w)
+		}
+	}
+	r, c := find(t, m, "select")
+	if catAt(t, m, r, c) != catKeyword {
+		t.Error("select still is a keyword")
+	}
+}
