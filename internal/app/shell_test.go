@@ -294,6 +294,7 @@ func TestQuitWorksFromAnyPane(t *testing.T) {
 	h := fakeHarness(t, 120, 40)
 	h.click(10, 10) // sidebar focused
 	h.key("q")
+	h.key("q") // the first only asks; the second quits
 	if !h.quit {
 		t.Error("q quits whichever pane has focus")
 	}
@@ -413,6 +414,7 @@ func TestEmptyBench(t *testing.T) {
 	h.collapseSidebar()
 	h.wantText("Nothing open")
 	h.key("q")
+	h.key("q") // the first only asks; the second quits
 	if !h.quit {
 		t.Error("q quits")
 	}

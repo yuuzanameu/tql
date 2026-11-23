@@ -410,6 +410,7 @@ func TestTheFilterBoxHandsKeysBack(t *testing.T) {
 	h.key("esc")
 	h.wantSidebar("people.csv")
 	h.key("q")
+	h.key("q") // the first only asks; the second quits
 	if !h.quit {
 		t.Error("q quits when the filter is not being edited")
 	}
@@ -634,6 +635,7 @@ func TestTheConnectionsPlaceholderTakesNoKeys(t *testing.T) {
 		t.Error("keys must not reach the hidden list")
 	}
 	h.key("q")
+	h.key("q") // the first only asks; the second quits
 	if !h.quit {
 		t.Error("q still quits")
 	}

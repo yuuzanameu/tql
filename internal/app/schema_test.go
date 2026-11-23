@@ -58,6 +58,7 @@ func TestEscQAndTheFooterButtonAllGoBackToTheData(t *testing.T) {
 	h.click(x+1, y)
 	h.wantNoText("Nullable")
 	h.key("q")
+	h.key("q") // the first only asks; the second quits
 	if !h.quit {
 		t.Error("q quits from the data")
 	}

@@ -428,6 +428,7 @@ func TestCtrlCIsEscapeAndNeverQuits(t *testing.T) {
 		t.Error("it closes the help box")
 	}
 	h.key("q")
+	h.key("q") // the first only asks; the second quits
 	if !h.quit {
 		t.Error("q quits")
 	}
@@ -655,6 +656,7 @@ func TestViewerKeysFoldAndEscReturnsToTheTable(t *testing.T) {
 		t.Errorf("q closes the viewer without quitting (quit=%v open=%v)", h.quit, h.m.Bench().ViewerOpen())
 	}
 	h.key("q")
+	h.key("q") // the first only asks; the second quits
 	if !h.quit {
 		t.Error("q quits from the table")
 	}
@@ -878,6 +880,7 @@ func TestReboundViewerAndTabKeys(t *testing.T) {
 		t.Error("Q closes the viewer first")
 	}
 	h.key("Q")
+	h.key("Q") // the first only asks; the second quits
 	if !h.quit {
 		t.Error("Q quits")
 	}

@@ -72,6 +72,7 @@ type Model struct {
 	opened    bool                  // that has happened (or the user opened something themselves)
 	listed    []*sidebar.ObjectsMsg // each connection's listing once it has arrived, in connection order
 
+	quitAsked  bool // q was pressed once: the footer asks for it again
 	byMouse    bool // the last thing the user did was click (so an object they clicked open does not pull the keyboard away from the pointer)
 	dragging   bool // the divider is being dragged
 	dividerHot bool // the pointer is over the divider
@@ -412,11 +413,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// byte for both; the ones that tell them apart get them treated alike), and
 	// ctrl+c is escape too: a habitual ctrl+c means "cancel", never "quit". Done
 	// here so every pane below sees an ordinary esc.
-	switch msg.(type) {
+	switch ev := msg.(type) {
 	case tea.KeyPressMsg:
 		m.byMouse = false
+		if m.quitAsked && !m.keys.Is(keymap.Quit, ev) {
+			m.cancelQuit() // any other key answers "no"
+		}
 	case tea.MouseClickMsg:
 		m.byMouse = true
+		m.cancelQuit()
 	}
 	if k, ok := msg.(tea.KeyPressMsg); ok {
 		if s := k.String(); s == "ctrl+[" || s == "ctrl+c" {
@@ -555,7 +560,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.bench.CloseViewer()
 			return m, m.bench.Prefetch()
 		case m.keys.Is(keymap.Quit, msg):
-			return m, tea.Quit
+			// One q is easy to press by accident: the first asks, the second quits.
+			if m.quitAsked {
+				return m, tea.Quit
+			}
+			m.quitAsked = true
+			m.bench.SetNotice("press " + m.keys.Short(keymap.Quit) + " again to quit  (any other key cancels)")
+			return m, nil
 		case m.keys.Is(keymap.Help, msg):
 			m.modal = true
 			return m, nil
@@ -977,5 +988,13 @@ func (m *Model) followPointer(ev tea.MouseMotionMsg, r layout.Rects) {
 		}
 		m.setFocus(FocusBench)
 		m.bench.HoverPane(ev.X, ev.Y)
+	}
+}
+
+// cancelQuit takes the "press q again" question back.
+func (m *Model) cancelQuit() {
+	if m.quitAsked {
+		m.quitAsked = false
+		m.bench.SetNotice("")
 	}
 }

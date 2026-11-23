@@ -40,6 +40,9 @@ func (t *Tab) viewErr() error {
 
 // label is the status text: the last error, or where we are in the data.
 func (t *Tab) label() (text string, style lipgloss.Style) {
+	if t.notice != "" {
+		return t.notice, warn
+	}
 	if err := t.viewErr(); err != nil {
 		return "error: " + err.Error() + "  (r: retry)", warn
 	}
@@ -125,8 +128,11 @@ func (t *Tab) Footer(width int) Footer {
 }
 
 // emptyFooter is the footer when no tab is open: only the help button.
-func emptyFooter(width int) Footer {
-	return compose("", 0, 0, "", dim, width, buttons{})
+func emptyFooter(width int) Footer { return noticeFooter(width, "") }
+
+// noticeFooter is the footer with no tab open, saying something if there is a notice.
+func noticeFooter(width int, notice string) Footer {
+	return compose("", 0, 0, notice, warn, width, buttons{})
 }
 
 // buttons says which of the footer's buttons are wanted and whether they are lit.

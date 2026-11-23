@@ -73,6 +73,7 @@ type Tab struct {
 	schemaID     int  // tells this tab's answers from another tab's
 	schemaLoaded bool // the structure has been read (r reads it again)
 
+	notice string // what the shell wants said in the footer for now ("press q again to quit")
 	status string // a short message in the footer ("copied 3 rows"), until the next key or click
 
 	area   image.Rectangle // where the table goes, in screen coordinates

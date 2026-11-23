@@ -37,6 +37,7 @@ type Model struct {
 	active     int // index into tabs; -1 when nothing is open
 	scroll     int // the first tab shown in the strip when the tabs do not all fit
 	rect       image.Rectangle
+	notice     string // shown in the footer over its usual text (see SetNotice)
 	focused    bool
 	hoverClose int // the tab whose close button the pointer is over, or -1
 	hoverTab   int // the tab the pointer is over, or -1
@@ -118,10 +119,15 @@ func (m *Model) SetRect(r image.Rectangle) {
 func (m Model) footer() Footer {
 	w := m.Geometry().FooterW
 	if m.Tab() == nil {
-		return emptyFooter(w)
+		return noticeFooter(w, m.notice)
 	}
+	m.Tab().notice = m.notice
 	return m.Tab().Footer(w)
 }
+
+// SetNotice puts a message in the footer, over whatever it usually says, until it is
+// set to "". The shell uses it for a question that waits for the next key.
+func (m *Model) SetNotice(s string) { m.notice = s }
 
 func (m Model) onHelpButton(x, y int) bool {
 	f, g := m.footer(), m.Geometry()

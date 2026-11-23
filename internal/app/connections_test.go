@@ -315,6 +315,7 @@ func TestTheAppOpensEmptyWithNoFiles(t *testing.T) {
 	h.wantText("no saved connections yet")
 	h.click(1, rail.GlyphY(rail.Tables))
 	h.key("q")
+	h.key("q") // the first only asks; the second quits
 	if !h.quit {
 		t.Error("q still quits")
 	}
