@@ -4,7 +4,6 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os"
 
@@ -73,7 +72,6 @@ type Model struct {
 	opened    bool                  // that has happened (or the user opened something themselves)
 	listed    []*sidebar.ObjectsMsg // each connection's listing once it has arrived, in connection order
 
-	debugKeys  bool // -debug-keys: the footer says what each key press was
 	quitAsked  bool // q was pressed once: the footer asks for it again
 	byMouse    bool // the last thing the user did was click (so an object they clicked open does not pull the keyboard away from the pointer)
 	dragging   bool // the divider is being dragged
@@ -96,9 +94,6 @@ type Options struct {
 	Store ConnectionStore
 	// StorePath is where the store writes, for the pop-up to say so.
 	StorePath string
-	// DebugKeys shows every key press in the footer, as the terminal sent it and as
-	// the program reads it (tql -debug-keys), to find out why a key does nothing.
-	DebugKeys bool
 	// Keymap says what each key does (the zero value is the default key map).
 	Keymap keymap.Map
 	// Tab is a tab that is open from the start (for tests and simple setups).
@@ -116,7 +111,6 @@ func New(o Options) Model {
 	}
 	m := Model{
 		keys:      km,
-		debugKeys: o.DebugKeys,
 		shell:     layout.New(layout.DefaultConfig()),
 		rail:      rail.New(),
 		tree:      sidebar.New(o.Connections),
@@ -415,23 +409,6 @@ func (m *Model) show(msg openedMsg) tea.Cmd {
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	next, cmd := m.update(msg)
-	if k, ok := msg.(tea.KeyPressMsg); ok && m.debugKeys {
-		if nm, ok := next.(Model); ok && !nm.quitAsked { // the quit question is more important
-			nm.bench.SetNotice(describeKey(k))
-			next = nm
-		}
-	}
-	return next, cmd
-}
-
-// describeKey is a key press as the terminal sent it, and what the program made of it.
-func describeKey(k tea.KeyPressMsg) string {
-	return fmt.Sprintf("key: String=%q Code=%q Text=%q Shifted=%q Mod=%d  =>  %q",
-		k.String(), k.Code, k.Text, k.ShiftedCode, int(k.Mod), shiftedKey(k).String())
-}
-
-func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// ctrl+[ is escape for people who type vim (most terminals send the very same
 	// byte for both; the ones that tell them apart get them treated alike), and
 	// ctrl+c is escape too: a habitual ctrl+c means "cancel", never "quit". Done

@@ -76,8 +76,6 @@ func main() {
 	fakeCols := flag.Int("cols", 0, "number of columns for -fake (default 8); try 30 to scroll sideways")
 	pageSize := flag.Int("page-size", bench.DefaultPageSize, "rows per page for non-local sources (10-500)")
 	latency := flag.Duration("latency", 0, "artificial per-request latency for -fake, e.g. 150ms")
-	showKeys := flag.Bool("show-keys", false, "show what the terminal sends for each key you press (to find out why a key does nothing), and exit")
-	debugKeys := flag.Bool("debug-keys", false, "show every key press in the footer as the terminal sent it and as tql reads it")
 	printKeys := flag.Bool("print-keys", false, "print every key binding in force, as settings-file tables to copy and edit, and exit")
 	writeKeys := flag.Bool("write-keys", false, "write the default key bindings into the settings file, replacing its [keys.*] tables (the old file is kept as .bak), and exit")
 	configPath := flag.String("config", "", "settings file with saved connections (default: $XDG_CONFIG_HOME/tql/config.toml)")
@@ -93,12 +91,6 @@ func main() {
 
 	// With no file the app simply opens, empty; the usage text is only for -h and
 	// -help (the flag package prints it and exits).
-	if *showKeys {
-		if err := runKeyShow(); err != nil {
-			fatal(err)
-		}
-		return
-	}
 	files := flag.Args()
 	cfg, err := loadConfig(*configPath, *configPath != "" && !*writeKeys) // -write-keys may create the file
 	if err != nil {
@@ -138,7 +130,7 @@ func main() {
 		storePath = config.DefaultPath()
 	}
 	p := tea.NewProgram(
-		app.New(app.Options{Connections: conns, PageSize: *pageSize, OpenFirst: true, Keymap: km, DebugKeys: *debugKeys, Store: config.Store{Path: storePath}, StorePath: storePath}),
+		app.New(app.Options{Connections: conns, PageSize: *pageSize, OpenFirst: true, Keymap: km, Store: config.Store{Path: storePath}, StorePath: storePath}),
 		tea.WithFilter(throttle.Filter),
 	)
 	throttle.Attach(p)

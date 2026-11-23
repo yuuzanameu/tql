@@ -73,19 +73,3 @@ func TestQStillClosesTheViewerAndTheStructureWithOneKey(t *testing.T) {
 		t.Error("that was only the question")
 	}
 }
-
-func TestDebugKeysShowsEachKeyInTheFooter(t *testing.T) {
-	h := start(t, fake.New(100), 160, 30)
-	h.m.debugKeys = true
-	h.deliver(tea.KeyPressMsg{Code: '4', Text: "4", Mod: tea.ModShift})
-	line := h.bottomLine()
-	for _, want := range []string{"key:", `Code='4'`, `Text="4"`, "Mod=1", `=>  "$"`} {
-		if !strings.Contains(line, want) {
-			t.Errorf("%q missing from %q", want, line)
-		}
-	}
-	h.key("q")
-	if !strings.Contains(h.bottomLine(), "press q again") {
-		t.Errorf("the quit question still wins: %q", h.bottomLine())
-	}
-}
