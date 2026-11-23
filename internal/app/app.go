@@ -548,9 +548,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// The table's filter box or a query editor is capturing keys: q, ? and the
 			// plain shell keys are ordinary input here. A query editor still leaves the
 			// shell keys that need ctrl or alt (close tab, new query, hop to the sidebar).
-			// ctrl+w is not one of them: many terminals send ctrl+backspace as ctrl+w, and in
-			// an editor that deletes a word. alt+w closes the tab from the editor.
-			if m.bench.EditorFocused() && !m.bench.EditingBox() && msg.Mod&(tea.ModCtrl|tea.ModAlt) != 0 && msg.String() != "ctrl+w" {
+			// ctrl+w is not one of them while typing (Insert mode): many terminals send
+			// ctrl+backspace as ctrl+w, and there it deletes a word, as in Neovim. In Normal
+			// mode it is the shell's again (close the tab); alt+w closes it from either.
+			if m.bench.EditorFocused() && !m.bench.EditingBox() && msg.Mod&(tea.ModCtrl|tea.ModAlt) != 0 && !(msg.String() == "ctrl+w" && m.bench.EditorInsert()) {
 				if cmd, handled := m.shellKey(msg); handled {
 					return m, cmd
 				}
@@ -867,6 +868,17 @@ func (m Model) View() tea.View {
 	v := tea.NewView(out)
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeAllMotion // hover needs motion events
+	// The query editor's cursor is the terminal's own: a bar while typing, a block
+	// otherwise. Nothing else on screen has a text cursor; a pop-up hides it.
+	if m.focus == FocusBench && !m.modal && !m.formOpen {
+		if x, y, bar, ok := m.bench.EditorCursorCell(); ok {
+			shape := tea.CursorBlock
+			if bar {
+				shape = tea.CursorBar
+			}
+			v.Cursor = &tea.Cursor{Position: tea.Position{X: x, Y: y}, Color: lipgloss.Color("#FFB454"), Shape: shape}
+		}
+	}
 	return v
 }
 

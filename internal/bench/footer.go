@@ -44,16 +44,25 @@ func (t *Tab) label() (text string, style lipgloss.Style) {
 		return t.notice, warn
 	}
 	if t.query != nil {
-		if t.status != "" && !t.query.running { // "copied 3 rows", "nothing to run"
-			return t.status, keyStyle
+		text, style = t.queryFooter()
+		if t.EditorFocused() && t.benchFocused { // the mode, as Vim shows it
+			text = strings.TrimRight(t.EditorMode()+"  "+text, " ")
 		}
-		if text, style, ok := t.queryLabel(); ok {
-			return text, style
-		}
-		text, style = t.dataLabel()
-		return text + t.querySuffix(), style
+		return text, style
 	}
 	return t.dataLabel()
+}
+
+// queryFooter is what a query tab's footer says apart from the editor's mode.
+func (t *Tab) queryFooter() (text string, style lipgloss.Style) {
+	if t.status != "" && !t.query.running { // "copied 3 rows", "nothing to run"
+		return t.status, keyStyle
+	}
+	if text, style, ok := t.queryLabel(); ok {
+		return text, style
+	}
+	text, style = t.dataLabel()
+	return text + t.querySuffix(), style
 }
 
 // dataLabel is the label of a tab that shows data.

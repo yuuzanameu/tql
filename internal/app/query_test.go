@@ -394,3 +394,172 @@ func TestTheEditorShowsItsCursorOnlyWhileItHasTheKeyboard(t *testing.T) {
 		t.Error("typing still works after all the hops")
 	}
 }
+
+// ---- Vim-style editing in the query tab ------------------------------------------------------
+
+func esc(h *harness) { h.deliver(tea.KeyPressMsg{Code: tea.KeyEscape}) }
+
+func TestAQueryEditorStartsInInsertModeAndEscGoesToNormalWithTheModeInTheFooter(t *testing.T) {
+	h := multi(t, 140, 36, newQueryConn("prod"))
+	openQuery(t, h)
+	if h.tab().EditorMode() != "INSERT" {
+		t.Fatalf("a new query is typed into at once: %s", h.tab().EditorMode())
+	}
+	h.wantText("INSERT")
+	typeInto(h, "select 1")
+	esc(h)
+	if h.tab().EditorMode() != "NORMAL" {
+		t.Fatal("esc leaves Insert mode")
+	}
+	h.wantText("NORMAL")
+	h.wantNoText("INSERT")
+	if _, col := h.tab().EditorPos(); col != 7 {
+		t.Errorf("the cursor steps back onto the last character: %d", col)
+	}
+	h.key("i")
+	h.wantText("INSERT")
+}
+
+func TestNormalModeKeysAreCommandsNotTextAndNotShellKeys(t *testing.T) {
+	h := multi(t, 140, 36, newQueryConn("prod"))
+	openQuery(t, h)
+	typeInto(h, "select 1")
+	h.key("enter")
+	typeInto(h, "from t")
+	esc(h)
+	h.key("q") // not the quit question: Normal mode has no q command, and the key is dropped
+	if h.quit || strings.Contains(h.bottomLine(), "press q again") {
+		t.Fatal("q in the editor never asks to quit")
+	}
+	h.key("g")
+	h.key("g")
+	if row, _ := h.tab().EditorPos(); row != 0 {
+		t.Errorf("gg goes to the first line: %d", row)
+	}
+	h.key("d")
+	h.key("d")
+	if got := h.tab().Text(); got != "from t" {
+		t.Errorf("dd deletes the line: %q", got)
+	}
+	h.key("u")
+	if got := h.tab().Text(); got != "select 1\nfrom t" {
+		t.Errorf("u undoes it: %q", got)
+	}
+	h.press('r', tea.ModCtrl)
+	if got := h.tab().Text(); got != "from t" {
+		t.Errorf("ctrl+r redoes it: %q", got)
+	}
+	h.key("?") // not help: the editor has the keyboard
+	if h.m.HelpOpen() {
+		t.Error("? is not help while editing")
+	}
+}
+
+func TestCtrlWClosesTheTabInNormalModeAndDeletesAWordInInsertMode(t *testing.T) {
+	h := multi(t, 140, 36, newQueryConn("prod"))
+	openQuery(t, h)
+	typeInto(h, "select foo")
+	h.press('w', tea.ModCtrl)
+	if got := h.tab().Text(); got != "select " || len(h.m.Bench().Tabs()) != 1 {
+		t.Fatalf("Insert mode: ctrl+w deletes a word and the tab stays: %q", got)
+	}
+	esc(h)
+	h.press('w', tea.ModCtrl)
+	if len(h.m.Bench().Tabs()) != 0 {
+		t.Error("Normal mode: ctrl+w is the shell's, as in Neovim it is the window command")
+	}
+}
+
+func TestParagraphKeysAndTheNeovimStyleCtrlArrowsMoveInTheEditor(t *testing.T) {
+	h := multi(t, 140, 36, newQueryConn("prod"))
+	openQuery(t, h)
+	typeInto(h, "a")
+	h.key("enter")
+	h.key("enter")
+	typeInto(h, "b")
+	esc(h)
+	h.key("g")
+	h.key("g")
+	h.press(tea.KeyDown, tea.ModCtrl)
+	if row, _ := h.tab().EditorPos(); row != 1 {
+		t.Errorf("ctrl+down is }: row %d", row)
+	}
+	h.press(tea.KeyUp, tea.ModCtrl)
+	if row, _ := h.tab().EditorPos(); row != 0 {
+		t.Errorf("ctrl+up is {: row %d", row)
+	}
+}
+
+func TestModeShownOnlyWhileTheEditorHasTheKeyboard(t *testing.T) {
+	h := multi(t, 140, 36, newQueryConn("prod"))
+	openQuery(t, h)
+	typeInto(h, "select 1")
+	ctrlEnter(h)
+	h.wantText("INSERT")
+	h.press(tea.KeyDown, tea.ModAlt) // to the results
+	h.wantNoText("INSERT")
+	h.wantNoText("NORMAL")
+	h.press(tea.KeyUp, tea.ModAlt)
+	h.wantText("INSERT")
+	h.press(tea.KeyLeft, tea.ModAlt) // the sidebar
+	h.wantNoText("INSERT")
+}
+
+func TestClickingInTheEditorPutsTheCursorThere(t *testing.T) {
+	h := multi(t, 140, 36, newQueryConn("prod"))
+	openQuery(t, h)
+	typeInto(h, "select 1")
+	h.key("enter")
+	typeInto(h, "from table_name")
+	esc(h)
+	r := h.tab().EditorRect()
+	h.click(r.Min.X+4+7, r.Min.Y) // the 8th character of the first line (the gutter is 4 wide)
+	if row, col := h.tab().EditorPos(); row != 0 || col != 7 {
+		t.Errorf("%d,%d", row, col)
+	}
+	h.click(r.Min.X+4+3, r.Min.Y+1)
+	if row, col := h.tab().EditorPos(); row != 1 || col != 3 {
+		t.Errorf("%d,%d", row, col)
+	}
+}
+
+func TestTheTerminalCursorIsABarWhileTypingAndABlockOtherwise(t *testing.T) {
+	h := multi(t, 140, 36, newQueryConn("prod"))
+	openQuery(t, h)
+	typeInto(h, "select 1")
+	cur := func() *tea.Cursor { return h.m.View().Cursor }
+	c := cur()
+	if c == nil || c.Shape != tea.CursorBar {
+		t.Fatalf("Insert mode: a bar: %+v", c)
+	}
+	r := h.tab().EditorRect()
+	if c.Y != r.Min.Y || c.X != r.Min.X+4+len("select 1") {
+		t.Errorf("right after the text: %d,%d (editor at %v)", c.X, c.Y, r)
+	}
+	esc(h)
+	if c = cur(); c == nil || c.Shape != tea.CursorBlock || c.X != r.Min.X+4+len("select 1")-1 {
+		t.Errorf("Normal mode: a block on the last character: %+v", c)
+	}
+	h.key("?") // Normal mode: not help
+	h.key("i")
+	h.press(tea.KeyLeft, tea.ModAlt) // the sidebar has the keyboard
+	if cur() != nil {
+		t.Error("no text cursor while the sidebar has the keyboard")
+	}
+	h.press(tea.KeyRight, tea.ModAlt)
+	if cur() == nil {
+		t.Error("and it is back with the editor")
+	}
+	h.press(tea.KeyDown, tea.ModAlt)
+	ctrlEnter(h)
+	h.press(tea.KeyDown, tea.ModAlt)
+	if cur() != nil {
+		t.Error("none while the results have it")
+	}
+	h.press(tea.KeyUp, tea.ModAlt)
+	h.deliver(tea.KeyPressMsg{Code: '?', Text: "?"})
+	h.m.modal = true
+	if cur() != nil {
+		t.Error("none under the help box")
+	}
+}

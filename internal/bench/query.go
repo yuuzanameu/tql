@@ -5,16 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
 
-	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"tql/internal/editor"
 	"tql/internal/keymap"
 	"tql/internal/source"
 	"tql/internal/source/memory"
@@ -46,7 +45,7 @@ type queryState struct {
 	run      RunFunc
 	id       int
 
-	editor      textarea.Model
+	editor      editor.Model
 	editorFocus bool // the editor has the keyboard (the results do otherwise)
 	active      bool // the bench has the keyboard at all
 
@@ -66,8 +65,8 @@ type queryState struct {
 func NewQueryTab(conn int, connName string, run RunFunc, pageSize int, km keymap.Map) *Tab {
 	t := NewTab("query · "+connName, memory.New(source.Schema{KeyCol: -1}, nil), pageSize)
 	q := &queryState{conn: conn, connName: connName, run: run, id: int(nextQueryID.Add(1)), editorFocus: true}
-	q.editor = newEditor()
-	q.editor.Focus()
+	q.editor = editor.New()
+	q.editor.SetFocused(true)
 	t.query = q
 	t.SetKeymap(km)
 	return t
@@ -115,34 +114,6 @@ func (t *Tab) SetText(s string) {
 // Running reports whether a query is on its way.
 func (t *Tab) Running() bool { return t.query != nil && t.query.running }
 
-func newEditor() textarea.Model {
-	ta := textarea.New()
-	ta.Prompt = ""
-	ta.ShowLineNumbers = true
-	ta.CharLimit = 0
-	ta.MaxHeight = 0
-	ta.MaxWidth = 0
-	bg := lipgloss.NewStyle().Background(theme.Content)
-	st := textarea.StyleState{
-		Base:             bg,
-		Text:             bg.Foreground(lipgloss.Color("#B5C0C0")),
-		LineNumber:       bg.Foreground(lipgloss.Color("#3F6671")),
-		CursorLineNumber: bg.Foreground(lipgloss.Color("#93A1A1")),
-		CursorLine:       bg,
-		EndOfBuffer:      bg.Foreground(lipgloss.Color("#3F6671")),
-		Placeholder:      bg.Foreground(lipgloss.Color("#3F6671")),
-		Prompt:           bg,
-		Selection:        lipgloss.NewStyle().Background(lipgloss.Color("#1E4951")).Foreground(lipgloss.Color("#EEE8D5")),
-	}
-	ta.SetStyles(textarea.Styles{
-		Focused: st,
-		Blurred: st,
-		Cursor:  textarea.CursorStyle{Color: lipgloss.Color("#FFB454"), Shape: tea.CursorBlock, Blink: false},
-	})
-	ta.SetVirtualCursor(true)
-	return ta
-}
-
 // setFocus chooses between the editor and the results for the keyboard.
 func (q *queryState) setFocus(editor bool) {
 	q.editorFocus = editor
@@ -154,15 +125,57 @@ func (q *queryState) setFocus(editor bool) {
 // sidebar, not a pop-up).
 func (q *queryState) syncEditor(benchFocused bool) {
 	q.active = benchFocused
-	if benchFocused && q.editorFocus {
-		q.editor.Focus()
-	} else {
-		q.editor.Blur()
-	}
+	q.editor.SetFocused(benchFocused && q.editorFocus)
 }
 
 // EditorCursor reports whether the editor is drawing its cursor.
 func (t *Tab) EditorCursor() bool { return t.query != nil && t.query.editor.Focused() }
+
+// EditorCursorCell is where the editor's cursor is on screen, and whether it is a bar
+// (Insert mode) or a block. ok is false when the editor is not showing a cursor.
+func (t *Tab) EditorCursorCell() (x, y int, bar, ok bool) {
+	q := t.query
+	if q == nil || !q.editor.Focused() {
+		return 0, 0, false, false
+	}
+	cx, cy, vis := q.editor.CursorCell()
+	if !vis || cy >= q.editorR.Dy() {
+		return 0, 0, false, false
+	}
+	return q.editorR.Min.X + cx, q.editorR.Min.Y + cy, q.editor.Mode() == editor.Insert, true
+}
+
+// EditorInsert reports whether the editor has the keyboard and is in Insert mode. In
+// Normal mode ctrl+w is the shell's (close the tab), as in Neovim it is the window
+// command; in Insert mode it deletes a word.
+func (t *Tab) EditorInsert() bool {
+	return t.EditorFocused() && t.query.editor.Mode() == editor.Insert
+}
+
+// EditorRect is where the editor is on screen.
+func (t *Tab) EditorRect() image.Rectangle {
+	if t.query == nil {
+		return image.Rectangle{}
+	}
+	return t.query.editorR
+}
+
+// EditorPos is the editor's cursor: its line and the rune index in it.
+func (t *Tab) EditorPos() (row, col int) {
+	if t.query == nil {
+		return 0, 0
+	}
+	c := t.query.editor.Cursor()
+	return c.Row, c.Col
+}
+
+// EditorMode is "NORMAL" or "INSERT" (empty for a tab with no editor).
+func (t *Tab) EditorMode() string {
+	if t.query == nil {
+		return ""
+	}
+	return t.query.editor.Mode().Name()
+}
 
 // layoutQuery divides the content area: the editor on top, a rule, the results below.
 func (t *Tab) layoutQuery() {
@@ -172,8 +185,7 @@ func (t *Tab) layoutQuery() {
 	q.editorR = image.Rect(a.Min.X, a.Min.Y, a.Max.X, a.Min.Y+edH)
 	q.ruleY = a.Min.Y + edH
 	q.resultR = image.Rect(a.Min.X, min(q.ruleY+1, a.Max.Y), a.Max.X, a.Max.Y)
-	q.editor.SetWidth(max(a.Dx(), 1))
-	q.editor.SetHeight(max(edH, 1))
+	q.editor.SetSize(a.Dx(), edH)
 }
 
 // dataArea is where the table (and the JSON viewer beside it) goes: all the content
@@ -280,9 +292,7 @@ func (t *Tab) queryKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		t.cancelQuery()
 		return nil, true
 	case q.editorFocus:
-		var cmd tea.Cmd
-		q.editor, cmd = q.editor.Update(msg)
-		return cmd, true
+		return q.editor.Update(msg), true
 	}
 	return nil, false
 }
@@ -292,9 +302,7 @@ func (t *Tab) queryPaste(msg tea.PasteMsg) tea.Cmd {
 	if t.query == nil || !t.query.editorFocus {
 		return nil
 	}
-	var cmd tea.Cmd
-	t.query.editor, cmd = t.query.editor.Update(msg)
-	return cmd
+	return t.query.editor.Update(msg)
 }
 
 // queryClick moves the keyboard to the part of the tab that was clicked.
@@ -303,6 +311,7 @@ func (t *Tab) queryClick(x, y int) {
 	switch p := image.Pt(x, y); {
 	case p.In(q.editorR):
 		q.setFocus(true)
+		q.editor.Click(x-q.editorR.Min.X, y-q.editorR.Min.Y)
 	case p.In(q.resultR) && q.shown:
 		q.setFocus(false)
 	}
@@ -371,21 +380,6 @@ var (
 // are filled with it, not with plain spaces (which would show the app's darker colour).
 var editorBG = lipgloss.NewStyle().Background(theme.Content)
 
-// plainTail matches spaces at the end of a line that follow a style reset: cells the
-// editor widget left unstyled (it draws its rows past the text a few cells short, and
-// the rest is plain), which the screen would fill with the app's darker default.
-var plainTail = regexp.MustCompile("\x1b\\[m( +)((?:\x1b\\[m)*)$")
-
-// paintTail repaints such cells in the editor's own colour.
-func paintTail(line string) string {
-	m := plainTail.FindStringSubmatchIndex(line)
-	if m == nil {
-		return line
-	}
-	n := m[3] - m[2]
-	return line[:m[0]] + "\x1b[m" + editorBG.Render(strings.Repeat(" ", n)) + line[m[4]:m[5]]
-}
-
 // padStyled pads a line with spaces in the given style up to width.
 func padStyled(line string, width int, st lipgloss.Style) string {
 	if d := width - ansi.StringWidth(line); d > 0 {
@@ -405,7 +399,7 @@ func (t *Tab) queryLines(w, h int) []string {
 		if i < len(ed) {
 			l = ed[i]
 		}
-		out = append(out, padStyled(paintTail(ansi.Truncate(l, w, "")), w, editorBG))
+		out = append(out, padStyled(ansi.Truncate(l, w, ""), w, editorBG))
 	}
 	if len(out) < h {
 		out = append(out, ruleStyle.Render(strings.Repeat("─", w)))

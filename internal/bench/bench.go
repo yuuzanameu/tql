@@ -188,6 +188,18 @@ func (m *Model) FocusEditor() {
 // capturing keys.
 func (m Model) EditingBox() bool { return m.Tab() != nil && m.Tab().EditingBox() }
 
+// EditorCursorCell is where the active tab's editor wants the terminal cursor.
+func (m Model) EditorCursorCell() (x, y int, bar, ok bool) {
+	if t := m.Tab(); t != nil {
+		return t.EditorCursorCell()
+	}
+	return 0, 0, false, false
+}
+
+// EditorInsert reports whether the active tab's editor has the keyboard and is typing
+// (Insert mode).
+func (m Model) EditorInsert() bool { return m.Tab() != nil && m.Tab().EditorInsert() }
+
 // EditorFocused reports whether the active tab is a query tab whose editor has the
 // keyboard.
 func (m Model) EditorFocused() bool { return m.Tab() != nil && m.Tab().EditorFocused() }
