@@ -49,6 +49,8 @@ type resolved struct {
 	user           string
 	keyFile        string
 	identitiesOnly bool
+	inConfig       bool   // the config file has a Host entry for what was given
+	configPath     string // the config file that was read ("" if there is none)
 }
 
 func home() string {
@@ -74,7 +76,18 @@ func (c Config) resolve() (resolved, error) {
 	}
 	if f, err := os.Open(path); err == nil {
 		defer f.Close()
+		r.configPath = path
 		if cfg, err := ssh_config.Decode(f); err == nil {
+			for _, h := range cfg.Hosts {
+				if !h.Matches(host) {
+					continue
+				}
+				for _, pat := range h.Patterns {
+					if pat.String() != "*" { // "Host *" matches everything: not an entry for this name
+						r.inConfig = true
+					}
+				}
+			}
 			if hn, _ := cfg.Get(host, "HostName"); hn != "" {
 				host = hn
 			}
@@ -228,12 +241,25 @@ func (t *Tunnel) connect(ctx context.Context) (*ssh.Client, error) {
 	}
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "cannot reach ssh host") {
+			var dns *net.DNSError
+			if errors.As(err, &dns) && dns.IsNotFound && !r.inConfig && r.configPath != "" {
+				// Most likely a mistyped alias: say where it was looked for.
+				return nil, fmt.Errorf("%w (%q is not a Host in %s: is the alias spelled right?)", err, t.cfg.Host, tilde(r.configPath))
+			}
 			return nil, err
 		}
 		return nil, friendly(err, r)
 	}
 	t.client = cl
 	return t.client, nil
+}
+
+// tilde shortens a path under the home directory for a message.
+func tilde(p string) string {
+	if h := home(); h != "" && strings.HasPrefix(p, h+string(filepath.Separator)) {
+		return "~" + strings.TrimPrefix(p, h)
+	}
+	return p
 }
 
 func trimNet(err error) error {

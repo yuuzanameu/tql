@@ -443,3 +443,19 @@ func TestAProtectedKeyIsUsedThroughTheAgentMatchedByItsPubFile(t *testing.T) {
 	}
 	c.Close()
 }
+
+func TestAMistypedAliasSaysWhereItWasLookedFor(t *testing.T) {
+	e := setup(t)
+	conf := filepath.Join(e.dir, "config")
+	os.WriteFile(conf, []byte("Host horizon-dev\n    HostName 127.0.0.1\n    User u\n"), 0o600)
+	_, err := New(Config{Host: "horizon_dev.invalid", ConfigFile: conf, KnownHosts: e.known, KeyFile: e.keyFile, Timeout: 3 * time.Second}).Dial(ctx(t), "tcp", "127.0.0.1:1")
+	if err == nil || !strings.Contains(err.Error(), "is not a Host in") || !strings.Contains(err.Error(), "spelled right") {
+		t.Errorf("%v", err)
+	}
+	// A host the config does list is never blamed.
+	e.cfg.Host, e.cfg.Port = "horizon-dev", 1
+	e.cfg.ConfigFile = conf
+	if _, err = New(e.cfg).Dial(ctx(t), "tcp", "127.0.0.1:1"); err == nil || strings.Contains(err.Error(), "spelled right") {
+		t.Errorf("a listed alias that refuses is not a typo: %v", err)
+	}
+}
