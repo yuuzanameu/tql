@@ -72,6 +72,7 @@ var (
 // model (which is passed by value) and worked out again when the document's
 // showing lines or the width change.
 type layoutCache struct {
+	tree   *jsontree.Tree // the document it was worked out for: versions alone repeat from tree to tree
 	ver, w int
 	ok     bool
 	start  []int32 // len = showing lines + 1; the last entry is the total
@@ -220,7 +221,7 @@ func (m Model) layout(w int) []int32 {
 	if m.tree == nil {
 		return []int32{0}
 	}
-	if c.ok && c.ver == m.tree.Version() && c.w == w {
+	if c.ok && c.tree == m.tree && c.ver == m.tree.Version() && c.w == w {
 		return c.start
 	}
 	n := m.tree.Visible()
@@ -228,7 +229,7 @@ func (m Model) layout(w int) []int32 {
 	for p := 0; p < n; p++ {
 		start[p+1] = start[p] + int32(m.height(m.tree.Node(m.tree.At(p)), w))
 	}
-	c.ver, c.w, c.ok, c.start = m.tree.Version(), w, true, start
+	c.tree, c.ver, c.w, c.ok, c.start = m.tree, m.tree.Version(), w, true, start
 	return start
 }
 

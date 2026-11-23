@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -968,4 +969,35 @@ func TestZTogglesWrapping(t *testing.T) {
 	if !m.Wrapped() || m.total() != wrapped {
 		t.Errorf("z again wraps: %d, want %d", m.total(), wrapped)
 	}
+}
+
+// Two rows' documents are different trees that can be at the same version; the
+// layout worked out for the first must never be used for the second. (Stepping
+// through rows whose nested values differ in size panicked with an index out of
+// range in reveal.)
+func TestANewDocumentNeverReusesTheLayoutOfTheLast(t *testing.T) {
+	small := `{"a":1,"b":[1,2]}`
+	var big strings.Builder
+	big.WriteString(`{"a":1,"b":[`)
+	for i := 0; i < 60; i++ {
+		if i > 0 {
+			big.WriteString(",")
+		}
+		big.WriteString(strconv.Itoa(i))
+	}
+	big.WriteString(`]}`)
+
+	m := build(t, small, 40, 10)
+	_ = m.total() // the layout of the small document is now cached
+	tr, err := jsontree.Parse([]byte(big.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reach into the same cache a Tab's copy of the model would share.
+	m.SetDoc(tr, []jsontree.Part{{Key: "b", Obj: true}, {Idx: 50}})
+	if got, want := m.total(), tr.Visible(); got != want {
+		t.Errorf("the layout covers the new document: %d lines, want %d", got, want)
+	}
+	m = press(m, "down")
+	m = press(m, "up")
 }
