@@ -356,37 +356,74 @@ func TestAddedTablesComeOutInTheOrderAdded(t *testing.T) {
 	}
 }
 
-func TestWriteKeysAddsTheDefaultsOnceAndKeepsTheRest(t *testing.T) {
+func TestWriteKeysReplacesEveryKeyTableAndKeepsTheRest(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	_ = os.WriteFile(path, []byte(hand), 0o600)
 	t.Setenv("STAGING_KEY", "x")
-	// hand already has [keys.table]: refused, untouched.
-	err := (Store{Path: path}).WriteKeys("[keys.shell]\nquit = [\"q\"]\n")
-	if err == nil || !strings.Contains(err.Error(), "already has [keys.*]") || read(t, path) != hand {
-		t.Fatalf("%v", err)
-	}
-	// A file with only connections gets the tables, and nothing else moves.
-	only := "# mine\n[[connection]]\nname = \"a\"\nkind = \"typesense\"\nhost = \"h\"\napi_key = \"k\"\n"
-	_ = os.WriteFile(path, []byte(only), 0o600)
-	tables := "[keys.shell]\nquit = [\"x\"]\n\n[keys.table]\nup = [\"up\"]\n"
+	// hand has a [keys.table] of its own: it is replaced, the connections stay, and the
+	// old file is kept.
+	tables := "[keys.shell]\nquit = [\"x\"]\n\n[keys.table]\nup = [\"up\"]\nrow_end = [\"end\", \"$\"]\n"
 	if err := (Store{Path: path}).WriteKeys(tables); err != nil {
 		t.Fatal(err)
 	}
 	got := read(t, path)
-	if !strings.HasPrefix(got, only) || !strings.Contains(got, "[keys.table]\nup = [\"up\"]") {
-		t.Errorf("%s", got)
+	if !strings.Contains(got, "[keys.table]\nup = [\"up\"]\nrow_end = [\"end\", \"$\"]") || strings.Count(got, "[keys.table]") != 1 {
+		t.Fatalf("replaced:\n%s", got)
+	}
+	if read(t, path+".bak") != hand {
+		t.Error("the file as it was is kept as .bak")
 	}
 	cfg, err := Load(path, true)
-	if err != nil || len(cfg.Entries) != 1 {
-		t.Fatalf("%v", err)
+	if err != nil {
+		t.Fatalf("it must read back: %v\n%s", err, got)
 	}
-	if km, err := cfg.Keymap(); err != nil || km.Keys("shell.quit")[0] != "x" {
+	if km, err := cfg.Keymap(); err != nil || km.Keys("shell.quit")[0] != "x" || len(km.Keys("table.row_end")) != 2 {
 		t.Errorf("%v", err)
+	}
+	if n := names(t, path); len(n) != 2 {
+		t.Errorf("both connections are still there: %v", n)
+	}
+	// Writing again changes nothing (and a second run is not an error).
+	if err := (Store{Path: path}).WriteKeys(tables); err != nil || read(t, path) != got {
+		t.Errorf("idempotent: %v", err)
+	}
+
+	// Several key tables in different places are all replaced, by one set where the first was.
+	scattered := "[keys.shell]\nquit = [\"q\"]\n\n[[connection]]\nname = \"a\"\nkind = \"typesense\"\nhost = \"h\"\napi_key = \"k\"\n\n# mine\n[keys.table]\nup = [\"w\"]\n"
+	_ = os.WriteFile(path, []byte(scattered), 0o600)
+	if err := (Store{Path: path}).WriteKeys(tables); err != nil {
+		t.Fatal(err)
+	}
+	got = read(t, path)
+	if strings.Count(got, "[keys.shell]") != 1 || strings.Count(got, "[keys.table]") != 1 || !strings.Contains(got, "# mine") || strings.Contains(got, `["w"]`) {
+		t.Errorf("%s", got)
+	}
+	if strings.Index(got, "[keys.shell]") > strings.Index(got, "[[connection]]") {
+		t.Errorf("the new tables go where the first old one was:\n%s", got)
+	}
+	if _, err := Load(path, true); err != nil {
+		t.Errorf("%v\n%s", err, got)
+	}
+
+	// A file with only connections gets the tables at the end, and nothing else moves.
+	only := "# mine\n[[connection]]\nname = \"a\"\nkind = \"typesense\"\nhost = \"h\"\napi_key = \"k\"\n"
+	_ = os.WriteFile(path, []byte(only), 0o600)
+	if err := (Store{Path: path}).WriteKeys(tables); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, path); !strings.HasPrefix(got, only) || !strings.Contains(got, "[keys.table]") {
+		t.Errorf("%s", got)
 	}
 	// A missing file is created with just the keys.
 	fresh := filepath.Join(t.TempDir(), "n", "config.toml")
 	if err := (Store{Path: fresh}).WriteKeys(tables); err != nil || read(t, fresh) != tables {
 		t.Errorf("%v %q", err, read(t, fresh))
+	}
+	// Key settings written some other way (an inline table) are not guessed at.
+	inline := "keys = { shell = { quit = [\"q\"] } }\n"
+	_ = os.WriteFile(path, []byte(inline), 0o600)
+	if err := (Store{Path: path}).WriteKeys(tables); err == nil || read(t, path) != inline {
+		t.Errorf("an inline keys table is left alone: %v", err)
 	}
 }
 

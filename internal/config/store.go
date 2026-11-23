@@ -66,15 +66,22 @@ func (s Store) Remove(name string) error {
 	})
 }
 
-// WriteKeys adds the given [keys.*] tables (as keymap.Map.TOML prints them) to the
-// file so that they can be edited there. It refuses when the file already has key
-// settings: those are the user's, and are never overwritten.
+// WriteKeys puts the given [keys.*] tables (as keymap.Map.TOML prints them) in the file,
+// replacing every [keys.*] table already there, so that the file's key settings are
+// exactly those: the way to bring them up to date with the program's defaults. The first
+// existing table's place is where the new ones go; comments and everything else in the
+// file stay. The previous file is kept as <file>.bak.
 func (s Store) WriteKeys(tables string) error {
 	return s.editWith(true, func(t *text, c Config) error {
-		if c.Keys != nil {
-			return errors.New("it already has [keys.*] settings; edit them there")
+		spans := t.keyTables()
+		if c.Keys != nil && len(spans) == 0 {
+			return errors.New("its key settings are not written as [keys.*] tables, which tql cannot replace in place; edit them by hand")
 		}
-		t.appendRaw(tables)
+		if len(spans) == 0 {
+			t.appendRaw(tables)
+			return nil
+		}
+		t.replaceKeyTables(spans, tables)
 		return nil
 	})
 }
@@ -138,6 +145,50 @@ func (t *text) find(name string) int {
 		}
 	}
 	return -1
+}
+
+// A line that opens a [keys] or [keys.context] table.
+var keysHeader = regexp.MustCompile(`^\s*\[\s*keys\s*(\.\s*[A-Za-z0-9_-]+\s*)?\]\s*(#.*)?$`)
+
+// keyTables finds the [keys.*] tables: each runs from its header to its last setting
+// (blank lines and comments after that belong to what follows).
+func (t *text) keyTables() []span {
+	var out []span
+	for i, l := range t.lines {
+		if !keysHeader.MatchString(l) {
+			continue
+		}
+		next := i + 1
+		for next < len(t.lines) && !tableHeader.MatchString(t.lines[next]) {
+			next++
+		}
+		last := i
+		for j := i + 1; j < next; j++ {
+			if strings.TrimSpace(t.lines[j]) != "" && !isComment(t.lines[j]) {
+				last = j
+			}
+		}
+		out = append(out, span{start: i, end: last + 1, header: i})
+	}
+	return out
+}
+
+// replaceKeyTables takes every key table out and puts the new ones where the first was.
+func (t *text) replaceKeyTables(spans []span, tables string) {
+	fresh := strings.Split(strings.TrimRight(tables, "\n"), "\n")
+	var out []string
+	at := 0
+	for i, sp := range spans {
+		out = append(out, t.lines[at:sp.start]...)
+		if i == 0 {
+			out = append(out, fresh...)
+		} else if n := len(out); n > 0 && strings.TrimSpace(out[n-1]) == "" && sp.end < len(t.lines) && strings.TrimSpace(t.lines[sp.end]) == "" {
+			out = out[:n-1] // do not leave a doubled blank line where a table was
+		}
+		at = sp.end
+	}
+	out = append(out, t.lines[at:]...)
+	t.reset(out)
 }
 
 func (t *text) body() string { return strings.Join(t.lines, "\n") }

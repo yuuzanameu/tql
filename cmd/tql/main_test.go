@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"tql/internal/config"
 	"tql/internal/connection"
 )
 
@@ -173,5 +174,31 @@ func TestSavedConnectionsComeFromTheSettingsFile(t *testing.T) {
 	conns, err = saved("", false)
 	if err != nil || len(conns) != 1 || conns[0].Name() != "h2:8108" {
 		t.Errorf("the default location: %v %v", conns, err)
+	}
+}
+
+func TestWriteKeysBringsAnOutOfDateFileUpToTheDefaults(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	old := "[keys.table]\nrow_end = [\"end\"]\nup = [\"w\"]\n"
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDefaultKeys(path); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	got := string(b)
+	if !strings.Contains(got, `row_end          = ["end", "$", "A"]`) || strings.Contains(got, `["w"]`) {
+		t.Errorf("the file's own overrides must not be written back:\n%s", got)
+	}
+	if bak, _ := os.ReadFile(path + ".bak"); string(bak) != old {
+		t.Error("the old file is kept as .bak")
+	}
+	cfg, err := config.Load(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if km, err := cfg.Keymap(); err != nil || len(km.Keys("table.row_end")) != 3 {
+		t.Errorf("%v", err)
 	}
 }

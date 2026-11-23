@@ -175,7 +175,7 @@ var registry = []Spec{
 	{ID: TableJumpUp, Keys: []string{"shift+up", "K"}, Desc: "half a page up"},
 	{ID: TableJumpDown, Keys: []string{"shift+down", "J"}, Desc: "half a page down"},
 	{ID: TableRowStart, Keys: []string{"home", "|"}, Desc: "first column"},
-	{ID: TableRowEnd, Keys: []string{"end", "$"}, Desc: "last column"},
+	{ID: TableRowEnd, Keys: []string{"end", "$", "A"}, Desc: "last column"},
 	{ID: TableTop, Keys: []string{"g", "ctrl+home"}, Desc: "first row"},
 	{ID: TableBottom, Keys: []string{"G", "ctrl+end"}, Desc: "last row"},
 	{ID: TableSelect, Keys: []string{"v"}, Desc: "start a cell selection"},
