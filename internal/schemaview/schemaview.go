@@ -228,11 +228,11 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	}
 	switch ev := msg.(type) {
 	case tea.KeyPressMsg:
-		switch ev.String() {
-		case "tab":
+		switch {
+		case m.keys.Is(keymap.SchemaNext, ev):
 			m.step(1)
 			return m, nil
-		case "shift+tab":
+		case m.keys.Is(keymap.SchemaPrev, ev):
 			m.step(-1)
 			return m, nil
 		}

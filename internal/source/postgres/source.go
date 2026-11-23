@@ -364,10 +364,61 @@ func (s *Source) Describe(ctx context.Context) (source.Structure, error) {
 	if err := rows.Err(); err != nil {
 		return source.Structure{}, tidy(err)
 	}
+	rows.Close()
 	if len(sec.Rows) == 0 {
 		return source.Structure{}, fmt.Errorf("%s.%s has no columns you can read", s.t.Schema, s.t.Name)
 	}
-	return source.Structure{Sections: []source.Section{sec}}, nil
+	rel, err := s.relations(ctx)
+	if err != nil {
+		return source.Structure{}, err
+	}
+	return source.Structure{Sections: []source.Section{sec, rel}}, nil
+}
+
+// relationsSQL lists the foreign keys of the relation, columns in key order on both
+// sides (a composite key lists several, comma separated).
+const relationsSQL = `
+SELECT c.conname,
+       (SELECT string_agg(a.attname, ', ' ORDER BY k.ord)
+          FROM unnest(c.conkey) WITH ORDINALITY k(attnum, ord)
+          JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum),
+       n.nspname,
+       t.relname,
+       (SELECT string_agg(a.attname, ', ' ORDER BY k.ord)
+          FROM unnest(c.confkey) WITH ORDINALITY k(attnum, ord)
+          JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.attnum),
+       c.confupdtype::text,
+       c.confdeltype::text
+FROM pg_constraint c
+JOIN pg_class t ON t.oid = c.confrelid
+JOIN pg_namespace n ON n.oid = t.relnamespace
+WHERE c.conrelid = $1::text::regclass AND c.contype = 'f'
+ORDER BY c.conname`
+
+// fkActions are what the server stores for ON UPDATE and ON DELETE.
+var fkActions = map[string]string{"a": "NO ACTION", "r": "RESTRICT", "c": "CASCADE", "n": "SET NULL", "d": "SET DEFAULT"}
+
+// relations is the foreign keys this relation has, pointing out of it. The schema
+// and table are the ones the key points to.
+func (s *Source) relations(ctx context.Context) (source.Section, error) {
+	sec := source.Section{Name: "Relations", Columns: []string{"Name", "Column(s)", "FK Schema", "FK Table", "FK Column(s)", "On Update", "On Delete"}}
+	rows, err := s.c.pool.Query(ctx, relationsSQL, s.t.ident())
+	if err != nil {
+		return sec, tidy(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, schema, table, upd, del string
+		var cols, refCols *string
+		if err := rows.Scan(&name, &cols, &schema, &table, &refCols, &upd, &del); err != nil {
+			return sec, tidy(err)
+		}
+		sec.Rows = append(sec.Rows, []source.Value{
+			{Text: name}, optional(cols), {Text: schema}, {Text: table}, optional(refCols),
+			{Text: fkActions[upd]}, {Text: fkActions[del]},
+		})
+	}
+	return sec, tidy(rows.Err())
 }
 
 // optional is NULL for a missing value.

@@ -88,6 +88,9 @@ func (d *describer) Describe(ctx context.Context) (source.Structure, error) {
 	return source.Structure{Sections: []source.Section{{
 		Name: "Columns", Columns: []string{"Name", "Comment"},
 		Rows: [][]source.Value{{{Text: "id"}, {Text: "the key"}}},
+	}, {
+		Name: "Relations", Columns: []string{"Name", "FK Table"},
+		Rows: [][]source.Value{{{Text: "posts_author_fkey"}, {Text: "users"}}},
 	}}}, nil
 }
 
@@ -126,5 +129,24 @@ func TestTheHorizontalScrollbarSitsAboveTheFooterEvenWithFewRows(t *testing.T) {
 	}
 	if rows := h.screen()[g.TableTop+4]; strings.Contains(rows, "▀") {
 		t.Errorf("not riding under the last row: %q", rows)
+	}
+}
+
+func TestNAndPCycleTheSectionsAndDoNotPageTheData(t *testing.T) {
+	d := &describer{Source: fake.New(1000)}
+	h := start(t, d, 140, 40)
+	h.press('e', tea.ModCtrl)
+	h.wantText("the key")
+	h.wantText("Relations")
+	h.key("n")
+	h.wantText("posts_author_fkey")
+	h.wantText("1 relation")
+	h.key("n") // wraps round to the first
+	h.wantText("the key")
+	h.key("p") // and back round to the last
+	h.wantText("posts_author_fkey")
+	h.key("esc")
+	if h.tab().Pager().Page != 0 {
+		t.Errorf("n and p were the structure's, the data did not change page: %d", h.tab().Pager().Page)
 	}
 }

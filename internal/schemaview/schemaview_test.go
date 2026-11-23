@@ -83,13 +83,26 @@ func (e errString) Error() string { return string(e) }
 
 func TestTabAndAClickMoveBetweenSections(t *testing.T) {
 	m := ready()
-	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'n', Text: "n"})
 	if s := screen(m); !strings.Contains(s, "users_pkey") || m.Summary() != "1 index" {
 		t.Errorf("tab shows the next section:\n%s (%s)", s, m.Summary())
 	}
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'p', Text: "p"})
+	if !strings.Contains(screen(m), "uuidv7()") {
+		t.Error("p goes back")
+	}
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'p', Text: "p"})
+	if !strings.Contains(screen(m), "users_pkey") {
+		t.Error("p from the first section wraps to the last")
+	}
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'n', Text: "n"})
+	if !strings.Contains(screen(m), "uuidv7()") {
+		t.Error("n from the last wraps to the first")
+	}
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
 	if !strings.Contains(screen(m), "uuidv7()") {
-		t.Error("shift+tab goes back")
+		t.Error("tab and shift+tab do the same")
 	}
 	// Clicking the label of the second sub-tab.
 	spans := m.stripSpans()

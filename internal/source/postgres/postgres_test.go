@@ -203,7 +203,7 @@ func TestUnreachableAndBadLoginsGiveOneLine(t *testing.T) {
 func TestDescribeGivesTypesDefaultsCommentsAndKeys(t *testing.T) {
 	c := live(t)
 	st, err := open(t, c, "shop", "customers").Describe(ctx(t))
-	if err != nil || len(st.Sections) != 1 {
+	if err != nil || len(st.Sections) != 2 {
 		t.Fatalf("%+v %v", st, err)
 	}
 	sec := st.Sections[0]
@@ -239,5 +239,47 @@ func TestDescribeGivesTypesDefaultsCommentsAndKeys(t *testing.T) {
 	}
 	if _, err := open(t, c, "shop", "nope").Describe(ctx(t)); err == nil {
 		t.Error("a missing table is an error")
+	}
+}
+
+func TestDescribeListsForeignKeysIncludingCompositeAndCrossSchemaOnes(t *testing.T) {
+	c := live(t)
+	st, err := open(t, c, "shop", "orders").Describe(ctx(t))
+	if err != nil || len(st.Sections) != 2 {
+		t.Fatalf("%+v %v", st, err)
+	}
+	rel := st.Sections[1]
+	if rel.Name != "Relations" || strings.Join(rel.Columns, ",") != "Name,Column(s),FK Schema,FK Table,FK Column(s),On Update,On Delete" {
+		t.Fatalf("headings %v", rel.Columns)
+	}
+	if len(rel.Rows) != 1 {
+		t.Fatalf("orders has one foreign key: %+v", rel.Rows)
+	}
+	var got []string
+	for _, v := range rel.Rows[0] {
+		got = append(got, v.Text)
+	}
+	if strings.Join(got, "|") != "orders_customer_id_fkey|customer_id|shop|customers|id|NO ACTION|NO ACTION" {
+		t.Errorf("%v", got)
+	}
+
+	st, err = open(t, c, "public", "uses_pairs").Describe(ctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = nil
+	for _, v := range st.Sections[1].Rows[0] {
+		got = append(got, v.Text)
+	}
+	if strings.Join(got, "|") != "uses_pairs_fk|x, y|shop|pairs|a, b|CASCADE|SET NULL" {
+		t.Errorf("a composite key lists its columns in order, and the schema is the one it points to: %v", got)
+	}
+
+	st, err = open(t, c, "shop", "customers").Describe(ctx(t))
+	if err != nil || len(st.Sections[1].Rows) != 0 || len(st.Sections[1].Columns) != 7 {
+		t.Errorf("no foreign keys: an empty section with its headings: %+v %v", st.Sections[1], err)
+	}
+	if st, err = open(t, c, "shop", "big_customers").Describe(ctx(t)); err != nil || len(st.Sections[1].Rows) != 0 {
+		t.Errorf("a view has none: %v", err)
 	}
 }

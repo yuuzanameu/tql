@@ -38,12 +38,13 @@ const (
 	Shell       Context = "shell"       // anywhere, ahead of everything else
 	Table       Context = "table"       // the table has the keyboard
 	Viewer      Context = "viewer"      // the JSON viewer has it
+	Schema      Context = "schema"      // the structure view has it
 	Sidebar     Context = "sidebar"     // the Tables tree has it
 	Connections Context = "connections" // the Connections list has it
 )
 
 // Contexts lists them in the order they are documented.
-var Contexts = []Context{Shell, Table, Viewer, Sidebar, Connections}
+var Contexts = []Context{Shell, Table, Viewer, Schema, Sidebar, Connections}
 
 // Spec describes one action.
 type Spec struct {
@@ -123,6 +124,9 @@ const (
 	ViewerYankPath   = "viewer.yank_path"
 	ViewerYankKey    = "viewer.yank_key"
 	ViewerYankBoth   = "viewer.yank_both"
+
+	SchemaNext = "schema.next_section"
+	SchemaPrev = "schema.prev_section"
 
 	SidebarUp       = "sidebar.up"
 	SidebarDown     = "sidebar.down"
@@ -204,6 +208,9 @@ var registry = []Spec{
 	{ID: ViewerYankPath, Keys: []string{"p"}, Desc: "after the copy key: the path", Scope: yankScope},
 	{ID: ViewerYankKey, Keys: []string{"k"}, Desc: "after the copy key: the key", Scope: yankScope},
 	{ID: ViewerYankBoth, Keys: []string{"b"}, Desc: "after the copy key: key and value", Scope: yankScope},
+
+	{ID: SchemaNext, Keys: []string{"n", "tab"}, Desc: "next section (Columns, Relations, ...), wrapping"},
+	{ID: SchemaPrev, Keys: []string{"p", "shift+tab"}, Desc: "previous section, wrapping"},
 
 	{ID: SidebarUp, Keys: []string{"up", "k"}, Desc: "up"},
 	{ID: SidebarDown, Keys: []string{"down", "j"}, Desc: "down"},

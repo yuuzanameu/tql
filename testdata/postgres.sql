@@ -12,4 +12,6 @@ CREATE TABLE "Odd Schema"."We ird""name" (x int PRIMARY KEY); INSERT INTO "Odd S
 CREATE TABLE shop.events (id int, at timestamp) PARTITION BY RANGE (id); CREATE TABLE shop.events_1 PARTITION OF shop.events FOR VALUES FROM (0) TO (100);
 COMMENT ON COLUMN shop.customers.email IS 'login address';
 CREATE TABLE shop.gen (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, a int, b int GENERATED ALWAYS AS (a * 2) STORED);
+CREATE TABLE shop.pairs (a int, b int, PRIMARY KEY (a, b));
+CREATE TABLE public.uses_pairs (id int PRIMARY KEY, x int, y int, CONSTRAINT uses_pairs_fk FOREIGN KEY (x, y) REFERENCES shop.pairs (a, b) ON UPDATE CASCADE ON DELETE SET NULL);
 ANALYZE;
