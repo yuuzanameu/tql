@@ -141,6 +141,22 @@ func (m Model) onSchemaButton(x, y int) bool {
 // SchemaOpen reports whether the active tab shows its structure.
 func (m Model) SchemaOpen() bool { return m.Tab() != nil && m.Tab().SchemaOpen() }
 
+// HoverPane moves the keyboard between the table and the JSON viewer to whichever the
+// pointer is over. Anywhere else in the bench (tab bar, footer, the divider) it
+// changes nothing, and it never interrupts typing in a box.
+func (m *Model) HoverPane(x, y int) {
+	t := m.Tab()
+	if t == nil || t.schemaOpen || !t.ViewerOpen() || t.Editing() {
+		return
+	}
+	switch p := image.Pt(x, y); {
+	case p.In(t.viewR):
+		t.OpenViewer(true)
+	case p.In(t.tableR):
+		t.FocusTable()
+	}
+}
+
 // ToggleSchema switches the active tab between its data and its structure.
 func (m *Model) ToggleSchema() tea.Cmd {
 	if t := m.Tab(); t != nil {

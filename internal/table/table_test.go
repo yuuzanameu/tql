@@ -46,12 +46,28 @@ func TestRenderedLinesMatchSize(t *testing.T) {
 	}
 }
 
-func TestShrinksToContent(t *testing.T) {
+func TestFillsThePaneSoTheScrollbarStaysAtTheBottom(t *testing.T) {
 	m := sample(3, 2)
 	m.SetSize(200, 50)
-	// header + 3 rows + the always-present footer strip
-	if m.Height() != 5 || m.vbar || !m.hbar {
-		t.Fatalf("height %d vbar %v hbar %v", m.Height(), m.vbar, m.hbar)
+	// The body is as tall as the pane, not the rows: the horizontal scrollbar is
+	// anchored at the bottom (by the footer), not riding under the last row.
+	if m.Height() != 50 || m.bodyH != 48 || m.vbar || !m.hbar {
+		t.Fatalf("height %d bodyH %d vbar %v hbar %v", m.Height(), m.bodyH, m.vbar, m.hbar)
+	}
+	lines := strings.Split(m.View(), "\n")
+	if len(lines) != 50 {
+		t.Fatalf("%d lines", len(lines))
+	}
+	if strings.TrimSpace(ansi.Strip(lines[4])) != "" || strings.TrimSpace(ansi.Strip(lines[47])) != "" {
+		t.Errorf("below the last row nothing is drawn: %q", ansi.Strip(lines[4]))
+	}
+	if !strings.Contains(lines[49], "▀") {
+		t.Errorf("the scrollbar is the last line: %q", ansi.Strip(lines[49]))
+	}
+	for i, l := range lines {
+		if ansi.StringWidth(l) != m.Width() {
+			t.Errorf("line %d is %d wide, want %d", i, ansi.StringWidth(l), m.Width())
+		}
 	}
 }
 
@@ -396,12 +412,12 @@ func TestPrefetchFollowsTheViewport(t *testing.T) {
 func TestRowCountChangingUnderTheWidget(t *testing.T) {
 	d := &lazy{n: 0, exact: false}
 	m := lazyModel(d, 60, 8)
-	if m.rowCount() != 0 || m.bodyH != 0 || m.Height() != 2 {
-		t.Fatalf("no rows yet: want a header and the footer only, got height %d", m.Height())
+	if m.rowCount() != 0 || m.bodyH != 6 || m.Height() != 8 {
+		t.Fatalf("no rows yet: the pane is still filled (header, empty body, scrollbar), got height %d", m.Height())
 	}
 	d.n, d.exact = 5, false // the first page arrives
 	m.SetSize(60, 8)        // the host re-lays out after every message
-	if m.rowCount() != 5 || m.bodyH != 5 || m.gutterW != 1+2*cellPad {
+	if m.rowCount() != 5 || m.bodyH != 6 || m.gutterW != 1+2*cellPad {
 		t.Fatalf("rows %d bodyH %d gutter %d", m.rowCount(), m.bodyH, m.gutterW)
 	}
 	d.n = 123_456 // the total turns out to be large

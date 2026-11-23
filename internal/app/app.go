@@ -72,6 +72,7 @@ type Model struct {
 	opened    bool                  // that has happened (or the user opened something themselves)
 	listed    []*sidebar.ObjectsMsg // each connection's listing once it has arrived, in connection order
 
+	byMouse    bool // the last thing the user did was click (so an object they clicked open does not pull the keyboard away from the pointer)
 	dragging   bool // the divider is being dragged
 	dividerHot bool // the pointer is over the divider
 	lastClick  time.Time
@@ -390,7 +391,7 @@ func (m *Model) syncMarks() {
 func (m *Model) show(msg openedMsg) tea.Cmd {
 	key := bench.Key{Conn: msg.conn, Object: msg.obj.Name}
 	m.opened = true
-	m.setFocus(FocusBench)
+	m.takeKeyboardForOpen()
 	if i := m.bench.Find(key); i >= 0 {
 		m.bench.Activate(i)
 		m.syncMarks()
@@ -411,6 +412,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// byte for both; the ones that tell them apart get them treated alike), and
 	// ctrl+c is escape too: a habitual ctrl+c means "cancel", never "quit". Done
 	// here so every pane below sees an ordinary esc.
+	switch msg.(type) {
+	case tea.KeyPressMsg:
+		m.byMouse = false
+	case tea.MouseClickMsg:
+		m.byMouse = true
+	}
 	if k, ok := msg.(tea.KeyPressMsg); ok {
 		if s := k.String(); s == "ctrl+[" || s == "ctrl+c" {
 			msg = tea.KeyPressMsg{Code: tea.KeyEscape}
@@ -461,7 +468,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.opened = true
 			m.bench.Activate(i) // already mounted: just go to its tab
 			m.syncMarks()
-			m.setFocus(FocusBench)
+			m.takeKeyboardForOpen()
 			return m, m.bench.Prefetch()
 		}
 		m.opened = true // the user chose; no auto-open after this
@@ -746,6 +753,7 @@ func (m Model) mouse(msg tea.MouseMsg) (Model, tea.Cmd, bool) {
 				return m, m.bench.Prefetch(), true
 			}
 		}
+		m.followPointer(ev, r)
 		m.dividerHot = r.SidebarVisible && layout.In(r.Divider, ev.X, ev.Y)
 		inRail := layout.In(r.Rail, ev.X, ev.Y)
 		item, ok := rail.ItemAt(ev.X-r.Rail.Min.X, ev.Y)
@@ -937,5 +945,37 @@ func (m *Model) resizeFocused(grow, reset bool) {
 func closeConn(c connection.Connection) {
 	if cl, ok := c.(io.Closer); ok {
 		go cl.Close() // may wait on the network; the UI must not
+	}
+}
+
+// takeKeyboardForOpen gives the bench the keyboard when an object is opened from the
+// keyboard (enter in the sidebar). One opened with a click leaves it where the
+// pointer is: the focus follows the pointer, and the pointer is in the sidebar.
+func (m *Model) takeKeyboardForOpen() {
+	if !m.byMouse {
+		m.setFocus(FocusBench)
+	}
+}
+
+// followPointer makes the keyboard follow the mouse: the pane under the pointer is
+// the focused one, and inside the bench so is the table or the JSON viewer. The rail,
+// the divider, the tab bar and the footer change nothing. It leaves things alone
+// while a button is held (a drag), while a pane is capturing typing (a filter box
+// or a search), and while a pop-up or the help box is up.
+func (m *Model) followPointer(ev tea.MouseMotionMsg, r layout.Rects) {
+	if ev.Button != tea.MouseNone || m.formOpen || m.modal || m.dragging {
+		return
+	}
+	switch {
+	case r.SidebarVisible && layout.In(r.Sidebar, ev.X, ev.Y):
+		if m.focus != FocusSidebar && !m.bench.Editing() {
+			m.setFocus(FocusSidebar)
+		}
+	case layout.In(r.Bench, ev.X, ev.Y):
+		if m.focus == FocusSidebar && m.tree.Editing() {
+			return
+		}
+		m.setFocus(FocusBench)
+		m.bench.HoverPane(ev.X, ev.Y)
 	}
 }

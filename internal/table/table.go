@@ -311,7 +311,7 @@ func (m Model) Prefetch() tea.Cmd {
 	if m.data == nil || m.bodyH <= 0 {
 		return nil
 	}
-	return m.data.Want(m.yOff, m.yOff+m.bodyH)
+	return m.data.Want(m.yOff, min(m.yOff+m.bodyH, m.rowCount()))
 }
 
 func (m *Model) SetStyles(s Styles) {
@@ -389,7 +389,10 @@ func (m *Model) layout() {
 	if m.viewW > 0 {
 		m.fillW = max(availW-b2i(vbar)-m.viewW, 0)
 	}
-	m.bodyH = max(min(n, bodyMax-b2i(hbar)), 0)
+	// The body fills the pane even when there are fewer rows than room, so the
+	// horizontal scrollbar stays at the bottom, where the footer is, instead of
+	// riding along under the last row.
+	m.bodyH = max(bodyMax-b2i(hbar), 0)
 	m.clampOffsets()
 }
 
@@ -669,7 +672,12 @@ func (m Model) View() string {
 	vs, vl := vsb.thumb(m.yOff)
 	vThumb := m.thumbStyle(axisV)
 	for i := 0; i < m.bodyH; i++ {
-		line := m.gutter(m.yOff+i) + m.renderLine(m.yOff+i)
+		var line string
+		if m.yOff+i < m.rowCount() {
+			line = m.gutter(m.yOff+i) + m.renderLine(m.yOff+i)
+		} else {
+			line = m.emptyLine() // past the last row: nothing, but the pane is still there
+		}
 		if m.vbar {
 			if i >= vs && i < vs+vl {
 				line += vThumb.Render(scrollChar)
@@ -750,6 +758,11 @@ func (m Model) renderLine(r int) string {
 	}
 	return sb.String()
 }
+
+// emptyLine is a body line below the last row: nothing is drawn, so whatever the
+// host paints behind the table (the empty bench colour) shows, as it always did
+// below the rows.
+func (m Model) emptyLine() string { return spaces(m.gutterW + m.viewW + m.fillW) }
 
 // fill paints the space after the last column for line r (-1 = header) as if the row
 // colour simply went on: the header's, or the even/odd row colour. Highlights (the

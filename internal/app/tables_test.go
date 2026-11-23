@@ -221,8 +221,12 @@ func TestClickingAFileOpensItInTheBench(t *testing.T) {
 	h.wantText("Emma")
 	h.wantNoText("ann") // the old table is gone
 	h.wantText("2 rows")
+	if h.m.Focus() != FocusSidebar {
+		t.Error("a click leaves the keyboard where the pointer is: in the sidebar")
+	}
+	h.hoverBench()
 	if h.m.Focus() != FocusBench {
-		t.Error("opening something gives the keyboard to the bench")
+		t.Error("moving the pointer over the opened table gives it the keyboard")
 	}
 	if !strings.HasPrefix(h.sidebarLine(4), "▎") || strings.HasPrefix(h.sidebarLine(3), "▎") {
 		t.Error("the accent bar should move to books.json")
@@ -301,8 +305,9 @@ func TestClickingTheOpenFileOnlyFocusesTheBench(t *testing.T) {
 	if h.m.Bench().Tab() != tab {
 		t.Error("an already open file must not be loaded again")
 	}
+	h.hoverBench()
 	if h.m.Focus() != FocusBench {
-		t.Error("but the bench gets the focus")
+		t.Error("but the bench gets the focus once the pointer is over it")
 	}
 }
 

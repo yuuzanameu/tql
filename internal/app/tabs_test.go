@@ -50,8 +50,9 @@ func TestOpeningAnOpenObjectJustActivatesItsTab(t *testing.T) {
 	if h.m.Bench().Tab() != books || h.m.Bench().ActiveIndex() != 0 {
 		t.Error("its tab is activated, the very same tab")
 	}
+	h.hoverBench()
 	if h.m.Focus() != FocusBench {
-		t.Error("and the bench gets the keyboard")
+		t.Error("and the bench gets the keyboard once the pointer is over it")
 	}
 }
 

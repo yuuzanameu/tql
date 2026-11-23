@@ -288,6 +288,7 @@ func TestClosingTheLastTabMovesTheFocusToTheSidebar(t *testing.T) {
 	}
 	// Other tabs left: the focus stays where it was.
 	h2 := threeTabs(t)
+	h2.hoverBench() // the keyboard follows the pointer: it is over the bench
 	h2.press('w', tea.ModCtrl)
 	if h2.m.Focus() != FocusBench {
 		t.Error("closing one of several tabs keeps the focus on the bench")

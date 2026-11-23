@@ -627,3 +627,12 @@ func clipboardText(msg tea.Msg) (string, bool) {
 	}
 	return "", false
 }
+
+// hover moves the pointer without pressing anything, as a real mouse does.
+func (h *harness) hover(x, y int) { h.deliver(tea.MouseMotionMsg{X: x, Y: y}) }
+
+// hoverBench puts the pointer over the bench's table, which gives it the keyboard.
+func (h *harness) hoverBench() {
+	g := h.geo()
+	h.hover(g.TableX+3, g.TableTop+2)
+}

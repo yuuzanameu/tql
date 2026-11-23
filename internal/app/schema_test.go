@@ -115,3 +115,15 @@ func TestASourcesOwnStructureIsShownAndAFailureCanBeRetried(t *testing.T) {
 		t.Errorf("r reads it again: %d", d.calls)
 	}
 }
+
+func TestTheHorizontalScrollbarSitsAboveTheFooterEvenWithFewRows(t *testing.T) {
+	h := start(t, fake.New(3), 120, 30)
+	g := h.geo()
+	line := h.screen()[g.FooterY-1]
+	if !strings.Contains(line, "▀") {
+		t.Errorf("the scrollbar is the line above the footer: %q", line)
+	}
+	if rows := h.screen()[g.TableTop+4]; strings.Contains(rows, "▀") {
+		t.Errorf("not riding under the last row: %q", rows)
+	}
+}
