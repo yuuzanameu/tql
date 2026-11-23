@@ -13,22 +13,82 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 	var cmd tea.Cmd
 	switch ev := msg.(type) {
 	case tea.PasteMsg:
-		m.checkpoint()
-		m.insertText(ev.Content)
-		if m.mode == Normal && m.col > 0 {
-			m.col-- // on the last pasted character, as after p
+		switch {
+		case m.cmd != nil: // into the search prompt
+			text := strings.ReplaceAll(strings.ReplaceAll(ev.Content, "\r", ""), "\n", " ")
+			m.cmd.text = append(m.cmd.text[:m.cmd.pos:m.cmd.pos], append([]rune(text), m.cmd.text[m.cmd.pos:]...)...)
+			m.cmd.pos += len([]rune(text))
+			m.incsearch()
+		case m.mode == Visual || m.mode == VisualLine:
+		default:
+			m.checkpoint()
+			m.insertText(ev.Content)
+			if m.mode == Normal && m.col > 0 {
+				m.col-- // on the last pasted character, as after p
+			}
+			m.clamp()
+			m.setWant()
 		}
-		m.clamp()
-		m.setWant()
 	case tea.KeyPressMsg:
-		if m.mode == Insert {
-			m.insertKey(ev)
-		} else {
-			cmd = m.normalKey(ev)
-		}
+		cmd = m.key(ev)
 	}
 	m.scroll()
 	return cmd
+}
+
+// key handles a key press, recording the keys of a change so that . can repeat them.
+func (m *Model) key(ev tea.KeyPressMsg) tea.Cmd {
+	m.msg = ""
+	if m.replaying {
+		return m.dispatchKey(ev)
+	}
+	if m.idle() && keyName(ev) != "." {
+		m.rec, m.recording, m.mutated = nil, true, false
+	}
+	if m.recording {
+		m.rec = append(m.rec, ev)
+	}
+	cmd := m.dispatchKey(ev)
+	if m.mode == Visual || m.mode == VisualLine {
+		m.recording, m.rec = false, nil // a change made from Visual mode is not repeated
+	}
+	if m.recording && m.idle() { // the command is complete (an Insert session ends at Esc)
+		if m.mutated {
+			m.lastChange = append([]tea.KeyPressMsg(nil), m.rec...)
+		}
+		m.recording, m.rec = false, nil
+	}
+	return cmd
+}
+
+// idle reports whether no command is half typed.
+func (m *Model) idle() bool {
+	return m.mode == Normal && len(m.pending) == 0 && m.count1 == 0 && m.count2 == 0 && m.cmd == nil
+}
+
+func (m *Model) dispatchKey(ev tea.KeyPressMsg) tea.Cmd {
+	switch {
+	case m.cmd != nil:
+		return m.cmdlineKey(ev)
+	case m.mode == Insert:
+		m.insertKey(ev)
+		return nil
+	case m.mode == Visual || m.mode == VisualLine:
+		return m.visualKey(ev)
+	}
+	return m.normalKey(ev)
+}
+
+// repeatChange is .: the keys of the last change are typed again.
+func (m *Model) repeatChange() {
+	if len(m.lastChange) == 0 {
+		return
+	}
+	m.replaying = true
+	for _, k := range m.lastChange {
+		m.dispatchKey(k)
+	}
+	m.replaying = false
 }
 
 func (m *Model) resetPending() {
@@ -82,6 +142,14 @@ func (m *Model) normalKey(ev tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
+	if key == "." && len(m.pending) == 0 {
+		m.resetPending()
+		m.repeatChange()
+		return nil
+	}
+	if key == " " {
+		key = "space" // the leader
+	}
 	m.pending = append(m.pending, key)
 	return m.dispatch()
 }
@@ -97,6 +165,9 @@ func (m *Model) activeCount() int {
 func (m *Model) dispatch() tea.Cmd {
 	keys := m.pending
 	count, has := m.total()
+	if keys[0] == "space" {
+		return m.leader(keys, count)
+	}
 	if operators[keys[0]] {
 		return m.operatorPending(keys[0], keys[1:], count, has)
 	}
@@ -233,6 +304,12 @@ func (m *Model) motion(keys []string, count int, has bool, op string) motionResu
 			pos = m.paragraph(pos, dir)
 		}
 		return ok(pos, exclusive)
+	case "n", "N", "*", "#":
+		to, found := m.searchMotion(keys[0], count)
+		if !found {
+			return none
+		}
+		return ok(to, exclusive)
 	case "%":
 		if to, found := m.match(p); found {
 			return ok(to, inclusive)
@@ -284,13 +361,21 @@ func (m *Model) operatorPending(op string, rest []string, count int, has bool) t
 	if len(rest) == 0 {
 		return nil
 	}
-	// i and a start a text object (diw, ci"): not here yet. The whole command is dropped,
-	// including the key after it, so that key does not run as a command of its own.
+	// i and a start a text object (diw, ci", da(): the keys that follow name it.
 	if rest[0] == "i" || rest[0] == "a" {
 		if len(rest) == 1 {
 			return nil
 		}
+		res := m.textObject(rest[0] == "i", rest[1], count)
 		m.resetPending()
+		if !res.ok {
+			return nil
+		}
+		return m.operate(op, res.start, res.end, res.k)
+	}
+	// d/foo: the operator waits for the search prompt.
+	if rest[0] == "/" || rest[0] == "?" {
+		m.startCmdline([]rune(rest[0])[0], op, count)
 		return nil
 	}
 	// dd, cc, yy, >>, <<: the operator doubled is the current line (and count-1 below it).
@@ -456,4 +541,21 @@ func (m *Model) yank(lines [][]rune, linewise bool) tea.Cmd {
 		text += "\n"
 	}
 	return tea.SetClipboard(text)
+}
+
+// leader is the space key followed by one more: <leader>h clears the search highlight
+// and <leader>/ comments or uncomments the line (count lines), as in the author's
+// Neovim. Anything else is dropped.
+func (m *Model) leader(keys []string, count int) tea.Cmd {
+	if len(keys) == 1 {
+		return nil
+	}
+	switch keys[1] {
+	case "h":
+		m.srch.on = false
+	case "/":
+		m.toggleComment(m.row, m.row+count-1)
+	}
+	m.resetPending()
+	return nil
 }

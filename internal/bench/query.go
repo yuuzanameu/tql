@@ -176,14 +176,14 @@ func (t *Tab) EditorCursorCell() (x, y int, bar, ok bool) {
 	if !vis || cy >= q.editorR.Dy() {
 		return 0, 0, false, false
 	}
-	return q.editorR.Min.X + cx, q.editorR.Min.Y + cy, q.editor.Mode() == editor.Insert, true
+	return q.editorR.Min.X + cx, q.editorR.Min.Y + cy, q.editor.BarCursor(), true
 }
 
 // EditorInsert reports whether the editor has the keyboard and is in Insert mode. In
 // Normal mode ctrl+w is the shell's (close the tab), as in Neovim it is the window
 // command; in Insert mode it deletes a word.
 func (t *Tab) EditorInsert() bool {
-	return t.EditorFocused() && t.query.editor.Mode() == editor.Insert
+	return t.EditorFocused() && t.query.editor.Typing()
 }
 
 // ResultRows is how many rows the results pane has (0 for a tab with no editor).

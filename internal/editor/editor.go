@@ -11,10 +11,10 @@
 package editor
 
 import (
-	"image/color"
-	"strconv"
 	"strings"
 	"unicode"
+
+	tea "charm.land/bubbletea/v2"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -28,12 +28,19 @@ type Mode int
 const (
 	Normal Mode = iota
 	Insert
+	Visual     // v: characters from the anchor to the cursor
+	VisualLine // V: whole lines
 )
 
 // Name is how the mode is shown ("NORMAL").
 func (m Mode) Name() string {
-	if m == Insert {
+	switch m {
+	case Insert:
 		return "INSERT"
+	case Visual:
+		return "VISUAL"
+	case VisualLine:
+		return "V-LINE"
 	}
 	return "NORMAL"
 }
@@ -80,10 +87,22 @@ type Model struct {
 	lang      string   // the Chroma lexer used for colours ("" or unknown: generic SQL)
 	hl        *hlCache // the colours of the text, worked out when it last changed
 	repeating bool     // a ; or , is running (t and T must not stay put)
-	reg       register
-	undo      []snapshot
-	redo      []snapshot
-	wasCmd    bool // the last key started a change that insert mode continues (one undo unit)
+
+	anchor Pos      // where Visual mode started
+	cmd    *cmdline // the / or ? prompt, while it is open
+	srch   search   // the last search and what is highlighted
+	msg    string   // a one-line message ("Pattern not found"), until the next key
+
+	// . repeats the last change: the keys of a change command are recorded as it is typed.
+	rec        []tea.KeyPressMsg
+	recording  bool
+	mutated    bool // the command being recorded changed the text
+	lastChange []tea.KeyPressMsg
+	replaying  bool
+	reg        register
+	undo       []snapshot
+	redo       []snapshot
+	wasCmd     bool // the last key started a change that insert mode continues (one undo unit)
 }
 
 // New returns an empty editor, in Insert mode: a new query is typed into at once.
@@ -152,7 +171,7 @@ func (m *Model) clamp() {
 	m.row = min(max(m.row, 0), len(m.lines)-1)
 	n := len(m.lines[m.row])
 	limit := n
-	if m.mode == Normal {
+	if m.mode != Insert {
 		limit = max(n-1, 0)
 	}
 	m.col = min(max(m.col, 0), limit)
@@ -197,6 +216,7 @@ func copyLines(ls [][]rune) [][]rune {
 }
 
 func (m *Model) checkpoint() {
+	m.mutated = true
 	m.undo = append(m.undo, snapshot{lines: copyLines(m.lines), row: m.row, col: m.col})
 	if len(m.undo) > maxUndo {
 		m.undo = m.undo[1:]
@@ -256,207 +276,3 @@ var (
 	curNumSt  = bg.Bold(true).Foreground(lipgloss.Color("#93A1A1"))
 	cursorLn  = lipgloss.Color("#053541") // the cursor line, a shade lighter than the pane
 )
-
-// seg is one display row: runes [from, to) of a line.
-type seg struct{ row, from, to int }
-
-func (m Model) gutterW() int { return max(len(strconv.Itoa(len(m.lines))), 2) + 2 }
-
-func (m Model) textW() int { return max(m.width-m.gutterW(), 1) }
-
-// segments wraps every line to the text width.
-func (m Model) segments() []seg {
-	tw := m.textW()
-	var out []seg
-	for r, l := range m.lines {
-		if len(l) == 0 {
-			out = append(out, seg{r, 0, 0})
-			continue
-		}
-		start, w := 0, 0
-		for i, ch := range l {
-			cw := rw(ch)
-			if w+cw > tw && i > start {
-				out = append(out, seg{r, start, i})
-				start, w = i, 0
-			}
-			w += cw
-		}
-		out = append(out, seg{r, start, len(l)})
-	}
-	return out
-}
-
-// cursorRow is the display row the cursor is on.
-func (m Model) cursorRow(segs []seg) int {
-	for i, s := range segs {
-		if s.row != m.row {
-			continue
-		}
-		last := i+1 >= len(segs) || segs[i+1].row != m.row
-		if m.col >= s.from && (m.col < s.to || last) {
-			return i
-		}
-	}
-	return 0
-}
-
-// scroll keeps the cursor on screen.
-func (m *Model) scroll() {
-	segs := m.segments()
-	cr := m.cursorRow(segs)
-	if cr < m.top {
-		m.top = cr
-	}
-	if cr >= m.top+m.height {
-		m.top = cr - m.height + 1
-	}
-	m.top = min(max(m.top, 0), max(len(segs)-m.height, 0))
-}
-
-// View draws exactly height lines of width cells.
-func (m Model) View() string {
-	segs := m.segments()
-	cr := m.cursorRow(segs)
-	top := m.top
-	if cr < top {
-		top = cr
-	}
-	if cr >= top+m.height {
-		top = cr - m.height + 1
-	}
-	top = min(max(top, 0), max(len(segs)-m.height, 0))
-	gw := m.gutterW()
-	cats := m.categories()
-	out := make([]string, 0, m.height)
-	for y := 0; y < m.height; y++ {
-		i := top + y
-		if i >= len(segs) {
-			out = append(out, bg.Render(strings.Repeat(" ", m.width)))
-			continue
-		}
-		s := segs[i]
-		onCursorLine := s.row == m.row
-		var lineBG color.Color = lipgloss.Color(theme.HexContent)
-		if onCursorLine && m.focused {
-			lineBG = cursorLn
-		}
-		var b strings.Builder
-		b.WriteString(m.gutter(s, onCursorLine, lineBG, gw))
-		used := 0
-		text := m.lines[s.row]
-		var run strings.Builder
-		cur := catText
-		flush := func() {
-			if run.Len() > 0 {
-				b.WriteString(palette[cur].Background(lineBG).Render(run.String()))
-				run.Reset()
-			}
-		}
-		var rowCats []cat
-		if cats != nil && s.row < len(cats) {
-			rowCats = cats[s.row]
-		}
-		for c := s.from; c < s.to; c++ {
-			k := catText
-			if c < len(rowCats) {
-				k = rowCats[c]
-			}
-			if k != cur {
-				flush()
-				cur = k
-			}
-			run.WriteRune(text[c])
-			used += rw(text[c])
-		}
-		flush()
-		if pad := m.width - gw - used; pad > 0 {
-			b.WriteString(textSty.Background(lineBG).Render(strings.Repeat(" ", pad)))
-		}
-		out = append(out, b.String())
-	}
-	return strings.Join(out, "\n")
-}
-
-// CursorCell is where the cursor is, in cells from the top left of the view (ok is
-// false when it is scrolled out of sight or the editor does not have the keyboard). The
-// editor draws no cursor of its own: the program puts the terminal's real cursor there,
-// a bar in Insert mode and a block in Normal mode, as Neovim does.
-func (m Model) CursorCell() (x, y int, ok bool) {
-	if !m.focused {
-		return 0, 0, false
-	}
-	segs := m.segments()
-	cr := m.cursorRow(segs)
-	top := m.top
-	if cr < top {
-		top = cr
-	}
-	if cr >= top+m.height {
-		top = cr - m.height + 1
-	}
-	top = min(max(top, 0), max(len(segs)-m.height, 0))
-	s := segs[cr]
-	w := 0
-	for c := s.from; c < m.col && c < s.to; c++ {
-		w += rw(m.lines[s.row][c])
-	}
-	return min(m.gutterW()+w, m.width-1), cr - top, true
-}
-
-// gutter is the line number column: relative numbers, the cursor's line absolute
-// (Neovim's number + relativenumber), on the first display row of a line only.
-func (m Model) gutter(s seg, onCursorLine bool, lineBG color.Color, gw int) string {
-	st := lineNumSt.Background(lineBG)
-	if onCursorLine {
-		st = curNumSt.Background(lineBG)
-	}
-	text := strings.Repeat(" ", gw)
-	if s.from == 0 {
-		var n string
-		if onCursorLine {
-			n = strconv.Itoa(s.row + 1)
-			text = " " + n + strings.Repeat(" ", max(gw-2-len(n), 0)) + " "
-		} else {
-			d := s.row - m.row
-			if d < 0 {
-				d = -d
-			}
-			n = strconv.Itoa(d)
-			text = " " + strings.Repeat(" ", max(gw-2-len(n), 0)) + n + " "
-		}
-	}
-	return st.Render(text)
-}
-
-// Click puts the cursor where the cell (x, y), relative to the view, is.
-func (m *Model) Click(x, y int) {
-	segs := m.segments()
-	cr := m.cursorRow(segs)
-	top := m.top
-	if cr < top {
-		top = cr
-	}
-	if cr >= top+m.height {
-		top = cr - m.height + 1
-	}
-	top = min(max(top, 0), max(len(segs)-m.height, 0))
-	i := min(max(top+y, 0), len(segs)-1)
-	s := segs[i]
-	cell := max(x-m.gutterW(), 0)
-	w, col := 0, s.from
-	for c := s.from; c < s.to; c++ {
-		if w+rw(m.lines[s.row][c]) > cell {
-			break
-		}
-		w += rw(m.lines[s.row][c])
-		col = c + 1
-	}
-	if col >= s.to && s.to > s.from && m.mode == Normal {
-		col = s.to - 1
-	}
-	m.row, m.col = s.row, col
-	m.clamp()
-	m.setWant()
-	m.resetPending()
-}

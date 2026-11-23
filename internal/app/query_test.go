@@ -700,3 +700,96 @@ func TestDraggingTheDividerWithTheMouseInTheApp(t *testing.T) {
 		t.Errorf("the editor is %d rows, want %d", got, r.Dy()+6)
 	}
 }
+
+// ---- visual mode, search, dot repeat and text objects in the query tab ----------------------------
+
+func TestSearchInTheQueryEditorHasItsOwnPromptAndNotTheTablesFilter(t *testing.T) {
+	h := multi(t, 140, 36, newQueryConn("prod"))
+	openQuery(t, h)
+	typeInto(h, "select foo from foo_table where foo = 1")
+	esc(h)
+	h.key("0")
+	h.key("/")
+	typeInto(h, "foo")
+	h.wantText("/foo") // the prompt, in the editor's last row
+	if c := h.m.View().Cursor; c == nil || c.Shape != tea.CursorBar {
+		t.Errorf("the cursor is a bar in the prompt: %+v", c)
+	}
+	h.press('w', tea.ModCtrl) // deletes a word of the prompt; it must not close the tab
+	if len(h.m.Bench().Tabs()) != 1 {
+		t.Fatal("ctrl+w in the prompt is not close-tab")
+	}
+	h.wantNoText("/foo")
+	typeInto(h, "from")
+	h.key("enter")
+	if _, col := h.tab().EditorPos(); col != 11 {
+		t.Errorf("the cursor is on the match: col %d", col)
+	}
+	h.key("n")
+	if _, col := h.tab().EditorPos(); col != 11 {
+		t.Errorf("n wraps round to the same single match: %d", col)
+	}
+	h.key("/")
+	typeInto(h, "nothere")
+	h.key("enter")
+	h.wantText("Pattern not found: nothere")
+}
+
+func TestVisualModeInTheQueryEditorShowsInTheFooter(t *testing.T) {
+	h := multi(t, 140, 36, newQueryConn("prod"))
+	openQuery(t, h)
+	typeInto(h, "select 1")
+	esc(h)
+	h.key("0")
+	h.key("v")
+	h.wantText("VISUAL")
+	if c := h.m.View().Cursor; c == nil || c.Shape != tea.CursorBlock {
+		t.Errorf("a block in Visual mode: %+v", c)
+	}
+	h.key("e")
+	h.key("d")
+	if got := h.tab().Text(); got != " 1" {
+		t.Errorf("%q", got)
+	}
+	h.wantText("NORMAL")
+	h.key("V")
+	h.wantText("V-LINE")
+}
+
+func TestDotAndTextObjectsInTheQueryEditor(t *testing.T) {
+	h := multi(t, 140, 36, newQueryConn("prod"))
+	openQuery(t, h)
+	typeInto(h, "select 'a' , 'b' from t")
+	esc(h)
+	h.key("0")
+	h.key("f")
+	h.key("a")
+	h.key("c")
+	h.key("i")
+	h.key("'")
+	typeInto(h, "X")
+	esc(h)
+	h.key("f")
+	h.key("b")
+	h.key(".")
+	if got := h.tab().Text(); got != "select 'X' , 'X' from t" {
+		t.Errorf("ci' then . on the next string: %q", got)
+	}
+	h.key("u")
+	if got := h.tab().Text(); got != "select 'X' , 'b' from t" {
+		t.Errorf("one undo takes back the repeated change: %q", got)
+	}
+}
+
+func TestSpaceSlashTogglesACommentInTheEditor(t *testing.T) {
+	h := multi(t, 140, 36, newQueryConn("prod"))
+	openQuery(t, h)
+	typeInto(h, "select 1")
+	esc(h)
+	h.key(" ")
+	h.key("/")
+	if got := h.tab().Text(); got != "-- select 1" {
+		t.Errorf("%q", got)
+	}
+	h.wantText("-- select 1")
+}

@@ -21,6 +21,7 @@ var special = map[string]tea.KeyPressMsg{
 	"home":   {Code: tea.KeyHome},
 	"end":    {Code: tea.KeyEnd},
 	"lt":     {Code: '<', Text: "<"},
+	"sp":     {Code: ' ', Text: " "},
 	"c-r":    {Code: 'r', Mod: tea.ModCtrl},
 	"c-w":    {Code: 'w', Mod: tea.ModCtrl},
 	"c-u":    {Code: 'u', Mod: tea.ModCtrl},
@@ -258,11 +259,8 @@ func TestChangeEntersInsertAndKeepsTheIndentOnWholeLines(t *testing.T) {
 	feed(m, "jccnew<esc>")
 	is(t, m, "a\n  new\nb", 1, 4)
 	m = ed("foo bar")
-	feed(m, "ciw") // not supported yet: dropped, nothing happens
-	is(t, m, "foo bar", 0, 0)
-	if m.Mode() != Normal {
-		t.Error("still in Normal mode")
-	}
+	feed(m, "ciwX<esc>")
+	is(t, m, "X bar", 0, 0)
 	m = ed("foo bar")
 	feed(m, "CX<esc>")
 	is(t, m, "X", 0, 0)

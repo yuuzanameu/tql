@@ -24,6 +24,15 @@ func (m *Model) command(keys []string, count int, has bool) cmdResult {
 	switch keys[0] {
 	case "r":
 		return cmdResult{more: true}
+	case "v":
+		m.enterVisual(Visual)
+		return cmdResult{}
+	case "V":
+		m.enterVisual(VisualLine)
+		return cmdResult{}
+	case "/", "?":
+		m.startCmdline([]rune(keys[0])[0], "", count)
+		return cmdResult{}
 	case "i":
 		m.checkpoint()
 		m.mode = Insert
