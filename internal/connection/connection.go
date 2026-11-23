@@ -171,5 +171,12 @@ type Querier interface {
 	RunQuery(ctx context.Context, text string) (source.QueryResult, error)
 }
 
+// QueryLanguage is optionally implemented by a Querier to say which dialect it speaks,
+// by the name of a syntax lexer ("postgresql", "mysql", "sqlite"...), so that the
+// editor colours the text the right way. Without it the editor uses generic SQL.
+type QueryLanguage interface {
+	QueryLanguage() string
+}
+
 // MaxQueryRows is how many rows of a result are kept.
 const MaxQueryRows = 1000

@@ -98,3 +98,10 @@ func TestAPostgresServerIsDialledThroughTheTunnelToo(t *testing.T) {
 		t.Errorf("pgx dialled through the tunnel: %v", ssh.Forwards())
 	}
 }
+
+func TestPostgresNamesItsDialectForTheEditor(t *testing.T) {
+	c := Postgres(PostgresSettings{Host: "h", Database: "d"})
+	if l, ok := c.(QueryLanguage); !ok || l.QueryLanguage() != "postgresql" {
+		t.Errorf("%v %v", l, ok)
+	}
+}

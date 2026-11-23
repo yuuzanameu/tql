@@ -1085,6 +1085,9 @@ func (m *Model) newQuery() tea.Cmd {
 		return nil
 	}
 	t := bench.NewQueryTab(i, c.Name(), q.RunQuery, m.pageSize, m.keys)
+	if l, ok := c.(connection.QueryLanguage); ok {
+		t.SetLanguage(l.QueryLanguage())
+	}
 	m.bench.AddTab(t)
 	m.setFocus(FocusBench)
 	m.syncMarks()

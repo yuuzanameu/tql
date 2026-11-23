@@ -149,3 +149,6 @@ func (c *pgConn) RunQuery(ctx context.Context, text string) (source.QueryResult,
 	}
 	return cl.Run(ctx, text, MaxQueryRows)
 }
+
+// QueryLanguage is PostgreSQL's own dialect.
+func (c *pgConn) QueryLanguage() string { return "postgresql" }

@@ -563,3 +563,34 @@ func TestTheTerminalCursorIsABarWhileTypingAndABlockOtherwise(t *testing.T) {
 		t.Error("none under the help box")
 	}
 }
+
+// dialectConn is a query connection that names its dialect.
+type dialectConn struct {
+	*queryConn
+	lang string
+}
+
+func (d dialectConn) QueryLanguage() string { return d.lang }
+
+func TestTheEditorColoursWhatIsTypedInTheConnectionsDialect(t *testing.T) {
+	h := multi(t, 140, 36, dialectConn{newQueryConn("prod"), "postgresql"})
+	openQuery(t, h)
+	typeInto(h, "select count(*) from t -- how many")
+	raw := h.m.View().Content
+	for name, code := range map[string]string{
+		"keyword":  "38;2;224;108;159",
+		"function": "38;2;95;168;211",
+		"comment":  "38;2;101;123;131",
+	} {
+		if !strings.Contains(raw, code) {
+			t.Errorf("the %s colour (%s) is missing from the screen", name, code)
+		}
+	}
+	// A connection that says nothing about its dialect is still coloured, as generic SQL.
+	h2 := multi(t, 140, 36, newQueryConn("other"))
+	openQuery(t, h2)
+	typeInto(h2, "select 1")
+	if !strings.Contains(h2.m.View().Content, "38;2;224;108;159") {
+		t.Error("generic SQL colours keywords too")
+	}
+}

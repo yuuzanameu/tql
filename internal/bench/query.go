@@ -72,6 +72,13 @@ func NewQueryTab(conn int, connName string, run RunFunc, pageSize int, km keymap
 	return t
 }
 
+// SetLanguage tells the editor which dialect to colour (a Chroma lexer name).
+func (t *Tab) SetLanguage(name string) {
+	if t.query != nil && name != "" {
+		t.query.editor.SetLanguage(name)
+	}
+}
+
 // IsQuery reports whether the tab is a query tab.
 func (t *Tab) IsQuery() bool { return t.query != nil }
 

@@ -77,7 +77,9 @@ type Model struct {
 		kind string // "f", "F", "t" or "T"
 		ch   rune
 	}
-	repeating bool // a ; or , is running (t and T must not stay put)
+	lang      string   // the Chroma lexer used for colours ("" or unknown: generic SQL)
+	hl        *hlCache // the colours of the text, worked out when it last changed
+	repeating bool     // a ; or , is running (t and T must not stay put)
 	reg       register
 	undo      []snapshot
 	redo      []snapshot
@@ -86,7 +88,7 @@ type Model struct {
 
 // New returns an empty editor, in Insert mode: a new query is typed into at once.
 func New() Model {
-	return Model{lines: [][]rune{{}}, mode: Insert, width: 40, height: 5}
+	return Model{lines: [][]rune{{}}, mode: Insert, width: 40, height: 5, lang: "sql", hl: &hlCache{}}
 }
 
 // ---- the buffer as text -------------------------------------------------------------
@@ -325,6 +327,7 @@ func (m Model) View() string {
 	}
 	top = min(max(top, 0), max(len(segs)-m.height, 0))
 	gw := m.gutterW()
+	cats := m.categories()
 	out := make([]string, 0, m.height)
 	for y := 0; y < m.height; y++ {
 		i := top + y
@@ -343,13 +346,26 @@ func (m Model) View() string {
 		used := 0
 		text := m.lines[s.row]
 		var run strings.Builder
+		cur := catText
 		flush := func() {
 			if run.Len() > 0 {
-				b.WriteString(textSty.Background(lineBG).Render(run.String()))
+				b.WriteString(palette[cur].Background(lineBG).Render(run.String()))
 				run.Reset()
 			}
 		}
+		var rowCats []cat
+		if cats != nil && s.row < len(cats) {
+			rowCats = cats[s.row]
+		}
 		for c := s.from; c < s.to; c++ {
+			k := catText
+			if c < len(rowCats) {
+				k = rowCats[c]
+			}
+			if k != cur {
+				flush()
+				cur = k
+			}
 			run.WriteRune(text[c])
 			used += rw(text[c])
 		}
