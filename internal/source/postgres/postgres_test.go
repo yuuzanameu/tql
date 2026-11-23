@@ -199,3 +199,45 @@ func TestUnreachableAndBadLoginsGiveOneLine(t *testing.T) {
 		t.Error("sanity")
 	}
 }
+
+func TestDescribeGivesTypesDefaultsCommentsAndKeys(t *testing.T) {
+	c := live(t)
+	st, err := open(t, c, "shop", "customers").Describe(ctx(t))
+	if err != nil || len(st.Sections) != 1 {
+		t.Fatalf("%+v %v", st, err)
+	}
+	sec := st.Sections[0]
+	if strings.Join(sec.Columns, ",") != "Name,Type,Nullable,Default,Primary,Comment" || sec.Name != "Columns" {
+		t.Fatalf("headings %v", sec.Columns)
+	}
+	by := map[string][]source.Value{}
+	for _, r := range sec.Rows {
+		by[r[0].Text] = r
+	}
+	if len(sec.Rows) != 8 || sec.Rows[0][0].Text != "id" {
+		t.Errorf("columns in table order: %d", len(sec.Rows))
+	}
+	id := by["id"]
+	if id[4].Text != "✓" || id[2].Text != "" || !strings.HasPrefix(id[3].Text, "nextval(") || !id[5].Null {
+		t.Errorf("id: %+v", id)
+	}
+	if e := by["email"]; e[2].Text != "✓" || !e[3].Null || e[5].Text != "login address" || e[4].Text != "" {
+		t.Errorf("email: nullable, no default, a comment: %+v", e)
+	}
+	if j := by["joined"]; j[1].Text != "timestamp with time zone" || j[3].Text != "now()" {
+		t.Errorf("joined: %+v", j)
+	}
+	if b := by["balance"]; b[1].Text != "numeric(10,2)" {
+		t.Errorf("balance: %+v", b)
+	}
+	g, err := open(t, c, "shop", "gen").Describe(ctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := g.Sections[0].Rows; r[0][3].Text != "GENERATED ALWAYS AS IDENTITY" || r[2][3].Text != "GENERATED ALWAYS AS (a * 2) STORED" {
+		t.Errorf("identity and generated columns say so: %+v %+v", r[0][3], r[2][3])
+	}
+	if _, err := open(t, c, "shop", "nope").Describe(ctx(t)); err == nil {
+		t.Error("a missing table is an error")
+	}
+}

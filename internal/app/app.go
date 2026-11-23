@@ -540,6 +540,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 		switch {
+		case m.keys.Is(keymap.Quit, msg) && m.focus == FocusBench && m.bench.SchemaOpen():
+			// The structure view has the keyboard: q takes it back to the data.
+			return m, tea.Batch(m.bench.ToggleSchema(), m.bench.Prefetch())
 		case m.keys.Is(keymap.Quit, msg) && m.focus == FocusBench && m.bench.ViewerFocused():
 			// The pane that has the keyboard handles q: the JSON viewer closes itself.
 			m.bench.CloseViewer()
@@ -635,6 +638,11 @@ func (m *Model) shellKeyAlone(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	case m.keys.Is(keymap.GrowPane, msg), m.keys.Is(keymap.ShrinkPane, msg), m.keys.Is(keymap.ResetPane, msg):
 		m.resizeFocused(m.keys.Is(keymap.GrowPane, msg), m.keys.Is(keymap.ResetPane, msg))
 		return m.bench.Prefetch(), true
+	case m.keys.Is(keymap.ToggleSchema, msg):
+		if m.focus == FocusSidebar {
+			m.setFocus(FocusBench)
+		}
+		return tea.Batch(m.bench.ToggleSchema(), m.bench.Prefetch()), true
 	case m.keys.Is(keymap.ToggleViewer, msg):
 		if m.focus == FocusSidebar {
 			m.setFocus(FocusBench)

@@ -77,6 +77,7 @@ const (
 	ResetPane     = "shell.reset_pane"
 	NewConnection = "shell.new_connection"
 	ToggleViewer  = "shell.toggle_viewer"
+	ToggleSchema  = "shell.toggle_schema"
 	NextView      = "shell.next_view"
 	PrevView      = "shell.prev_view"
 	NextTab       = "shell.next_tab"
@@ -158,6 +159,7 @@ var registry = []Spec{
 	{ID: NewConnection, Keys: []string{"ctrl+n"}, Desc: "open or put away the new-connection pop-up"},
 	{ID: NextView, Keys: []string{"ctrl+pgdown"}, Desc: "next sidebar view (Connections, Tables), revealing the sidebar"},
 	{ID: PrevView, Keys: []string{"ctrl+pgup"}, Desc: "previous sidebar view"},
+	{ID: ToggleSchema, Keys: []string{"ctrl+e"}, Desc: "show the structure of the object (its columns), or go back to the data"},
 	{ID: ToggleViewer, Keys: []string{"ctrl+o"}, Desc: "open the JSON viewer and enter it, or close it"},
 	{ID: NextTab, Keys: []string{"] b"}, Desc: "next tab (a two-key chord)", Chord: true},
 	{ID: PrevTab, Keys: []string{"[ b"}, Desc: "previous tab (a two-key chord)", Chord: true},

@@ -837,9 +837,9 @@ func TestReboundTableKeysWorkAndTheOldOnesStop(t *testing.T) {
 func TestReboundViewerAndTabKeys(t *testing.T) {
 	h := withKeys(t, keymap.Overrides{
 		"viewer": {"fold": "w", "unfold": "x", "search": "f", "yank": "c", "yank_value": "v"},
-		"shell":  {"next_tab": "alt+n alt+m", "toggle_viewer": "ctrl+e", "quit": "Q"},
+		"shell":  {"next_tab": "alt+n alt+m", "toggle_viewer": "ctrl+g", "quit": "Q"},
 	}, jsonRows(t)...)
-	h.press('e', tea.ModCtrl)
+	h.press('g', tea.ModCtrl)
 	if !h.m.Bench().ViewerFocused() {
 		t.Fatal("the new toggle opens the viewer")
 	}

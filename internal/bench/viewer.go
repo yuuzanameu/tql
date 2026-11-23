@@ -38,7 +38,7 @@ var (
 
 // viewerShown reports whether the viewer is open and there is room for it.
 func (t *Tab) viewerShown() bool {
-	return t.viewerOpen && t.area.Dx() >= minTableW+1+minViewerW
+	return t.viewerOpen && !t.schemaOpen && t.area.Dx() >= minTableW+1+minViewerW
 }
 
 // viewerWidth is the viewer's width for the content area it has, clamped so that
@@ -86,6 +86,7 @@ func (t *Tab) CloseViewer() {
 // table stays the thing being looked at either way: the viewer only shows its
 // active row.)
 func (t *Tab) ToggleViewer() {
+	t.schemaOpen = false // the viewer is about the data: go back to it
 	if t.viewerOpen {
 		t.CloseViewer()
 		return
@@ -229,6 +230,16 @@ func (t *Tab) viewerMouse(msg tea.MouseMsg) (tea.Cmd, bool) {
 
 // contentLines draws the content area: exactly h lines of w cells.
 func (t *Tab) contentLines(w, h int) []string {
+	if t.schemaOpen {
+		lines := strings.Split(t.schemaView.View(), "\n")
+		for len(lines) < h {
+			lines = append(lines, strings.Repeat(" ", w))
+		}
+		for i := range lines {
+			lines[i] = padTo(ansi.Truncate(lines[i], w, ""), w)
+		}
+		return lines[:h]
+	}
 	tw := w
 	if t.viewerShown() {
 		tw = t.tableR.Dx()

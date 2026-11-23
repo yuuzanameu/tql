@@ -10,4 +10,6 @@ CREATE VIEW shop.big_customers AS SELECT * FROM shop.customers WHERE id>200;
 CREATE TABLE public.nopk (a int, b text); INSERT INTO public.nopk VALUES (1,'x'),(2,NULL);
 CREATE TABLE "Odd Schema"."We ird""name" (x int PRIMARY KEY); INSERT INTO "Odd Schema"."We ird""name" VALUES (1);
 CREATE TABLE shop.events (id int, at timestamp) PARTITION BY RANGE (id); CREATE TABLE shop.events_1 PARTITION OF shop.events FOR VALUES FROM (0) TO (100);
+COMMENT ON COLUMN shop.customers.email IS 'login address';
+CREATE TABLE shop.gen (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, a int, b int GENERATED ALWAYS AS (a * 2) STORED);
 ANALYZE;

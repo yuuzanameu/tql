@@ -13,6 +13,7 @@ import (
 	"tql/internal/jsontree"
 	"tql/internal/keymap"
 	"tql/internal/pager"
+	"tql/internal/schemaview"
 	"tql/internal/source"
 	"tql/internal/source/window"
 	"tql/internal/table"
@@ -66,6 +67,12 @@ type Tab struct {
 	schema   source.Schema // the source's columns, to turn sort clicks back into names
 	haveCols bool          // columns are sized once the first page has arrived
 
+	src          source.Source // what the tab shows, kept to ask it for its structure
+	schemaOpen   bool          // the structure is showing instead of the data
+	schemaView   schemaview.Model
+	schemaID     int  // tells this tab's answers from another tab's
+	schemaLoaded bool // the structure has been read (r reads it again)
+
 	status string // a short message in the footer ("copied 3 rows"), until the next key or click
 
 	area   image.Rectangle // where the table goes, in screen coordinates
@@ -90,7 +97,8 @@ func (t *Tab) Key() (Key, bool) { return t.key, t.hasKey }
 
 // NewTab wires a source to a table. pageSize applies to non-local sources.
 func NewTab(title string, src source.Source, pageSize int) *Tab {
-	t := &Tab{title: title, viewer: viewer.New(), viewRow: -1, now: time.Now, keys: keymap.Default()}
+	t := &Tab{title: title, src: src, viewer: viewer.New(), viewRow: -1, now: time.Now, keys: keymap.Default(),
+		schemaView: schemaview.New(keymap.Default()), schemaID: int(nextSchemaID.Add(1))}
 	var data table.Data
 	if src.Caps().Local {
 		t.win = window.New(src)
@@ -159,6 +167,7 @@ func (t *Tab) layout() {
 	t.layoutPanes()
 	t.table.SetSize(t.tableR.Dx(), t.tableR.Dy())
 	t.table.SetOrigin(t.tableR.Min.X, t.tableR.Min.Y)
+	t.schemaView.SetRect(t.area)
 	t.pager.SetOrigin(t.footer.Min.X, t.footer.Min.Y)
 	t.applyFocus()
 }
@@ -227,7 +236,13 @@ func (t *Tab) Update(msg tea.Msg, focused bool) tea.Cmd {
 	case table.SortMsg:
 		return t.applySort(msg.Keys)
 	case table.YankMsg:
+		if t.schemaOpen {
+			return t.schemaYank(msg)
+		}
 		return t.yank(msg)
+	case schemaMsg:
+		t.schemaLoaded = t.gotSchema(msg)
+		return nil
 	case viewer.YankMsg:
 		t.status = "copied " + msg.What
 		return tea.SetClipboard(msg.Text)
@@ -245,6 +260,9 @@ func (t *Tab) Update(msg tea.Msg, focused bool) tea.Cmd {
 			return nil
 		}
 		t.status = ""
+		if t.schemaOpen {
+			return t.schemaKey(msg)
+		}
 		if t.ViewerFocused() {
 			var cmd tea.Cmd
 			t.viewer, cmd = t.viewer.Update(msg)
@@ -285,6 +303,11 @@ func (t *Tab) Update(msg tea.Msg, focused bool) tea.Cmd {
 		}
 	}
 
+	if _, ok := msg.(tea.MouseMsg); ok && t.schemaOpen {
+		var cmd tea.Cmd
+		t.schemaView, cmd = t.schemaView.Update(msg)
+		return cmd
+	}
 	if mm, ok := msg.(tea.MouseMsg); ok {
 		if cmd, done := t.viewerMouse(mm); done {
 			t.layout()
@@ -339,7 +362,7 @@ func (t *Tab) HelpGroups() [][]key.Binding {
 	}
 	extra = append(extra,
 		Hint(k.Short(keymap.TableFilter), "filter the rows in view"),
-		Hint(k.Short(keymap.ToggleViewer), "JSON viewer ("+k.Short(keymap.ViewerToggleWrap)+" wraps text)"),
+		Hint(k.Short(keymap.ToggleViewer), "JSON viewer ("+k.Short(keymap.ViewerToggleWrap)+" wraps), "+k.Short(keymap.ToggleSchema)+" structure"),
 		Hint(k.Short(keymap.ViewerFoldAll), "fold all inside"),
 		Hint(k.Short(keymap.ViewerUnfoldAll), "unfold all beneath"),
 		Hint(k.Short(keymap.ViewerSearch)+" "+k.Short(keymap.ViewerNextMatch)+" "+k.Short(keymap.ViewerPrevMatch), "search viewer"),
@@ -354,6 +377,7 @@ func (t *Tab) SetKeymap(km keymap.Map) {
 	t.keys = km
 	t.table.KeyMap = table.KeyMapFor(km)
 	t.viewer.SetKeymap(km)
+	t.schemaView.SetKeymap(km)
 }
 
 // Editing reports whether the filter box is capturing keys, in which case the

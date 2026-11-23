@@ -343,3 +343,38 @@ func cell(v any) source.Value {
 	}
 	return source.Value{Text: strings.TrimRight(b.String(), "\n"), Raw: v}
 }
+
+var _ source.Describer = (*Source)(nil)
+
+// Describe lists the collection's fields with the options that decide what can be
+// done with them. A key that cannot describe collections gets the generic columns
+// (from a sample of documents) instead.
+func (s *Source) Describe(ctx context.Context) (source.Structure, error) {
+	col, err := s.c.Collection(ctx, s.name)
+	if err != nil {
+		if Forbidden(err) {
+			sch, err := s.Schema(ctx)
+			if err != nil {
+				return source.Structure{}, err
+			}
+			return source.Structure{Sections: []source.Section{source.ColumnsFromSchema(sch)}}, nil
+		}
+		return source.Structure{}, err
+	}
+	sec := source.Section{Name: "Columns", Columns: []string{"Name", "Type", "Optional", "Facet", "Index", "Sort", "Reference"}}
+	sec.Rows = append(sec.Rows, []source.Value{{Text: "id"}, {Text: "string"}, {}, {}, source.Mark(true), {}, {Null: true}})
+	for _, f := range col.Fields {
+		if isWildcard(f.Name) || (col.EnableNestedFields && strings.Contains(f.Name, ".")) {
+			continue
+		}
+		ref := source.Value{Null: true}
+		if f.Reference != "" {
+			ref = source.Value{Text: f.Reference}
+		}
+		sec.Rows = append(sec.Rows, []source.Value{
+			{Text: f.Name}, {Text: f.Type}, source.Mark(f.Optional), source.Mark(f.Facet),
+			source.Mark(f.Index == nil || *f.Index), source.Mark(f.Sort), ref,
+		})
+	}
+	return source.Structure{Sections: []source.Section{sec}}, nil
+}

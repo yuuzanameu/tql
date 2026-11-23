@@ -133,6 +133,22 @@ func (m Model) onViewerButton(x, y int) bool {
 	return m.Tab() != nil && f.ViewerX0 >= 0 && y == g.FooterY && x >= g.FooterX+f.ViewerX0 && x < g.FooterX+f.ViewerX1
 }
 
+func (m Model) onSchemaButton(x, y int) bool {
+	f, g := m.footer(), m.Geometry()
+	return m.Tab() != nil && f.SchemaX0 >= 0 && y == g.FooterY && x >= g.FooterX+f.SchemaX0 && x < g.FooterX+f.SchemaX1
+}
+
+// SchemaOpen reports whether the active tab shows its structure.
+func (m Model) SchemaOpen() bool { return m.Tab() != nil && m.Tab().SchemaOpen() }
+
+// ToggleSchema switches the active tab between its data and its structure.
+func (m *Model) ToggleSchema() tea.Cmd {
+	if t := m.Tab(); t != nil {
+		return t.ToggleSchema()
+	}
+	return nil
+}
+
 // ViewerFocused reports whether the active tab's JSON viewer holds the keyboard.
 func (m Model) ViewerFocused() bool { return m.Tab() != nil && m.Tab().ViewerFocused() }
 
@@ -201,6 +217,9 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		if ev.Button == tea.MouseLeft && m.onHelpButton(ev.X, ev.Y) {
 			return m, func() tea.Msg { return OpenHelpMsg{} }
+		}
+		if ev.Button == tea.MouseLeft && m.onSchemaButton(ev.X, ev.Y) {
+			return m, m.ToggleSchema()
 		}
 		if ev.Button == tea.MouseLeft && m.onViewerButton(ev.X, ev.Y) {
 			m.ToggleViewer()

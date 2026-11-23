@@ -6,6 +6,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"tql/internal/schemaview"
 )
 
 var (
@@ -23,6 +25,7 @@ type Footer struct {
 	Text               string
 	HelpX0, HelpX1     int // the help button, relative to the footer's left edge; -1 if absent
 	ViewerX0, ViewerX1 int // the { } button that toggles the JSON viewer; -1 if absent
+	SchemaX0, SchemaX1 int // the "schema" button; -1 if absent
 }
 
 // viewErr is the load error affecting the rows on the current page.
@@ -39,6 +42,15 @@ func (t *Tab) viewErr() error {
 func (t *Tab) label() (text string, style lipgloss.Style) {
 	if err := t.viewErr(); err != nil {
 		return "error: " + err.Error() + "  (r: retry)", warn
+	}
+	if t.schemaOpen {
+		if t.status != "" {
+			return t.status, keyStyle
+		}
+		if t.schemaView.State() == schemaview.Failed {
+			return t.schemaView.Summary(), warn
+		}
+		return t.schemaView.Summary(), dim
 	}
 	if t.editing {
 		return "/ " + t.filterIn.Render(), keyStyle
@@ -88,11 +100,20 @@ func viewerButton(open bool) (string, int) {
 	return keyStyle.Render("{ }"), 3
 }
 
-// Footer composes the footer for the given width, dropping the viewer button, the
-// label and the word "help" (in that order of mercy) when there is not enough room.
+// schemaButton shows the object's structure: lit while it is showing.
+func schemaButton(open bool) (string, int) {
+	if open {
+		return warn.Bold(true).Render("schema"), 6
+	}
+	return keyStyle.Render("schema"), 6
+}
+
+// Footer composes the footer for the given width. When there is not enough room it
+// drops, in this order of mercy: the { } button, the schema button, the label and the
+// word "help".
 func (t *Tab) Footer(width int) Footer {
 	pagerStr, pw := "", 0
-	if t.slice != nil && t.pager.Visible() {
+	if !t.schemaOpen && t.slice != nil && t.pager.Visible() {
 		pagerStr, pw = t.pager.View(), t.pager.Width()
 	}
 	gap := 0
@@ -100,24 +121,43 @@ func (t *Tab) Footer(width int) Footer {
 		gap = 2
 	}
 	text, style := t.label()
-	return compose(pagerStr, pw, gap, text, style, width, true, t.viewerOpen)
+	return compose(pagerStr, pw, gap, text, style, width, buttons{viewer: !t.schemaOpen, viewerOn: t.viewerOpen, schema: true, schemaOn: t.schemaOpen})
 }
 
 // emptyFooter is the footer when no tab is open: only the help button.
 func emptyFooter(width int) Footer {
-	return compose("", 0, 0, "", dim, width, false, false)
+	return compose("", 0, 0, "", dim, width, buttons{})
 }
 
-func compose(pagerStr string, pw, gap int, text string, style lipgloss.Style, width int, withViewer, viewerOn bool) Footer {
-	for _, v := range []bool{withViewer, false} {
+// buttons says which of the footer's buttons are wanted and whether they are lit.
+type buttons struct{ viewer, viewerOn, schema, schemaOn bool }
+
+func compose(pagerStr string, pw, gap int, text string, style lipgloss.Style, width int, want buttons) Footer {
+	variants := []buttons{want}
+	if want.viewer {
+		v := want
+		v.viewer = false
+		variants = append(variants, v)
+	}
+	if want.schema {
+		v := want
+		v.viewer, v.schema = false, false
+		variants = append(variants, v)
+	}
+	for _, b := range variants {
 		for _, full := range []bool{true, false} {
 			hb, hw := helpButton(full)
 			vb, vw := "", 0
-			if v {
-				vb, vw = viewerButton(viewerOn)
-				vw += 2 // and the gap before the help button
+			if b.viewer {
+				vb, vw = viewerButton(b.viewerOn)
+				vw += 2 // and the gap after it
 			}
-			space := width - pw - gap - hw - vw - 1
+			sb, sw := "", 0
+			if b.schema {
+				sb, sw = schemaButton(b.schemaOn)
+				sw += 2
+			}
+			space := width - pw - gap - hw - vw - sw - 1
 			if space < minLabel && text != "" {
 				continue
 			}
@@ -126,12 +166,16 @@ func compose(pagerStr string, pw, gap int, text string, style lipgloss.Style, wi
 				lbl = style.Render(ansi.Truncate(text, space, "…"))
 			}
 			used := pw + gap + ansi.StringWidth(ansi.Strip(lbl))
-			if hw+vw+used > width {
+			if hw+vw+sw+used > width {
 				continue
 			}
-			f := Footer{HelpX0: width - hw, HelpX1: width, ViewerX0: -1, ViewerX1: -1}
-			body := pagerStr + spaces(gap) + lbl + spaces(width-used-hw-vw)
-			if v {
+			f := Footer{HelpX0: width - hw, HelpX1: width, ViewerX0: -1, ViewerX1: -1, SchemaX0: -1, SchemaX1: -1}
+			body := pagerStr + spaces(gap) + lbl + spaces(width-used-hw-vw-sw)
+			if b.schema {
+				f.SchemaX0, f.SchemaX1 = width-hw-vw-sw, width-hw-vw-sw+6
+				body += sb + spaces(2)
+			}
+			if b.viewer {
 				f.ViewerX0, f.ViewerX1 = width-hw-vw, width-hw-vw+3
 				body += vb + spaces(2)
 			}
@@ -141,10 +185,13 @@ func compose(pagerStr string, pw, gap int, text string, style lipgloss.Style, wi
 	}
 	// No room for a label: pager and a bare "?" if they fit, else the pager alone.
 	hb, hw := helpButton(false)
+	none := Footer{HelpX0: -1, HelpX1: -1, ViewerX0: -1, ViewerX1: -1, SchemaX0: -1, SchemaX1: -1}
 	if pw+hw+1 <= width {
-		return Footer{Text: pagerStr + spaces(width-pw-hw) + hb, HelpX0: width - hw, HelpX1: width, ViewerX0: -1, ViewerX1: -1}
+		none.Text, none.HelpX0, none.HelpX1 = pagerStr+spaces(width-pw-hw)+hb, width-hw, width
+		return none
 	}
-	return Footer{Text: ansi.Truncate(pagerStr, width, ""), HelpX0: -1, HelpX1: -1, ViewerX0: -1, ViewerX1: -1}
+	none.Text = ansi.Truncate(pagerStr, width, "")
+	return none
 }
 
 // commas formats 1234567 as "1,234,567".

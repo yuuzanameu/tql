@@ -656,3 +656,62 @@ func TestRealServerLimitHitsInAScopedKey(t *testing.T) {
 		t.Logf("past the cap the server serves nothing (%d rows, total %+v)", len(third.Rows), third.Total)
 	}
 }
+
+func TestDescribeListsFieldsWithTheirOptions(t *testing.T) {
+	srv := newServer(t, func(w http.ResponseWriter, r *http.Request) { reply(w, 200, booksSchema) })
+	st, err := NewSource(srv.client("k"), "books").Describe(context.Background())
+	if err != nil || len(st.Sections) != 1 {
+		t.Fatalf("%+v %v", st, err)
+	}
+	sec := st.Sections[0]
+	if sec.Name != "Columns" || strings.Join(sec.Columns, ",") != "Name,Type,Optional,Facet,Index,Sort,Reference" {
+		t.Errorf("the headings are Typesense's own: %v", sec.Columns)
+	}
+	row := func(name string) []source.Value {
+		for _, r := range sec.Rows {
+			if r[0].Text == name {
+				return r
+			}
+		}
+		t.Fatalf("no %s in %v", name, sec.Rows)
+		return nil
+	}
+	if id := row("id"); id[1].Text != "string" || id[4].Text != "✓" {
+		t.Errorf("id is always there: %+v", id)
+	}
+	if g := row("genre"); g[3].Text != "✓" || g[5].Text != "✓" || g[2].Text != "" {
+		t.Errorf("genre is a sortable facet: %+v", g)
+	}
+	if a := row("author_id"); a[4].Text != "" || a[6].Text != "authors.id" {
+		t.Errorf("an unindexed reference: %+v", a)
+	}
+	if r := row("rating"); r[2].Text != "✓" {
+		t.Errorf("optional: %+v", r)
+	}
+	for _, r := range sec.Rows {
+		if strings.HasPrefix(r[0].Text, "meta.") {
+			t.Errorf("a child of an object field is not its own row: %s", r[0].Text)
+		}
+	}
+}
+
+func TestDescribeFallsBackToTheGenericColumnsForAKeyThatCannotDescribe(t *testing.T) {
+	srv := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/collections/books/documents") {
+			reply(w, 200, `{"found":1,"hits":[{"document":{"id":"1","title":"x"}}]}`)
+			return
+		}
+		reply(w, 401, `{"message":"Forbidden"}`)
+	})
+	st, err := NewSource(srv.client("k"), "books").Describe(context.Background())
+	if err != nil || len(st.Sections) != 1 || st.Sections[0].Columns[0] != "Name" {
+		t.Fatalf("%+v %v", st, err)
+	}
+	var names []string
+	for _, r := range st.Sections[0].Rows {
+		names = append(names, r[0].Text)
+	}
+	if strings.Join(names, ",") != "id,title" {
+		t.Errorf("columns found in the documents: %v", names)
+	}
+}
