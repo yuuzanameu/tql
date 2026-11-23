@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -36,10 +37,16 @@ type Config struct {
 	ConnectTimeout time.Duration
 }
 
-// Client holds the pool of connections to one database.
+// Client holds the pool of connections to one database. The pool is read-only and
+// is what the interface uses (listing, schema, pages of rows). A second, writable
+// pool is made only if the user runs a query of their own.
 type Client struct {
 	cfg  Config
 	pool *pgxpool.Pool
+
+	mu     sync.Mutex
+	writer *pgxpool.Pool
+	wcfg   *pgxpool.Config
 }
 
 // New returns a client. Nothing connects until the first query.
@@ -64,11 +71,23 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{cfg: cfg, pool: pool}, nil
+	// What the user's own queries run on: the same server and login, but allowed to write.
+	wc := pc.Copy()
+	wc.ConnConfig.RuntimeParams = map[string]string{"application_name": "tql query"}
+	wc.MaxConns = 2
+	return &Client{cfg: cfg, pool: pool, wcfg: wc}, nil
 }
 
 // Close ends every connection.
-func (c *Client) Close() { c.pool.Close() }
+func (c *Client) Close() {
+	c.pool.Close()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.writer != nil {
+		c.writer.Close()
+		c.writer = nil
+	}
+}
 
 func (cfg Config) url() string {
 	port := cfg.Port

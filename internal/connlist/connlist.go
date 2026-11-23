@@ -70,6 +70,14 @@ func (m *Model) SetItems(items []Item) {
 	m.clamp()
 }
 
+// CursorConn is the connection under the cursor (its index in the shell's list).
+func (m Model) CursorConn() (int, bool) {
+	if m.cursor < 0 || m.cursor >= len(m.items) {
+		return 0, false
+	}
+	return m.items[m.cursor].Index, true
+}
+
 // Len is the number of connections listed.
 func (m Model) Len() int { return len(m.items) }
 

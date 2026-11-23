@@ -72,6 +72,7 @@ type Model struct {
 	opened    bool                  // that has happened (or the user opened something themselves)
 	listed    []*sidebar.ObjectsMsg // each connection's listing once it has arrived, in connection order
 
+	flashed    bool // a one-line notice is up (see flash); the next key or click takes it away
 	quitAsked  bool // q was pressed once: the footer asks for it again
 	byMouse    bool // the last thing the user did was click (so an object they clicked open does not pull the keyboard away from the pointer)
 	dragging   bool // the divider is being dragged
@@ -416,12 +417,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch ev := msg.(type) {
 	case tea.KeyPressMsg:
 		m.byMouse = false
+		m.clearFlash()
 		if m.quitAsked && !m.keys.Is(keymap.Quit, ev) {
 			m.cancelQuit() // any other key answers "no"
 		}
 	case tea.MouseClickMsg:
 		m.byMouse = true
 		m.cancelQuit()
+		m.clearFlash()
 	}
 	if k, ok := msg.(tea.KeyPressMsg); ok {
 		if s := k.String(); s == "ctrl+[" || s == "ctrl+c" {
@@ -542,8 +545,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 		if m.focus == FocusBench && m.bench.Editing() {
-			// The table's filter box is capturing keys: q, ? and the shell's keys are
-			// ordinary input here.
+			// The table's filter box or a query editor is capturing keys: q, ? and the
+			// plain shell keys are ordinary input here. A query editor still leaves the
+			// shell keys that need ctrl or alt (close tab, new query, hop to the sidebar).
+			// ctrl+w is not one of them: many terminals send ctrl+backspace as ctrl+w, and in
+			// an editor that deletes a word. alt+w closes the tab from the editor.
+			if m.bench.EditorFocused() && !m.bench.EditingBox() && msg.Mod&(tea.ModCtrl|tea.ModAlt) != 0 && msg.String() != "ctrl+w" {
+				if cmd, handled := m.shellKey(msg); handled {
+					return m, cmd
+				}
+			}
 			var cmd tea.Cmd
 			m.bench, cmd = m.bench.Update(msg)
 			return m, tea.Batch(cmd, m.bench.Prefetch())
@@ -588,6 +599,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.PasteMsg:
 		if m.formOpen {
 			m.form, _ = m.form.Update(msg)
+			return m, nil
+		}
+		if m.focus == FocusBench && !m.modal {
+			return m, m.bench.Paste(msg)
 		}
 		return m, nil
 
@@ -651,11 +666,19 @@ func (m *Model) shellKeyAlone(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			m.bench.FocusViewer() // one hop right from the table is the viewer, but only if it is already open
 			return m.bench.Prefetch(), true
 		}
+		fromSidebar := m.focus == FocusSidebar
 		m.setFocus(FocusBench)
+		if fromSidebar {
+			// Coming into the bench from the sidebar lands on its first pane: in a query tab
+			// that is the editor, wherever the keyboard was when it was last in the bench.
+			m.bench.FocusEditor()
+		}
 		return nil, true
 	case m.keys.Is(keymap.GrowPane, msg), m.keys.Is(keymap.ShrinkPane, msg), m.keys.Is(keymap.ResetPane, msg):
 		m.resizeFocused(m.keys.Is(keymap.GrowPane, msg), m.keys.Is(keymap.ResetPane, msg))
 		return m.bench.Prefetch(), true
+	case m.keys.Is(keymap.NewQuery, msg):
+		return m.newQuery(), true
 	case m.keys.Is(keymap.ToggleSchema, msg):
 		if m.focus == FocusSidebar {
 			m.setFocus(FocusBench)
@@ -979,7 +1002,7 @@ func (m *Model) followPointer(ev tea.MouseMotionMsg, r layout.Rects) {
 	}
 	switch {
 	case r.SidebarVisible && layout.In(r.Sidebar, ev.X, ev.Y):
-		if m.focus != FocusSidebar && !m.bench.Editing() {
+		if m.focus != FocusSidebar && !m.bench.EditingBox() {
 			m.setFocus(FocusSidebar)
 		}
 	case layout.In(r.Bench, ev.X, ev.Y):
@@ -997,4 +1020,62 @@ func (m *Model) cancelQuit() {
 		m.quitAsked = false
 		m.bench.SetNotice("")
 	}
+}
+
+// flash puts a one-line notice in the footer until the next key or click.
+func (m *Model) flash(text string) {
+	m.bench.SetNotice(text)
+	m.flashed = true
+}
+
+func (m *Model) clearFlash() {
+	if m.flashed {
+		m.flashed = false
+		if !m.quitAsked {
+			m.bench.SetNotice("")
+		}
+	}
+}
+
+// queryConn is the connection a new query tab would use: the active tab's when the
+// bench has the keyboard, the one under the sidebar's cursor when the sidebar has it.
+func (m Model) queryConn() (int, bool) {
+	if m.focus == FocusBench {
+		if c, ok := m.bench.ActiveConn(); ok {
+			return c, true
+		}
+	}
+	switch {
+	case m.treeShowing():
+		if c, ok := m.tree.CursorConn(); ok {
+			return c, true
+		}
+	case m.connsShowing():
+		if c, ok := m.list.CursorConn(); ok {
+			return c, true
+		}
+	}
+	return m.bench.ActiveConn()
+}
+
+// newQuery opens a query editor on a connection that has a query language. One that has
+// none (a Typesense server, a file) says so instead of doing nothing.
+func (m *Model) newQuery() tea.Cmd {
+	i, ok := m.queryConn()
+	if !ok || i < 0 || i >= len(m.conns) {
+		m.flash("no query editor here: select a connection or open one of its tables first")
+		return nil
+	}
+	c := m.conns[i]
+	q, ok := c.(connection.Querier)
+	if !ok {
+		m.flash(c.Name() + " has no query editor")
+		return nil
+	}
+	t := bench.NewQueryTab(i, c.Name(), q.RunQuery, m.pageSize, m.keys)
+	m.bench.AddTab(t)
+	m.setFocus(FocusBench)
+	m.syncMarks()
+	m.relayout()
+	return tea.Batch(t.Init(), m.bench.Prefetch())
 }

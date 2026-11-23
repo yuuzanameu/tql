@@ -68,6 +68,8 @@ type Tab struct {
 	haveCols bool          // columns are sized once the first page has arrived
 
 	src          source.Source // what the tab shows, kept to ask it for its structure
+	pageSize     int           // rows per page for a non-local source
+	query        *queryState   // set for a query tab: the editor above the results
 	schemaOpen   bool          // the structure is showing instead of the data
 	schemaView   schemaview.Model
 	schemaID     int  // tells this tab's answers from another tab's
@@ -98,14 +100,31 @@ func (t *Tab) Key() (Key, bool) { return t.key, t.hasKey }
 
 // NewTab wires a source to a table. pageSize applies to non-local sources.
 func NewTab(title string, src source.Source, pageSize int) *Tab {
-	t := &Tab{title: title, src: src, viewer: viewer.New(), viewRow: -1, now: time.Now, keys: keymap.Default(),
+	t := &Tab{title: title, viewer: viewer.New(), viewRow: -1, now: time.Now, keys: keymap.Default(), pageSize: pageSize,
 		schemaView: schemaview.New(keymap.Default()), schemaID: int(nextSchemaID.Add(1))}
+	t.attach(src)
+	return t
+}
+
+// attach makes src the data of the tab: its window, pager, filter and table are built
+// anew (an older window is closed, which cancels its requests). A query tab does this
+// for every result it gets.
+func (t *Tab) attach(src source.Source) {
+	if t.win != nil {
+		t.win.Close()
+	}
+	t.src = src
+	t.slice, t.pager = nil, pager.Model{}
+	t.schema, t.haveCols, t.schemaLoaded = source.Schema{}, false, false
+	t.viewRow, t.viewVer, t.viewPath = -1, 0, nil
+	t.filterIn.Set("")
+	t.editing, t.focusMatch, t.status = false, false, ""
 	var data table.Data
 	if src.Caps().Local {
 		t.win = window.New(src)
 		data = t.win
 	} else {
-		size := min(max(pageSize, 10), MaxPageSize)
+		size := min(max(t.pageSize, 10), MaxPageSize)
 		// One request per page, and no prefetching beyond the page on screen.
 		// A page flip is an expensive fetch and a held key can flip many: the first
 		// flip after a pause loads at once, the rest wait until you stop.
@@ -126,7 +145,7 @@ func NewTab(title string, src source.Source, pageSize int) *Tab {
 		return t.win.Version()*1_000_003 + start
 	})
 	t.table = table.New(table.WithData(t.filter))
-	return t
+	t.table.KeyMap = table.KeyMapFor(t.keys)
 }
 
 // Prefetch asks the data for whatever is on screen. While a filter is in force it
@@ -140,7 +159,10 @@ func (t *Tab) Prefetch() tea.Cmd {
 }
 
 // Close stops everything the tab has in flight. The tab is not used afterwards.
-func (t *Tab) Close() { t.win.Close() }
+func (t *Tab) Close() {
+	t.cancelQuery()
+	t.win.Close()
+}
 
 // Init starts loading the source.
 func (t *Tab) Init() tea.Cmd { return t.win.Init() }
@@ -164,6 +186,9 @@ func (t *Tab) setArea(tableRect, footerRect image.Rectangle) {
 func (t *Tab) layout() {
 	if t.area.Empty() {
 		return
+	}
+	if t.query != nil {
+		t.layoutQuery()
 	}
 	t.layoutPanes()
 	t.table.SetSize(t.tableR.Dx(), t.tableR.Dy())
@@ -244,6 +269,11 @@ func (t *Tab) Update(msg tea.Msg, focused bool) tea.Cmd {
 	case schemaMsg:
 		t.schemaLoaded = t.gotSchema(msg)
 		return nil
+	case queryDone:
+		if t.query == nil {
+			return nil
+		}
+		return t.gotQuery(msg)
 	case viewer.YankMsg:
 		t.status = "copied " + msg.What
 		return tea.SetClipboard(msg.Text)
@@ -256,6 +286,9 @@ func (t *Tab) Update(msg tea.Msg, focused bool) tea.Cmd {
 	case tea.MouseClickMsg:
 		t.status = ""
 		t.editing = false // a click elsewhere ends typing in the filter box
+		if t.query != nil {
+			t.queryClick(msg.X, msg.Y)
+		}
 	case tea.KeyPressMsg:
 		if !focused {
 			return nil
@@ -263,6 +296,11 @@ func (t *Tab) Update(msg tea.Msg, focused bool) tea.Cmd {
 		t.status = ""
 		if t.schemaOpen {
 			return t.schemaKey(msg)
+		}
+		if t.query != nil {
+			if cmd, done := t.queryKey(msg); done {
+				return cmd
+			}
 		}
 		if t.ViewerFocused() {
 			var cmd tea.Cmd
@@ -383,7 +421,12 @@ func (t *Tab) SetKeymap(km keymap.Map) {
 
 // Editing reports whether the filter box is capturing keys, in which case the
 // shell must leave them alone (q and ? are letters there).
-func (t *Tab) Editing() bool {
+func (t *Tab) Editing() bool { return t.EditingBox() || t.EditorFocused() }
+
+// EditingBox reports whether a one-line box (the filter, the viewer's search) is
+// capturing keys. The query editor is not one: moving the pointer away from it moves
+// the keyboard, as from anything else.
+func (t *Tab) EditingBox() bool {
 	return t.editing || (t.ViewerFocused() && t.viewer.Editing())
 }
 

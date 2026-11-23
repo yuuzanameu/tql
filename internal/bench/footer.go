@@ -43,6 +43,21 @@ func (t *Tab) label() (text string, style lipgloss.Style) {
 	if t.notice != "" {
 		return t.notice, warn
 	}
+	if t.query != nil {
+		if t.status != "" && !t.query.running { // "copied 3 rows", "nothing to run"
+			return t.status, keyStyle
+		}
+		if text, style, ok := t.queryLabel(); ok {
+			return text, style
+		}
+		text, style = t.dataLabel()
+		return text + t.querySuffix(), style
+	}
+	return t.dataLabel()
+}
+
+// dataLabel is the label of a tab that shows data.
+func (t *Tab) dataLabel() (text string, style lipgloss.Style) {
 	if err := t.viewErr(); err != nil {
 		return "error: " + err.Error() + "  (r: retry)", warn
 	}
@@ -124,7 +139,11 @@ func (t *Tab) Footer(width int) Footer {
 		gap = 2
 	}
 	text, style := t.label()
-	return compose(pagerStr, pw, gap, text, style, width, buttons{viewer: !t.schemaOpen, viewerOn: t.viewerOpen, schema: true, schemaOn: t.schemaOpen})
+	b := buttons{viewer: !t.schemaOpen, viewerOn: t.viewerOpen, schema: true, schemaOn: t.schemaOpen}
+	if t.query != nil { // no structure to show; the viewer needs a result
+		b.schema, b.viewer = false, t.query.shown
+	}
+	return compose(pagerStr, pw, gap, text, style, width, b)
 }
 
 // emptyFooter is the footer when no tab is open: only the help button.

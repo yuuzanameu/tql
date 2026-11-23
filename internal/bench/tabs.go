@@ -344,7 +344,7 @@ func (m *Model) CloseTab() { m.CloseAt(m.active) }
 // it offered may too).
 func (m *Model) CloseConn(conn int) {
 	for i := len(m.tabs) - 1; i >= 0; i-- {
-		if m.tabs[i].hasKey && m.tabs[i].key.Conn == conn {
+		if c, ok := m.tabs[i].ConnIndex(); ok && c == conn {
 			m.CloseAt(i)
 		}
 	}
@@ -357,6 +357,9 @@ func (m *Model) DropConn(conn int) {
 	for _, t := range m.tabs {
 		if t.hasKey && t.key.Conn > conn {
 			t.key.Conn--
+		}
+		if t.query != nil && t.query.conn > conn {
+			t.query.conn--
 		}
 	}
 }

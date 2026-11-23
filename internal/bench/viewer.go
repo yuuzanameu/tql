@@ -38,13 +38,13 @@ var (
 
 // viewerShown reports whether the viewer is open and there is room for it.
 func (t *Tab) viewerShown() bool {
-	return t.viewerOpen && !t.schemaOpen && t.area.Dx() >= minTableW+1+minViewerW
+	return t.viewerOpen && !t.schemaOpen && t.dataArea().Dx() >= minTableW+1+minViewerW
 }
 
 // viewerWidth is the viewer's width for the content area it has, clamped so that
 // the table keeps its minimum.
 func (t *Tab) viewerWidth() int {
-	total := t.area.Dx()
+	total := t.dataArea().Dx()
 	w := t.viewerW
 	if w <= 0 {
 		w = total * defaultPct / 100
@@ -86,6 +86,9 @@ func (t *Tab) CloseViewer() {
 // table stays the thing being looked at either way: the viewer only shows its
 // active row.)
 func (t *Tab) ToggleViewer() {
+	if t.query != nil && !t.query.shown {
+		return // nothing to look at yet
+	}
 	t.schemaOpen = false // the viewer is about the data: go back to it
 	if t.viewerOpen {
 		t.CloseViewer()
@@ -100,6 +103,9 @@ func (t *Tab) FocusTable() { t.focusView = false; t.applyFocus() }
 // applyFocus tells the viewer whether it holds the keyboard.
 func (t *Tab) applyFocus() {
 	t.viewer.SetFocused(t.benchFocused && t.viewerShown() && t.focusView)
+	if t.query != nil {
+		t.query.syncEditor(t.benchFocused)
+	}
 }
 
 // setBenchFocus records whether the bench has the keyboard at all.
@@ -110,7 +116,7 @@ func (t *Tab) setBenchFocus(f bool) {
 
 // layoutPanes splits the content area between the table, the divider and the viewer.
 func (t *Tab) layoutPanes() {
-	a := t.area
+	a := t.dataArea()
 	if !t.viewerShown() {
 		t.tableR, t.divR, t.viewR = a, image.Rectangle{}, image.Rectangle{}
 		t.table.SetFit(false)
@@ -230,6 +236,14 @@ func (t *Tab) viewerMouse(msg tea.MouseMsg) (tea.Cmd, bool) {
 
 // contentLines draws the content area: exactly h lines of w cells.
 func (t *Tab) contentLines(w, h int) []string {
+	if t.query != nil {
+		return t.queryLines(w, h)
+	}
+	return t.dataLines(w, h)
+}
+
+// dataLines draws the table (and the viewer beside it), or the structure view.
+func (t *Tab) dataLines(w, h int) []string {
 	if t.schemaOpen {
 		lines := strings.Split(t.schemaView.View(), "\n")
 		for len(lines) < h {

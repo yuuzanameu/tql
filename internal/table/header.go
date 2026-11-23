@@ -134,6 +134,9 @@ func (m Model) Sort() []SortKey { return append([]SortKey(nil), m.sort...) }
 
 // SetMaxSortKeys sets how many columns can be sorted at once; 0 turns sorting
 // (and the arrows) off.
+// MaxSortKeys is how many columns the table may be sorted by (0: no sort arrows).
+func (m Model) MaxSortKeys() int { return m.maxSort }
+
 func (m *Model) SetMaxSortKeys(n int) {
 	m.maxSort = max(n, 0)
 	m.layout()

@@ -148,7 +148,7 @@ up = ["up", "w"]
 retry = []
 
 [keys.shell]
-toggle_sidebar = "ctrl+t"
+toggle_sidebar = "ctrl+y"
 next_tab = "alt+n alt+m"
 
 [keys.viewer]
@@ -181,7 +181,7 @@ api_key = "k"
 	if !has(keymap.TablePageNext, ".") || !has(keymap.TablePagePrev, ",") || !has(keymap.TableUp, "up", "w") || !has(keymap.TableRetry) {
 		t.Errorf("table keys: %v %v %v %v", km.Keys(keymap.TablePageNext), km.Keys(keymap.TablePagePrev), km.Keys(keymap.TableUp), km.Keys(keymap.TableRetry))
 	}
-	if !has(keymap.ToggleSidebar, "ctrl+t") || !has(keymap.NextTab, "alt+n alt+m") || !has(keymap.ViewerSearch, "f", "/") {
+	if !has(keymap.ToggleSidebar, "ctrl+y") || !has(keymap.NextTab, "alt+n alt+m") || !has(keymap.ViewerSearch, "f", "/") {
 		t.Error("shell and viewer keys")
 	}
 	if !has(keymap.TableDown, "down", "j") || !has(keymap.Quit, "q") {

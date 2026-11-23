@@ -31,6 +31,9 @@ func (t *Tab) SchemaOpen() bool { return t.schemaOpen }
 // ToggleSchema shows the structure (reading it the first time) or goes back to the
 // data.
 func (t *Tab) ToggleSchema() tea.Cmd {
+	if t.query != nil {
+		return nil // a query tab has no object to describe
+	}
 	if t.schemaOpen {
 		t.schemaOpen = false
 		t.layout()

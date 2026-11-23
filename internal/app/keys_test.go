@@ -342,7 +342,7 @@ func TestCtrlNOpensTheNewConnectionPopup(t *testing.T) {
 }
 
 func TestTheShellKeysCanBeReplaced(t *testing.T) {
-	km, err := keymap.Default().With(keymap.Overrides{"shell": {"toggle_sidebar": "ctrl+t", "close_tab": "ctrl+q"}})
+	km, err := keymap.Default().With(keymap.Overrides{"shell": {"toggle_sidebar": "ctrl+y", "close_tab": "ctrl+q"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +352,7 @@ func TestTheShellKeysCanBeReplaced(t *testing.T) {
 	if !h.m.Shell().Visible() {
 		t.Error("the old toggle no longer works")
 	}
-	h.press('t', tea.ModCtrl)
+	h.press('y', tea.ModCtrl)
 	if h.m.Shell().Visible() {
 		t.Error("the configured one does")
 	}

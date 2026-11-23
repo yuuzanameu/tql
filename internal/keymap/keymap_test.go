@@ -110,7 +110,7 @@ func TestParseKey(t *testing.T) {
 func TestOverridesChangeAndUnbindActions(t *testing.T) {
 	m, err := Default().With(Overrides{
 		"table":  {"page_next": "]", "up": []any{"up", "w"}, "retry": []any{}},
-		"shell":  {"toggle_sidebar": "ctrl+t", "next_tab": "alt+n alt+m"},
+		"shell":  {"toggle_sidebar": "ctrl+y", "next_tab": "alt+n alt+m"},
 		"viewer": {"search": []string{"f", "/"}},
 	})
 	if err != nil {
@@ -125,7 +125,7 @@ func TestOverridesChangeAndUnbindActions(t *testing.T) {
 	if len(m.Keys(TableRetry)) != 0 || m.Is(TableRetry, press("r")) || m.Display(TableRetry) != "(unbound)" {
 		t.Error("an empty list unbinds")
 	}
-	if m.Is(ToggleSidebar, press("ctrl+b")) || m.Display(ToggleSidebar) != "ctrl+t" {
+	if m.Is(ToggleSidebar, press("ctrl+b")) || m.Display(ToggleSidebar) != "ctrl+y" {
 		t.Error("the old toggle keys are gone: a list or a string replaces them all")
 	}
 	if a, b, ok := m.Chord(NextTab); !ok || a != "alt+n" || b != "alt+m" {

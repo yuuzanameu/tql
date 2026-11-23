@@ -39,12 +39,13 @@ const (
 	Table       Context = "table"       // the table has the keyboard
 	Viewer      Context = "viewer"      // the JSON viewer has it
 	Schema      Context = "schema"      // the structure view has it
+	Query       Context = "query"       // a query tab has the keyboard
 	Sidebar     Context = "sidebar"     // the Tables tree has it
 	Connections Context = "connections" // the Connections list has it
 )
 
 // Contexts lists them in the order they are documented.
-var Contexts = []Context{Shell, Table, Viewer, Schema, Sidebar, Connections}
+var Contexts = []Context{Shell, Table, Viewer, Schema, Query, Sidebar, Connections}
 
 // Spec describes one action.
 type Spec struct {
@@ -79,6 +80,7 @@ const (
 	NewConnection = "shell.new_connection"
 	ToggleViewer  = "shell.toggle_viewer"
 	ToggleSchema  = "shell.toggle_schema"
+	NewQuery      = "shell.new_query"
 	NextView      = "shell.next_view"
 	PrevView      = "shell.prev_view"
 	NextTab       = "shell.next_tab"
@@ -125,6 +127,10 @@ const (
 	ViewerYankKey    = "viewer.yank_key"
 	ViewerYankBoth   = "viewer.yank_both"
 
+	QueryRun     = "query.run"
+	QueryEditor  = "query.focus_editor"
+	QueryResults = "query.focus_results"
+
 	SchemaNext = "schema.next_section"
 	SchemaPrev = "schema.prev_section"
 
@@ -155,7 +161,7 @@ var registry = []Spec{
 	{ID: Help, Keys: []string{"?"}, Desc: "show the keys and the mouse"},
 	{ID: FocusSidebar, Keys: []string{"alt+left"}, Desc: "focus the sidebar (revealing it); from the viewer, the table"},
 	{ID: FocusBench, Keys: []string{"alt+right"}, Desc: "focus the bench; from the table, the JSON viewer if it is open"},
-	{ID: CloseTab, Keys: []string{"ctrl+w"}, Desc: "close the active tab"},
+	{ID: CloseTab, Keys: []string{"ctrl+w", "alt+w"}, Desc: "close the active tab (in a query editor ctrl+w deletes a word: use alt+w)"},
 	{ID: ToggleSidebar, Keys: []string{"ctrl+b", "ctrl+\\"}, Desc: "collapse or reveal the sidebar"},
 	{ID: GrowPane, Keys: []string{"alt+="}, Desc: "make the focused pane wider"},
 	{ID: ShrinkPane, Keys: []string{"alt+-"}, Desc: "make the focused pane narrower"},
@@ -164,6 +170,7 @@ var registry = []Spec{
 	{ID: NextView, Keys: []string{"ctrl+pgdown"}, Desc: "next sidebar view (Connections, Tables), revealing the sidebar"},
 	{ID: PrevView, Keys: []string{"ctrl+pgup"}, Desc: "previous sidebar view"},
 	{ID: ToggleSchema, Keys: []string{"ctrl+e"}, Desc: "show the structure of the object (its columns), or go back to the data"},
+	{ID: NewQuery, Keys: []string{"ctrl+t"}, Desc: "open a query editor for the connection (the active tab's, or the one under the sidebar cursor)"},
 	{ID: ToggleViewer, Keys: []string{"ctrl+o"}, Desc: "open the JSON viewer and enter it, or close it"},
 	{ID: NextTab, Keys: []string{"] b"}, Desc: "next tab (a two-key chord)", Chord: true},
 	{ID: PrevTab, Keys: []string{"[ b"}, Desc: "previous tab (a two-key chord)", Chord: true},
@@ -208,6 +215,10 @@ var registry = []Spec{
 	{ID: ViewerYankPath, Keys: []string{"p"}, Desc: "after the copy key: the path", Scope: yankScope},
 	{ID: ViewerYankKey, Keys: []string{"k"}, Desc: "after the copy key: the key", Scope: yankScope},
 	{ID: ViewerYankBoth, Keys: []string{"b"}, Desc: "after the copy key: key and value", Scope: yankScope},
+
+	{ID: QueryRun, Keys: []string{"ctrl+enter"}, Desc: "run the query"},
+	{ID: QueryEditor, Keys: []string{"alt+up"}, Desc: "go to the editor"},
+	{ID: QueryResults, Keys: []string{"alt+down"}, Desc: "go to the results"},
 
 	{ID: SchemaNext, Keys: []string{"n", "tab"}, Desc: "next section (Columns, Relations, ...), wrapping"},
 	{ID: SchemaPrev, Keys: []string{"p", "shift+tab"}, Desc: "previous section, wrapping"},

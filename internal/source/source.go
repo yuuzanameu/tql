@@ -3,7 +3,10 @@
 // implement Source and the app feeds what they return to the table widget.
 package source
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // Kind hints how values of a column should be displayed (alignment,
 // formatting). KindUnknown is always valid: type information is optional.
@@ -158,3 +161,17 @@ var kindNames = map[Kind]string{
 	KindUnknown: "", KindText: "text", KindNumber: "number", KindBool: "boolean",
 	KindTime: "time", KindJSON: "json", KindGeo: "geo",
 }
+
+// QueryResult is what running a text query gives: the last result that had columns
+// (with its rows, up to a cap), or just the command's tag ("DROP TABLE", "UPDATE 3")
+// when nothing came back.
+type QueryResult struct {
+	Columns   []Column
+	Rows      [][]Value
+	Tag       string
+	Truncated bool          // more rows came back than were kept
+	Elapsed   time.Duration // how long the server took, as seen from here
+}
+
+// HasRows reports whether the query produced a table to show.
+func (r QueryResult) HasRows() bool { return len(r.Columns) > 0 }

@@ -161,3 +161,15 @@ func dialer(t *sshtunnel.Tunnel) func(context.Context, string, string) (net.Conn
 	}
 	return t.Dial
 }
+
+// Querier is implemented by a connection that can run text the user writes (SQL, or
+// another text language one day). It is separate from everything the interface does
+// for the UI, which only ever reads: what this runs is the user's own business, and a
+// DROP TABLE they type is run. A connection with no such language (Typesense, a file)
+// does not implement it, and there is no query editor for it.
+type Querier interface {
+	RunQuery(ctx context.Context, text string) (source.QueryResult, error)
+}
+
+// MaxQueryRows is how many rows of a result are kept.
+const MaxQueryRows = 1000

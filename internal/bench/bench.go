@@ -147,20 +147,65 @@ func (m Model) onSchemaButton(x, y int) bool {
 // SchemaOpen reports whether the active tab shows its structure.
 func (m Model) SchemaOpen() bool { return m.Tab() != nil && m.Tab().SchemaOpen() }
 
-// HoverPane moves the keyboard between the table and the JSON viewer to whichever the
-// pointer is over. Anywhere else in the bench (tab bar, footer, the divider) it
-// changes nothing, and it never interrupts typing in a box.
+// HoverPane moves the keyboard to the part of the active tab the pointer is over: in
+// a query tab the editor or the results, and with the JSON viewer open the table or
+// the viewer. Anywhere else in the bench (tab bar, footer, the divider) it changes
+// nothing, and it never interrupts typing in a box.
 func (m *Model) HoverPane(x, y int) {
 	t := m.Tab()
-	if t == nil || t.schemaOpen || !t.ViewerOpen() || t.Editing() {
+	if t == nil || t.schemaOpen || t.EditingBox() {
 		return
 	}
-	switch p := image.Pt(x, y); {
+	p := image.Pt(x, y)
+	if q := t.query; q != nil {
+		switch {
+		case p.In(q.editorR):
+			q.setFocus(true)
+			return
+		case p.In(q.resultR) && q.shown:
+			q.setFocus(false)
+		}
+	}
+	if !t.ViewerOpen() || t.EditorFocused() {
+		return
+	}
+	switch {
 	case p.In(t.viewR):
 		t.OpenViewer(true)
 	case p.In(t.tableR):
 		t.FocusTable()
 	}
+}
+
+// FocusEditor puts the keyboard in the active tab's editor, if it is a query tab.
+func (m *Model) FocusEditor() {
+	if t := m.Tab(); t != nil {
+		t.FocusEditor()
+	}
+}
+
+// EditingBox reports whether a one-line box in the active tab (a filter, a search) is
+// capturing keys.
+func (m Model) EditingBox() bool { return m.Tab() != nil && m.Tab().EditingBox() }
+
+// EditorFocused reports whether the active tab is a query tab whose editor has the
+// keyboard.
+func (m Model) EditorFocused() bool { return m.Tab() != nil && m.Tab().EditorFocused() }
+
+// ActiveConn is the connection the active tab belongs to.
+func (m Model) ActiveConn() (int, bool) {
+	if t := m.Tab(); t != nil {
+		return t.ConnIndex()
+	}
+	return 0, false
+}
+
+// Paste hands pasted text to the active tab's editor, if it has the keyboard.
+func (m *Model) Paste(msg tea.PasteMsg) tea.Cmd {
+	if t := m.Tab(); t != nil {
+		return t.queryPaste(msg)
+	}
+	return nil
 }
 
 // ToggleSchema switches the active tab between its data and its structure.
@@ -335,6 +380,8 @@ func (m Model) content(w, h int) []string {
 	switch {
 	case m.Tab() == nil:
 		centre("Nothing open. Pick a table in the sidebar.", dim)
+	case m.Tab().query != nil:
+		lines = m.Tab().contentLines(w, h) // the editor is there before anything has loaded
 	case !m.Tab().Ready():
 		if err := m.Tab().win.Err(); err != nil {
 			centre(ansi.Truncate("error: "+err.Error()+"  (r: retry)", max(w-2, 1), "…"), warn)

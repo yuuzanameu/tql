@@ -283,3 +283,106 @@ func TestDescribeListsForeignKeysIncludingCompositeAndCrossSchemaOnes(t *testing
 		t.Errorf("a view has none: %v", err)
 	}
 }
+
+func TestRunReturnsRowsWithTypesNullsAndJSON(t *testing.T) {
+	c := live(t)
+	r, err := c.Run(ctx(t), `SELECT 1 AS n, 'x' AS s, NULL::int AS z, true AS b, '{"a":[1]}'::jsonb AS j`, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.HasRows() || len(r.Columns) != 5 || len(r.Rows) != 1 || r.Tag != "SELECT 1" || r.Truncated {
+		t.Fatalf("%+v", r)
+	}
+	if r.Columns[0].Kind != source.KindNumber || r.Columns[0].Label != "int4" || r.Columns[3].Kind != source.KindBool || r.Columns[4].Kind != source.KindJSON {
+		t.Errorf("columns: %+v", r.Columns)
+	}
+	row := r.Rows[0]
+	if row[0].Text != "1" || row[1].Text != "x" || !row[2].Null || row[3].Text != "true" || row[4].Raw == nil {
+		t.Errorf("row: %+v", row)
+	}
+	if r.Elapsed <= 0 {
+		t.Error("the time is measured")
+	}
+}
+
+func TestRunAllowsWritesBecauseTheQueryIsTheUsersOwn(t *testing.T) {
+	c := live(t)
+	// The read-only pool refuses this (see TestTheSessionIsReadOnly); the query's own
+	// connection does not.
+	defer c.Run(ctx(t), "DROP TABLE IF EXISTS public.tql_run_test", 10)
+	r, err := c.Run(ctx(t), "CREATE TABLE public.tql_run_test (x int); INSERT INTO public.tql_run_test VALUES (1), (2)", 10)
+	if err != nil || r.HasRows() || r.Tag != "INSERT 0 2" {
+		t.Fatalf("a statement with no rows gives its tag: %+v %v", r, err)
+	}
+	r, err = c.Run(ctx(t), "SELECT count(*) FROM public.tql_run_test", 10)
+	if err != nil || r.Rows[0][0].Text != "2" {
+		t.Errorf("the writes happened: %+v %v", r, err)
+	}
+	r, err = c.Run(ctx(t), "DROP TABLE public.tql_run_test", 10)
+	if err != nil || r.Tag != "DROP TABLE" {
+		t.Errorf("a DROP runs: %+v %v", r, err)
+	}
+	// And the interface's own pool is still read-only afterwards.
+	if _, err := c.pool.Exec(ctx(t), "CREATE TABLE public.tql_should_not_exist (x int)"); err == nil {
+		c.pool.Exec(ctx(t), "DROP TABLE public.tql_should_not_exist")
+		t.Error("the read-only pool must stay read-only")
+	}
+}
+
+func TestRunKeepsTheLastResultOfSeveralStatements(t *testing.T) {
+	c := live(t)
+	r, err := c.Run(ctx(t), "SELECT 1 AS one; SELECT 2 AS two, 3 AS three", 10)
+	if err != nil || len(r.Columns) != 2 || r.Columns[0].Name != "two" || r.Rows[0][1].Text != "3" {
+		t.Errorf("%+v %v", r, err)
+	}
+	if r, err = c.Run(ctx(t), "SELECT 1 AS one; SET search_path = public", 10); err != nil || !r.HasRows() || r.Columns[0].Name != "one" {
+		t.Errorf("a later statement without rows does not hide the table: %+v %v", r, err)
+	}
+}
+
+func TestRunErrorsAreOneLineWithAPosition(t *testing.T) {
+	c := live(t)
+	_, err := c.Run(ctx(t), "SELEC 1", 10)
+	if err == nil || err.Error() != `ERROR: syntax error at or near "SELEC" (at character 1)` {
+		t.Errorf("%v", err)
+	}
+	if _, err = c.Run(ctx(t), "SELECT 1; SELECT * FROM shop.no_such_table", 10); err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Errorf("%v", err)
+	}
+	if r, err := c.Run(ctx(t), "SELECT 7 AS ok", 10); err != nil || r.Rows[0][0].Text != "7" {
+		t.Errorf("the connection is usable after an error: %v", err)
+	}
+}
+
+func TestRunStopsAtTheRowCapAndTheConnectionSurvives(t *testing.T) {
+	c := live(t)
+	r, err := c.Run(ctx(t), "SELECT g FROM generate_series(1, 200000) g", 100)
+	if err != nil || len(r.Rows) != 100 || !r.Truncated {
+		t.Fatalf("%d rows truncated=%v err=%v", len(r.Rows), r.Truncated, err)
+	}
+	if r.Rows[99][0].Text != "100" {
+		t.Errorf("the first rows are the ones kept: %v", r.Rows[99][0])
+	}
+	for i := 0; i < 3; i++ { // the pool must not hand out a broken connection
+		if r, err := c.Run(ctx(t), "SELECT 1", 10); err != nil || len(r.Rows) != 1 {
+			t.Fatalf("after a cut result, run %d: %v", i, err)
+		}
+	}
+	if r, err := c.Run(ctx(t), "SELECT g FROM generate_series(1, 100) g", 100); err != nil || r.Truncated || len(r.Rows) != 100 {
+		t.Errorf("exactly the cap is not truncated: %d %v %v", len(r.Rows), r.Truncated, err)
+	}
+}
+
+func TestRunCanBeCancelled(t *testing.T) {
+	c := live(t)
+	cx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := c.Run(cx, "SELECT pg_sleep(20)", 10)
+	if err == nil || time.Since(start) > 5*time.Second {
+		t.Errorf("a cancelled query stops promptly: %v after %v", err, time.Since(start))
+	}
+	if r, err := c.Run(ctx(t), "SELECT 1", 10); err != nil || len(r.Rows) != 1 {
+		t.Errorf("and the next one runs: %v", err)
+	}
+}

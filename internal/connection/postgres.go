@@ -138,3 +138,14 @@ func (c *pgConn) Open(_ context.Context, o Object) (source.Source, error) {
 	}
 	return postgres.NewSource(cl, postgres.Table{Schema: schema, Name: name, Estimate: est}), nil
 }
+
+var _ Querier = (*pgConn)(nil)
+
+// RunQuery runs text as typed, over a connection that is allowed to write.
+func (c *pgConn) RunQuery(ctx context.Context, text string) (source.QueryResult, error) {
+	cl, err := c.db()
+	if err != nil {
+		return source.QueryResult{}, err
+	}
+	return cl.Run(ctx, text, MaxQueryRows)
+}
