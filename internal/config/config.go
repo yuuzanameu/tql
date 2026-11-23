@@ -28,6 +28,16 @@
 //	database = "app"
 //	sslmode = "prefer"                  # disable, allow, prefer, require, verify-ca, verify-full
 //
+// Any connection can be reached through an SSH host (the equivalent of
+// ssh -N -L): ssh is a host name or an alias from ~/.ssh/config, which supplies the
+// user and key file too; host and port are then as that SSH host sees the server.
+//
+//	ssh = "horizon-dev"
+//	# ssh_user = "me"  ssh_port = 22  ssh_key = "~/.ssh/id_ed25519"   # all optional
+//
+// The host key is checked against ~/.ssh/known_hosts (connect once with ssh to add it).
+// Keys protected by a passphrase are used through ssh-agent.
+//
 // Give tql a read-only key: one allowed collections:list, collections:get and
 // documents:search is enough. The file holds the key if it says api_key, so keep it
 // private.
@@ -65,6 +75,30 @@ type Connection struct {
 	PasswordEnv string `toml:"password_env"`
 	Database    string `toml:"database"`
 	SSLMode     string `toml:"sslmode"`
+
+	// ssh: reach the server through an SSH host (any kind)
+	SSH        string `toml:"ssh"`
+	SSHPort    int    `toml:"ssh_port"`
+	SSHUser    string `toml:"ssh_user"`
+	SSHKeyFile string `toml:"ssh_key"`
+}
+
+func (c *Connection) sshSettings() connection.SSHSettings {
+	return connection.SSHSettings{Host: strings.TrimSpace(c.SSH), Port: c.SSHPort, User: c.SSHUser, KeyFile: c.SSHKeyFile}
+}
+
+// checkSSH validates the ssh settings, which any kind may carry.
+func (c *Connection) checkSSH() error {
+	if strings.TrimSpace(c.SSH) == "" {
+		if c.SSHPort != 0 || c.SSHUser != "" || c.SSHKeyFile != "" {
+			return errors.New("ssh_port, ssh_user and ssh_key need ssh = \"host or alias\"")
+		}
+		return nil
+	}
+	if c.SSHPort < 0 || c.SSHPort > 65535 {
+		return fmt.Errorf("ssh_port %d is not a port", c.SSHPort)
+	}
+	return nil
 }
 
 // Config is the whole file.
@@ -200,6 +234,7 @@ func (c *Connection) pgSettings(password string) connection.PostgresSettings {
 	return connection.PostgresSettings{
 		Name: c.Name, Host: c.Host, Port: c.Port, User: c.User, Password: password,
 		PasswordEnv: c.PasswordEnv, Database: c.Database, SSLMode: strings.ToLower(strings.TrimSpace(c.SSLMode)),
+		SSH: c.sshSettings(),
 	}
 }
 
@@ -229,6 +264,9 @@ func (c *Connection) checkPostgres(getenv func(string) string) error {
 }
 
 func (c *Connection) check(getenv func(string) string) error {
+	if err := c.checkSSH(); err != nil {
+		return err
+	}
 	switch strings.ToLower(strings.TrimSpace(c.Kind)) {
 	case connection.KindTypesense:
 	case connection.KindPostgres:
@@ -263,7 +301,7 @@ func (c *Connection) check(getenv func(string) string) error {
 func (c *Connection) settings(key string) connection.TypesenseSettings {
 	return connection.TypesenseSettings{
 		Name: c.Name, Host: c.Host, Port: c.Port, Protocol: strings.ToLower(strings.TrimSpace(c.Protocol)),
-		Path: c.Path, APIKey: key, APIKeyEnv: c.APIKeyEnv, Collections: c.Collections,
+		Path: c.Path, APIKey: key, APIKeyEnv: c.APIKeyEnv, Collections: c.Collections, SSH: c.sshSettings(),
 	}
 }
 

@@ -242,7 +242,7 @@ func render(set connection.Settings) []string {
 		}
 		lines = append(lines, "collections = ["+strings.Join(items, ", ")+"]")
 	}
-	return lines
+	return append(lines, renderSSH(c.SSH)...)
 }
 
 func renderPostgres(c connection.PostgresSettings) []string {
@@ -266,6 +266,23 @@ func renderPostgres(c connection.PostgresSettings) []string {
 	lines = append(lines, "database = "+quote(c.Database))
 	if c.SSLMode != "" {
 		lines = append(lines, "sslmode = "+quote(c.SSLMode))
+	}
+	return append(lines, renderSSH(c.SSH)...)
+}
+
+func renderSSH(s connection.SSHSettings) []string {
+	if !s.Enabled() {
+		return nil
+	}
+	lines := []string{"ssh = " + quote(s.Host)}
+	if s.User != "" {
+		lines = append(lines, "ssh_user = "+quote(s.User))
+	}
+	if s.Port != 0 {
+		lines = append(lines, "ssh_port = "+strconv.Itoa(s.Port))
+	}
+	if s.KeyFile != "" {
+		lines = append(lines, "ssh_key = "+quote(s.KeyFile))
 	}
 	return lines
 }

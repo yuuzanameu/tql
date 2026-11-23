@@ -79,6 +79,10 @@ const (
 	rPassword
 	rDatabase
 	rSSL
+	rSSHHost
+	rSSHUser
+	rSSHPort
+	rSSHKey
 )
 
 var (
@@ -128,9 +132,11 @@ type Model struct {
 
 	path, name, host, port, key textedit.Input
 	user, pass, database        textedit.Input // Postgres
-	format                      int            // index into formats
-	protocol                    int            // index into protocols
-	ssl                         int            // index into sslChoices
+	sshHost, sshUser, sshPort   textedit.Input // reaching the server through an SSH host
+	sshKey                      textedit.Input
+	format                      int // index into formats
+	protocol                    int // index into protocols
+	ssl                         int // index into sslChoices
 	sslChoices                  []string
 
 	keyEnv  string // the environment variable an edited connection takes its key from, if any
@@ -165,6 +171,7 @@ func NewEdit(i int, c connection.Connection) Model {
 				m.protocol = i
 			}
 		}
+		m.setSSH(s.SSH)
 		if s.APIKeyEnv != "" {
 			m.keyEnv = s.APIKeyEnv // the secret stays out of the form, and out of the file
 		} else {
@@ -179,6 +186,7 @@ func NewEdit(i int, c connection.Connection) Model {
 		if s.Port != 0 {
 			m.port.Set(strconv.Itoa(s.Port))
 		}
+		m.setSSH(s.SSH)
 		m.user.Set(s.User)
 		m.database.Set(s.Database)
 		if s.PasswordEnv != "" {
@@ -207,6 +215,15 @@ func NewEdit(i int, c connection.Connection) Model {
 
 func newModel(index int) Model {
 	return Model{index: index, kind: kindFile, focus: rPath, width: maxBoxW, sslChoices: sslModes}
+}
+
+func (m *Model) setSSH(s connection.SSHSettings) {
+	m.sshHost.Set(s.Host)
+	m.sshUser.Set(s.User)
+	if s.Port != 0 {
+		m.sshPort.Set(strconv.Itoa(s.Port))
+	}
+	m.sshKey.Set(s.KeyFile)
 }
 
 // sslIndex finds mode among the choices, adding it if the file used one not offered.
@@ -250,6 +267,11 @@ func (m Model) Database() string { return m.database.Value() }
 func (m Model) Password() string { return m.pass.Value() }
 func (m Model) SSLMode() string  { return m.sslChoices[m.ssl] }
 
+// SSH returns the tunnel's fields as typed (for tests).
+func (m Model) SSH() (host, user, port, key string) {
+	return m.sshHost.Value(), m.sshUser.Value(), m.sshPort.Value(), m.sshKey.Value()
+}
+
 // Focus is the row that has the keyboard.
 func (m Model) Focus() rowID { return m.focus }
 
@@ -271,13 +293,20 @@ func (m *Model) FitTo(termWidth int) { m.width = min(maxBoxW, max(termWidth-2, 1
 // ---- rows --------------------------------------------------------------------
 
 func (m Model) rows() []rowID {
+	var rows []rowID
 	switch m.kind {
 	case kindTypesense:
-		return []rowID{rKind, rName, rHost, rPort, rProtocol, rKey}
+		rows = []rowID{rKind, rName, rHost, rPort, rProtocol, rKey}
 	case kindPostgres:
-		return []rowID{rKind, rName, rHost, rPort, rUser, rPassword, rDatabase, rSSL}
+		rows = []rowID{rKind, rName, rHost, rPort, rUser, rPassword, rDatabase, rSSL}
+	default:
+		return []rowID{rKind, rPath, rFormat}
 	}
-	return []rowID{rKind, rPath, rFormat}
+	rows = append(rows, rSSHHost)
+	if strings.TrimSpace(m.sshHost.Value()) != "" { // the rest only matters once there is a tunnel
+		rows = append(rows, rSSHUser, rSSHPort, rSSHKey)
+	}
+	return rows
 }
 
 func rowLabel(id rowID) string {
@@ -304,11 +333,33 @@ func rowLabel(id rowID) string {
 		return "Database"
 	case rSSL:
 		return "SSL mode"
+	case rSSHHost:
+		return "SSH host"
+	case rSSHUser:
+		return "SSH user"
+	case rSSHPort:
+		return "SSH port"
+	case rSSHKey:
+		return "SSH key"
 	}
 	return "API key"
 }
 
 func (m Model) rowPlaceholder(id rowID) string {
+	switch id {
+	case rSSHHost:
+		return "optional: an alias from ~/.ssh/config, or a host"
+	case rSSHUser:
+		return "from the alias, else your user"
+	case rSSHPort:
+		return "22"
+	case rSSHKey:
+		return "from the alias, else ssh-agent"
+	case rHost:
+		if strings.TrimSpace(m.sshHost.Value()) != "" {
+			return "as the SSH host sees it, e.g. 127.0.0.1"
+		}
+	}
 	if m.kind == kindPostgres {
 		switch id {
 		case rName:
@@ -369,6 +420,14 @@ func (m *Model) input(id rowID) *textedit.Input {
 		return &m.pass
 	case rDatabase:
 		return &m.database
+	case rSSHHost:
+		return &m.sshHost
+	case rSSHUser:
+		return &m.sshUser
+	case rSSHPort:
+		return &m.sshPort
+	case rSSHKey:
+		return &m.sshKey
 	}
 	return nil
 }
@@ -516,6 +575,14 @@ func (m Model) inputOf(id rowID) textedit.Input {
 		return m.pass
 	case rDatabase:
 		return m.database
+	case rSSHHost:
+		return m.sshHost
+	case rSSHUser:
+		return m.sshUser
+	case rSSHPort:
+		return m.sshPort
+	case rSSHKey:
+		return m.sshKey
 	}
 	return textedit.Input{}
 }
@@ -633,6 +700,10 @@ func (m Model) buildTypesense() (connection.Connection, string) {
 		}
 		port = n
 	}
+	ssh, problem := m.buildSSH()
+	if problem != "" {
+		return nil, problem
+	}
 	key, keyEnv := strings.TrimSpace(m.key.Value()), ""
 	if key == "" && m.keyEnv != "" { // keep taking it from the environment
 		if key = getenv(m.keyEnv); key == "" {
@@ -645,7 +716,7 @@ func (m Model) buildTypesense() (connection.Connection, string) {
 	}
 	return connection.Typesense(connection.TypesenseSettings{
 		Name: strings.TrimSpace(m.name.Value()), Host: host, Port: port,
-		Protocol: protocols[m.protocol].value, APIKey: key, APIKeyEnv: keyEnv,
+		Protocol: protocols[m.protocol].value, APIKey: key, APIKeyEnv: keyEnv, SSH: ssh,
 	}), ""
 }
 
@@ -669,6 +740,10 @@ func (m Model) buildPostgres() (connection.Connection, string) {
 	if db == "" {
 		return nil, "enter the database to browse"
 	}
+	ssh, problem := m.buildSSH()
+	if problem != "" {
+		return nil, problem
+	}
 	pass, passEnv := m.pass.Value(), ""
 	if pass == "" && m.passEnv != "" { // keep taking it from the environment
 		if pass = getenv(m.passEnv); pass == "" {
@@ -679,8 +754,28 @@ func (m Model) buildPostgres() (connection.Connection, string) {
 	return connection.Postgres(connection.PostgresSettings{
 		Name: strings.TrimSpace(m.name.Value()), Host: host, Port: port,
 		User: strings.TrimSpace(m.user.Value()), Password: pass, PasswordEnv: passEnv,
-		Database: db, SSLMode: m.sslChoices[m.ssl],
+		Database: db, SSLMode: m.sslChoices[m.ssl], SSH: ssh,
 	}), ""
+}
+
+// buildSSH validates the tunnel's fields. No host means no tunnel.
+func (m Model) buildSSH() (connection.SSHSettings, string) {
+	host := strings.TrimSpace(m.sshHost.Value())
+	if host == "" {
+		return connection.SSHSettings{}, ""
+	}
+	if strings.ContainsAny(host, " /\t@") {
+		return connection.SSHSettings{}, "the SSH host is a name, an address or an alias, without ssh:// or a user"
+	}
+	port := 0
+	if p := strings.TrimSpace(m.sshPort.Value()); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 {
+			return connection.SSHSettings{}, "the SSH port is a number from 1 to 65535"
+		}
+		port = n
+	}
+	return connection.SSHSettings{Host: host, Port: port, User: strings.TrimSpace(m.sshUser.Value()), KeyFile: strings.TrimSpace(m.sshKey.Value())}, ""
 }
 
 // plain is a problem in words, without the path the user just typed in front.
@@ -781,7 +876,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			return m, nil
 		}
 		if in := m.input(m.focus); in != nil {
-			if m.focus == rPort && ev.Text != "" && digits(ev.Text) != ev.Text {
+			if (m.focus == rPort || m.focus == rSSHPort) && ev.Text != "" && digits(ev.Text) != ev.Text {
 				return m, nil // a port is digits
 			}
 			if out := in.Key(ev); out == textedit.Edited {
@@ -792,7 +887,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	case tea.PasteMsg:
 		if in := m.input(m.focus); in != nil && !m.readOnly {
 			text := ev.Content
-			if m.focus == rPort {
+			if m.focus == rPort || m.focus == rSSHPort {
 				text = digits(text)
 			}
 			in.Insert(text)

@@ -11,6 +11,7 @@ import (
 
 	"tql/internal/source"
 	"tql/internal/source/typesense"
+	"tql/internal/sshtunnel"
 )
 
 // KindTypesense is a Typesense server.
@@ -31,18 +32,30 @@ type TypesenseSettings struct {
 	// Collections names the collections to list when the API key may search them
 	// but not list them (a search-only key). Empty: ask the server.
 	Collections []string
+	// SSH, if set, reaches the server through an SSH host.
+	SSH SSHSettings
 }
 
 type tsConn struct {
 	s      TypesenseSettings
 	client *typesense.Client
+	tunnel *sshtunnel.Tunnel
+}
+
+// Close ends the SSH connection, if there is one.
+func (c *tsConn) Close() error {
+	if c.tunnel == nil {
+		return nil
+	}
+	return c.tunnel.Close()
 }
 
 // Typesense is a connection to one Typesense server: its collections are the
 // objects, each opening as a table. It only ever reads.
 func Typesense(s TypesenseSettings) Connection {
-	return &tsConn{s: s, client: typesense.New(typesense.Config{
-		Host: s.Host, Port: s.Port, Protocol: s.Protocol, Path: s.Path, APIKey: s.APIKey,
+	t := s.SSH.tunnel()
+	return &tsConn{s: s, tunnel: t, client: typesense.New(typesense.Config{
+		Host: s.Host, Port: s.Port, Protocol: s.Protocol, Path: s.Path, APIKey: s.APIKey, Dial: dialer(t),
 	})}
 }
 

@@ -10,6 +10,7 @@ import (
 
 	"tql/internal/source"
 	"tql/internal/source/postgres"
+	"tql/internal/sshtunnel"
 )
 
 // KindPostgres is a PostgreSQL server (one database).
@@ -26,6 +27,8 @@ type PostgresSettings struct {
 	PasswordEnv string
 	Database    string
 	SSLMode     string // "" lets the driver pick (prefer)
+	// SSH, if set, reaches the server through an SSH host.
+	SSH SSHSettings
 }
 
 type pgConn struct {
@@ -33,12 +36,27 @@ type pgConn struct {
 
 	mu     sync.Mutex
 	client *postgres.Client
+	tunnel *sshtunnel.Tunnel
+}
+
+// Close ends the pool and the SSH connection, if any.
+func (c *pgConn) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.client != nil {
+		c.client.Close()
+		c.client = nil
+	}
+	if c.tunnel != nil {
+		return c.tunnel.Close()
+	}
+	return nil
 }
 
 // Postgres is a connection to one database: its schemas are headings in the
 // sidebar and their tables, views and materialized views the objects. It only
 // ever reads.
-func Postgres(s PostgresSettings) Connection { return &pgConn{s: s} }
+func Postgres(s PostgresSettings) Connection { return &pgConn{s: s, tunnel: s.SSH.tunnel()} }
 
 // PostgresSettings makes the connection recognisable to the settings code.
 func (c *pgConn) PostgresSettings() PostgresSettings { return c.s }
@@ -70,7 +88,7 @@ func (c *pgConn) db() (*postgres.Client, error) {
 	}
 	cl, err := postgres.New(postgres.Config{
 		Host: c.s.Host, Port: c.s.Port, User: c.s.User, Password: c.s.Password,
-		Database: c.s.Database, SSLMode: c.s.SSLMode,
+		Database: c.s.Database, SSLMode: c.s.SSLMode, Dial: dialer(c.tunnel),
 	})
 	if err != nil {
 		return nil, err

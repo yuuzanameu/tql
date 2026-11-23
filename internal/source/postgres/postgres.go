@@ -29,6 +29,9 @@ type Config struct {
 	Database string
 	SSLMode  string // disable, allow, prefer (default), require, verify-ca, verify-full
 
+	// Dial, if set, opens every connection (to reach the server through an SSH tunnel).
+	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+
 	// ConnectTimeout bounds opening a connection (0: 5 seconds).
 	ConnectTimeout time.Duration
 }
@@ -50,6 +53,9 @@ func New(cfg Config) (*Client, error) {
 		to = 5 * time.Second
 	}
 	pc.ConnConfig.ConnectTimeout = to
+	if cfg.Dial != nil {
+		pc.ConnConfig.DialFunc = cfg.Dial
+	}
 	pc.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
 	pc.ConnConfig.RuntimeParams["application_name"] = "tql"
 	pc.MaxConns = 4

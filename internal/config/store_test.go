@@ -424,3 +424,33 @@ func TestPostgresConnectionsAreWrittenAndReadBack(t *testing.T) {
 		t.Errorf("%v", n)
 	}
 }
+
+func TestSSHSettingsAreWrittenAndReadBack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	st := Store{Path: path}
+	a := ts("search", "127.0.0.1")
+	a.SSH = connection.SSHSettings{Host: "horizon-dev"}
+	b := connection.PostgresSettings{Name: "db", Host: "10.0.0.5", Database: "d", SSH: connection.SSHSettings{Host: "bastion", User: "me", Port: 2222, KeyFile: "~/.ssh/k"}}
+	if err := st.Add(a); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Add(b); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conns := cfg.Connections(os.Getenv)
+	if conns[0].(connection.TypesenseEditable).TypesenseSettings().SSH != a.SSH || conns[1].(connection.PostgresEditable).PostgresSettings().SSH != b.SSH {
+		t.Errorf("round trip:\n%s", read(t, path))
+	}
+	// Turning the tunnel off removes the lines.
+	a.SSH = connection.SSHSettings{}
+	if err := st.Replace("search", a); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Split(read(t, path), "[[connection]]")[1], "ssh") {
+		t.Errorf("no tunnel, no ssh keys:\n%s", read(t, path))
+	}
+}

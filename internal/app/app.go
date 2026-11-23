@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"io"
 	"os"
 
 	"strings"
@@ -316,6 +317,7 @@ func (m *Model) applyForm(msg tea.Msg) tea.Cmd {
 		} else {
 			// Whatever the old settings had open is no longer what is shown.
 			m.bench.CloseConn(msg.Index)
+			closeConn(m.conns[msg.Index])
 			m.conns[msg.Index] = msg.Conn
 			m.listed[msg.Index] = nil
 			cmd = tea.Batch(m.tree.Replace(msg.Index, msg.Conn), m.tree.Expand(msg.Index))
@@ -323,6 +325,7 @@ func (m *Model) applyForm(msg tea.Msg) tea.Cmd {
 	case connform.RemoveMsg:
 		if msg.Index >= 0 && msg.Index < len(m.conns) {
 			m.bench.DropConn(msg.Index)
+			closeConn(m.conns[msg.Index])
 			m.conns = append(m.conns[:msg.Index:msg.Index], m.conns[msg.Index+1:]...)
 			m.listed = append(m.listed[:msg.Index:msg.Index], m.listed[msg.Index+1:]...)
 			m.tree.Remove(msg.Index)
@@ -918,5 +921,13 @@ func (m *Model) resizeFocused(grow, reset bool) {
 			m.shell.SetSidebarWidth(m.shell.SidebarWidth() + d)
 		}
 		m.relayout()
+	}
+}
+
+// closeConn releases what a connection holds (a pool, an SSH login) when it is
+// replaced or removed.
+func closeConn(c connection.Connection) {
+	if cl, ok := c.(io.Closer); ok {
+		go cl.Close() // may wait on the network; the UI must not
 	}
 }

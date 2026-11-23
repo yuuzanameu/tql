@@ -34,6 +34,8 @@ type Config struct {
 	Timeout time.Duration
 	// HTTP replaces the default client (for tests).
 	HTTP *http.Client
+	// Dial, if set, opens every connection (to reach the server through an SSH tunnel).
+	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 // Client talks to one server.
@@ -64,6 +66,12 @@ func New(cfg Config) *Client {
 			timeout = 30 * time.Second
 		}
 		h = &http.Client{Timeout: timeout}
+		if cfg.Dial != nil {
+			tr := http.DefaultTransport.(*http.Transport).Clone()
+			tr.DialContext = cfg.Dial
+			tr.Proxy = nil // the tunnel is the way there
+			h.Transport = tr
+		}
 	}
 	return &Client{
 		base: proto + "://" + net.JoinHostPort(strings.TrimSpace(cfg.Host), strconv.Itoa(port)) + path,

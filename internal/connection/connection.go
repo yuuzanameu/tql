@@ -11,8 +11,11 @@ package connection
 import (
 	"context"
 	"fmt"
+	"net"
+	"strings"
 
 	"tql/internal/source"
+	"tql/internal/sshtunnel"
 )
 
 // Object is one thing a connection offers to open: a file's table, a
@@ -128,4 +131,33 @@ func SettingsOf(c Connection) (Settings, bool) {
 // changed in the Connections view.
 type PostgresEditable interface {
 	PostgresSettings() PostgresSettings
+}
+
+// SSHSettings asks for a server to be reached through an SSH host (see package
+// sshtunnel). Host is a name or an alias from ~/.ssh/config; the rest may be left
+// empty when the alias says it. A connection with no Host is reached directly.
+type SSHSettings struct {
+	Host    string
+	Port    int
+	User    string
+	KeyFile string
+}
+
+// Enabled reports whether a tunnel is asked for.
+func (s SSHSettings) Enabled() bool { return strings.TrimSpace(s.Host) != "" }
+
+// tunnel makes the tunnel for these settings, or nil when there is none.
+func (s SSHSettings) tunnel() *sshtunnel.Tunnel {
+	if !s.Enabled() {
+		return nil
+	}
+	return sshtunnel.New(sshtunnel.Config{Host: s.Host, Port: s.Port, User: s.User, KeyFile: s.KeyFile})
+}
+
+// dialer is the tunnel's Dial, or nil.
+func dialer(t *sshtunnel.Tunnel) func(context.Context, string, string) (net.Conn, error) {
+	if t == nil {
+		return nil
+	}
+	return t.Dial
 }

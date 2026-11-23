@@ -586,3 +586,78 @@ func TestEditingAPostgresConnectionIsPrefilledAndKeepsItsPasswordReference(t *te
 		t.Errorf("saved still pointing at the variable: %+v", s)
 	}
 }
+
+func TestAnSSHHostAddsTheTunnelRowsAndIsSavedWithEitherKind(t *testing.T) {
+	m := fillTypesense(placed(NewAdd()), "dev", "127.0.0.1", "8108", "k")
+	if v := ansi.Strip(m.View()); !strings.Contains(v, "SSH host") || strings.Contains(v, "SSH user") {
+		t.Errorf("only the host row until there is a host:\n%s", v)
+	}
+	m = clickT(m, target{kind: hitRow, row: rSSHHost})
+	m = typeText(m, "horizon-dev")
+	v := ansi.Strip(m.View())
+	for _, want := range []string{"SSH user", "SSH port", "SSH key", "from the alias"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("%q missing once a host is typed:\n%s", want, v)
+		}
+	}
+	m = press(m, tea.KeyTab, 0)
+	m = typeText(m, "me")
+	m = press(m, tea.KeyTab, 0)
+	m = typeText(m, "22x2") // digits only
+	m = press(m, tea.KeyTab, 0)
+	m = typeText(m, "~/.ssh/k")
+	if h, u, p, k := m.SSH(); h != "horizon-dev" || u != "me" || p != "222" || k != "~/.ssh/k" {
+		t.Fatalf("fields: %q %q %q %q", h, u, p, k)
+	}
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	save, ok := msgOf(cmd).(SaveMsg)
+	if !ok {
+		t.Fatalf("%v (%q)", msgOf(cmd), m.Err())
+	}
+	want := connection.SSHSettings{Host: "horizon-dev", User: "me", Port: 222, KeyFile: "~/.ssh/k"}
+	if got := asTypesense(t, save.Conn).SSH; got != want {
+		t.Errorf("typesense: %+v", got)
+	}
+
+	p := fillPostgres(placed(NewAdd()), "", "10.0.0.5", "", "", "", "d")
+	p = clickT(p, target{kind: hitRow, row: rSSHHost})
+	p = typeText(p, "bastion")
+	_, cmd = p.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	save, ok = msgOf(cmd).(SaveMsg)
+	if !ok || asPostgres(t, save.Conn).SSH != (connection.SSHSettings{Host: "bastion"}) {
+		t.Errorf("postgres: %v (%q)", msgOf(cmd), p.Err())
+	}
+
+	// No host, no tunnel.
+	plain := fillTypesense(placed(NewAdd()), "", "h", "", "k")
+	_, cmd = plain.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if s := asTypesense(t, msgOf(cmd).(SaveMsg).Conn); s.SSH.Enabled() {
+		t.Errorf("a direct connection: %+v", s.SSH)
+	}
+}
+
+func TestSSHFieldsAreCheckedAndEditingIsPrefilled(t *testing.T) {
+	for name, c := range map[string]struct{ host, port, want string }{
+		"user in host": {"me@bastion", "", "without ssh://"},
+		"url":          {"ssh://bastion", "", "without ssh://"},
+		"port":         {"bastion", "99999", "SSH port"},
+	} {
+		m := fillTypesense(placed(NewAdd()), "", "h", "", "k")
+		m = clickT(m, target{kind: hitRow, row: rSSHHost})
+		m = typeText(m, c.host)
+		if c.port != "" {
+			m = press(m, tea.KeyTab, 0)
+			m = press(m, tea.KeyTab, 0)
+			m = typeText(m, c.port)
+		}
+		m2, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		if cmd != nil || !strings.Contains(m2.Err(), c.want) {
+			t.Errorf("%s: %v %q", name, msgOf(cmd), m2.Err())
+		}
+	}
+	src := connection.Typesense(connection.TypesenseSettings{Name: "x", Host: "h", APIKey: "k", SSH: connection.SSHSettings{Host: "horizon-dev", User: "me"}})
+	e := placed(NewEdit(0, src))
+	if h, u, _, _ := e.SSH(); h != "horizon-dev" || u != "me" || !strings.Contains(ansi.Strip(e.View()), "SSH key") {
+		t.Errorf("an edit shows the tunnel it has: %q %q", h, u)
+	}
+}

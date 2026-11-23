@@ -83,6 +83,8 @@ func TestMistakesAreNamedPrecisely(t *testing.T) {
 		{"postgres bad sslmode", "[[connection]]\nkind='postgres'\nhost='h'\ndatabase='d'\nsslmode='sometimes'", "sslmode"},
 		{"postgres both passwords", "[[connection]]\nkind='postgres'\nhost='h'\ndatabase='d'\npassword='p'\npassword_env='X'", "not both"},
 		{"postgres unset password_env", "[[connection]]\nkind='postgres'\nhost='h'\ndatabase='d'\npassword_env='NOPE'", "NOPE is not set"},
+		{"ssh details without ssh", "[[connection]]\nkind='typesense'\nhost='h'\napi_key='k'\nssh_user='me'", "need ssh"},
+		{"bad ssh port", "[[connection]]\nkind='typesense'\nhost='h'\napi_key='k'\nssh='j'\nssh_port=70000", "ssh_port"},
 		{"not toml", "this is = = not toml", "toml"},
 		{"wrong type", "[[connection]]\nkind='typesense'\nhost='h'\nport='eight'\napi_key='k'", "port"},
 	}
@@ -237,5 +239,20 @@ func TestPostgresConnectionsLoad(t *testing.T) {
 	conns := cfg.Connections(env(map[string]string{"PW": "secret"}))
 	if len(conns) != 1 || conns[0].Kind() != "postgres" || conns[0].Name() != "app@db.example.com:5433" {
 		t.Fatalf("one postgres connection named after its database and host: %v", conns)
+	}
+}
+
+func TestSSHSettingsLoadForEveryKind(t *testing.T) {
+	cfg, err := Parse("[[connection]]\nname='a'\nkind='typesense'\nhost='127.0.0.1'\napi_key='k'\nssh='horizon-dev'\n"+
+		"[[connection]]\nname='b'\nkind='postgres'\nhost='10.0.0.5'\ndatabase='d'\nssh='bastion'\nssh_user='me'\nssh_port=2222\nssh_key='~/.ssh/k'", env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conns := cfg.Connections(env(nil))
+	if got := conns[0].(connection.TypesenseEditable).TypesenseSettings().SSH; got != (connection.SSHSettings{Host: "horizon-dev"}) {
+		t.Errorf("typesense: %+v", got)
+	}
+	if got := conns[1].(connection.PostgresEditable).PostgresSettings().SSH; got != (connection.SSHSettings{Host: "bastion", User: "me", Port: 2222, KeyFile: "~/.ssh/k"}) {
+		t.Errorf("postgres: %+v", got)
 	}
 }
