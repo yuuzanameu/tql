@@ -1067,32 +1067,24 @@ func TestDollarAndPipeJumpToTheLastAndFirstColumn(t *testing.T) {
 	}
 }
 
-func TestAlsoMotionsWorkHoweverTheTerminalReportsShiftedKeys(t *testing.T) {
-	// Some terminals send "shift+4" with no text rather than "$".
-	reports := map[string]tea.KeyPressMsg{
-		"$ typed":           {Code: '$', Text: "$"},
-		"$ as shift+4":      {Code: '4', ShiftedCode: '$', Mod: tea.ModShift},
-		"A typed":           {Code: 'A', Text: "A"},
-		"A as shift+a":      {Code: 'a', ShiftedCode: 'A', Mod: tea.ModShift},
-		"| as shift+bslash": {Code: '\\', ShiftedCode: '|', Mod: tea.ModShift},
-	}
+func TestRowEndAndRowStartMotions(t *testing.T) {
 	pos := func(h *harness) table.Pos { p, _ := h.tab().Table().Active(); return p }
-	for name, ev := range reports {
+	for _, k := range []string{"$", "A", "|"} {
 		h := start(t, fake.New(1000), 120, 40)
 		h.key("j")
 		row := pos(h).Row
-		h.deliver(ev)
+		h.key(k)
 		got := pos(h)
-		toEnd := ev.ShiftedCode == '$' || ev.ShiftedCode == 'A' || ev.Code == '$' || ev.Code == 'A' || ev.Code == '4' || ev.Code == 'a'
-		switch {
-		case toEnd && (got.Row != row || got.Col < 4):
-			t.Errorf("%s: should jump to the last column of the same row: %+v", name, got)
-		case !toEnd:
+		if k == "|" {
 			h.key("$")
-			h.deliver(ev)
+			h.key("|")
 			if got = pos(h); got.Row != row || got.Col != 0 {
-				t.Errorf("%s: should jump to the first column of the same row: %+v", name, got)
+				t.Errorf("| goes to the first column of the same row: %+v", got)
 			}
+			continue
+		}
+		if got.Row != row || got.Col < 4 {
+			t.Errorf("%s goes to the last column of the same row: %+v", k, got)
 		}
 	}
 	// In a selection A extends it to the end of the row, as $ does.
@@ -1102,9 +1094,4 @@ func TestAlsoMotionsWorkHoweverTheTerminalReportsShiftedKeys(t *testing.T) {
 	if _, cols, ok := h.tab().Table().Selection(); !ok || cols[0] != 0 || cols[1] < 4 {
 		t.Errorf("v then A: %v %v", cols, ok)
 	}
-	// And the structure grid has them too.
-	g := start(t, fake.New(1000), 120, 40)
-	g.press('e', tea.ModCtrl)
-	g.key("$")
-	g.key("|")
 }

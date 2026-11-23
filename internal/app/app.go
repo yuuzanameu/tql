@@ -424,9 +424,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cancelQuit()
 	}
 	if k, ok := msg.(tea.KeyPressMsg); ok {
-		msg = shiftedKey(k) // shift+4 is "$" however the terminal says it
-	}
-	if k, ok := msg.(tea.KeyPressMsg); ok {
 		if s := k.String(); s == "ctrl+[" || s == "ctrl+c" {
 			msg = tea.KeyPressMsg{Code: tea.KeyEscape}
 		}
