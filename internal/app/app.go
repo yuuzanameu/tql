@@ -365,13 +365,11 @@ func (m Model) openCmd(i int, o connection.Object) tea.Cmd {
 // syncMarks tells the sidebar which objects have tabs and which one is active.
 func (m *Model) syncMarks() {
 	// Closing the last tab leaves the bench with nothing to hold the keyboard for:
-	// the focus moves to the sidebar (revealed if it was collapsed), where the
-	// next thing to open is picked.
+	// the focus moves to the sidebar, where the next thing to open is picked. A
+	// collapsed sidebar stays collapsed (the user hid it on purpose).
 	n := len(m.bench.Tabs())
-	if m.lastTabs > 0 && n == 0 && m.focus == FocusBench {
-		m.shell.SetOpen(true)
+	if m.lastTabs > 0 && n == 0 && m.focus == FocusBench && m.shell.Visible() {
 		m.setFocus(FocusSidebar)
-		m.relayout()
 	}
 	m.lastTabs = n
 	var ms []sidebar.Mount

@@ -279,12 +279,12 @@ func TestClosingTheLastTabMovesTheFocusToTheSidebar(t *testing.T) {
 			t.Errorf("%s: closing the last tab focuses the sidebar", name)
 		}
 	}
-	// A collapsed sidebar is revealed.
+	// A collapsed sidebar stays collapsed.
 	h := multi(t, 120, 40, files(t)[:1]...)
 	h.press('b', tea.ModCtrl)
 	h.press('w', tea.ModCtrl)
-	if !h.m.Shell().Visible() || h.m.Focus() != FocusSidebar {
-		t.Error("the sidebar comes back with the focus")
+	if h.m.Shell().Visible() || h.m.Focus() != FocusBench {
+		t.Error("a collapsed sidebar stays collapsed, and keeps the keyboard on the bench")
 	}
 	// Other tabs left: the focus stays where it was.
 	h2 := threeTabs(t)
