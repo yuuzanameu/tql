@@ -17,6 +17,7 @@ import (
 	"tql/internal/connection"
 	"tql/internal/connform"
 	"tql/internal/connlist"
+	"tql/internal/editor"
 	"tql/internal/keymap"
 	"tql/internal/layout"
 	"tql/internal/rail"
@@ -69,6 +70,7 @@ type Model struct {
 
 	conns     []connection.Connection
 	pageSize  int
+	candDirty bool                  // the tables and columns the editor completes may have changed
 	format    []string              // the query editor's formatter command
 	openFirst bool                  // open the first connection that loads, once, when nothing is open
 	opened    bool                  // that has happened (or the user opened something themselves)
@@ -434,6 +436,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			msg = tea.KeyPressMsg{Code: tea.KeyEscape}
 		}
 	}
+	switch msg.(type) {
+	case tea.KeyPressMsg, tea.MouseMsg, tea.PasteMsg:
+	default:
+		m.candDirty = true // a listing, a schema or a tab arrived
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
@@ -583,11 +590,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						}
 					}
 				}
-				if msg.Mod&(tea.ModCtrl|tea.ModAlt) != 0 && !(msg.String() == "ctrl+w" && typing) {
+				if msg.Mod&(tea.ModCtrl|tea.ModAlt) != 0 && !(msg.String() == "ctrl+w" && typing) && !m.bench.EditorWantsKey(msg) {
 					if cmd, handled := m.shellKey(msg); handled {
 						return m, cmd
 					}
 				}
+			}
+			if m.candDirty && m.bench.EditorFocused() {
+				m.pushCandidates()
 			}
 			var cmd tea.Cmd
 			m.bench, cmd = m.bench.Update(msg)
@@ -1129,6 +1139,7 @@ func (m *Model) newQuery() tea.Cmd {
 	}
 	t := bench.NewQueryTab(i, c.Name(), q.RunQuery, m.pageSize, m.keys)
 	t.SetFormatter(m.format)
+	m.candDirty = true
 	if l, ok := c.(connection.QueryLanguage); ok {
 		t.SetLanguage(l.QueryLanguage())
 	}
@@ -1149,4 +1160,25 @@ func (m Model) isChordStart(msg tea.KeyPressMsg) bool {
 		return true
 	}
 	return false
+}
+
+// pushCandidates gives the active query tab's connection the words its editor completes:
+// the tables listed in the sidebar and the columns of that connection's open tables.
+func (m *Model) pushCandidates() {
+	m.candDirty = false
+	i, ok := m.bench.ActiveConn()
+	if !ok {
+		return
+	}
+	var c []editor.Candidate
+	for _, o := range m.tree.Objects(i) {
+		if o.Label != "" {
+			c = append(c, editor.Candidate{Text: o.Label, Kind: "table"})
+		}
+		c = append(c, editor.Candidate{Text: o.Name, Kind: "table"})
+	}
+	for _, name := range m.bench.ColumnNames(i) {
+		c = append(c, editor.Candidate{Text: name, Kind: "column"})
+	}
+	m.bench.SetCandidates(i, c)
 }

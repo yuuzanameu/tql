@@ -9,6 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"tql/internal/editor"
 	"tql/internal/table"
 	"tql/internal/theme"
 	"tql/internal/viewer"
@@ -414,4 +415,29 @@ func (m Model) content(w, h int) []string {
 		lines = m.Tab().contentLines(w, h)
 	}
 	return lines
+}
+
+// EditorWantsKey reports whether the active query editor takes this key itself.
+func (m Model) EditorWantsKey(msg tea.KeyPressMsg) bool {
+	return m.Tab() != nil && m.Tab().EditorWantsKey(msg)
+}
+
+// ColumnNames are the columns of the data tabs open on a connection.
+func (m Model) ColumnNames(conn int) []string {
+	var out []string
+	for _, t := range m.tabs {
+		if i, ok := t.ConnIndex(); ok && i == conn {
+			out = append(out, t.columnNames()...)
+		}
+	}
+	return out
+}
+
+// SetCandidates gives the query editors of a connection their completion words.
+func (m Model) SetCandidates(conn int, c []editor.Candidate) {
+	for _, t := range m.tabs {
+		if i, ok := t.ConnIndex(); ok && i == conn {
+			t.SetCandidates(c)
+		}
+	}
 }

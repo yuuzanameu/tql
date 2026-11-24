@@ -243,6 +243,24 @@ func (m *Model) insertText(s string) {
 
 func (m *Model) insertKey(ev tea.KeyPressMsg) {
 	key := keyName(ev)
+	if m.completionKey(key) {
+		m.clamp()
+		m.setWant()
+		return
+	}
+	m.insertEdit(ev, key)
+	// The popup follows what was typed; any other key puts it away.
+	typed := ev.Text != "" && ev.Mod&(tea.ModCtrl|tea.ModAlt) == 0
+	switch {
+	case typed && isWordRune([]rune(ev.Text)[0]) || key == "backspace" || key == "ctrl+h":
+		m.refreshCompletion(false)
+	case key == "tab" || key == "ctrl+n" || key == "ctrl+p":
+	default:
+		m.comp.open = false
+	}
+}
+
+func (m *Model) insertEdit(ev tea.KeyPressMsg, key string) {
 	switch key {
 	case "esc":
 		m.mode = Normal

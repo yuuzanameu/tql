@@ -169,6 +169,14 @@ func (m Model) UID(i int) int {
 	return m.entries[i].uid
 }
 
+// Objects are the objects listed so far for connection i (none before it connects).
+func (m Model) Objects(i int) []connection.Object {
+	if i < 0 || i >= len(m.entries) {
+		return nil
+	}
+	return m.entries[i].objects
+}
+
 // Add lists a new connection after the others and starts loading its objects.
 func (m *Model) Add(c connection.Connection) tea.Cmd {
 	m.entries = append(m.entries, newEntry(c))

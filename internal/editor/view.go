@@ -121,6 +121,7 @@ func (m Model) View() string {
 	for len(out) < m.height-b2i(m.cmd != nil || m.msg != "") {
 		out = append(out, bg.Render(strings.Repeat(" ", m.width)))
 	}
+	m.overlayPopup(out, top, segs, cr)
 	switch {
 	case m.cmd != nil:
 		out = append(out, m.promptRow(m.cmd.String(), promptS))

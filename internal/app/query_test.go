@@ -92,6 +92,7 @@ func TestEverythingTypedGoesToTheEditorEvenQAndQuestionMarks(t *testing.T) {
 	if len(h.m.Bench().Tabs()) != 1 {
 		t.Error("the ]b chord was typed, not run")
 	}
+	typeInto(h, " ") // (enter would confirm the completion popup that "b" opens)
 	h.key("enter")
 	typeInto(h, "second line")
 	if got := h.tab().Text(); !strings.Contains(got, "\nsecond line") {
@@ -830,4 +831,36 @@ func TestPastingIntoTheTableFilterBox(t *testing.T) {
 	h.key("/")
 	h.deliver(tea.PasteMsg{Content: "ab\ncd"})
 	h.wantText("ab cd")
+}
+
+func TestCompletionPopupOffersTheConnectionsTablesAndKeepsCtrlNForItself(t *testing.T) {
+	h := multi(t, 140, 36, newQueryConn("prod"))
+	openQuery(t, h)
+	typeInto(h, "sel")
+	h.wantText("select")
+	h.wantText("keyword")
+	h.press('n', tea.ModCtrl) // moves in the popup; it must not open the new-connection form
+	if h.m.FormOpen() {
+		t.Fatal("ctrl+n belongs to the popup while it is open")
+	}
+	h.key("esc")
+	h.press('n', tea.ModCtrl) // in Normal mode it is the shell's again
+	if !h.m.FormOpen() {
+		t.Error("ctrl+n opens the new-connection form outside Insert mode")
+	}
+	h.press('n', tea.ModCtrl)
+	typeInto(h, "A ")
+	h.press('n', tea.ModCtrl) // in Insert mode, even with no popup open, it never does
+	if h.m.FormOpen() {
+		t.Error("ctrl+n in Insert mode must not open the form")
+	}
+	h.key("esc")
+
+	// The tables the sidebar listed are offered, labelled as tables.
+	typeInto(h, "A\npro")
+	h.wantText("table")
+	h.key("enter")
+	if got := h.tab().Text(); !strings.HasSuffix(got, "\nprod") {
+		t.Errorf("enter confirmed the table: %q", got)
+	}
 }

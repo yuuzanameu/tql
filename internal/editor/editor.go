@@ -99,6 +99,7 @@ type Model struct {
 	mutated    bool // the command being recorded changed the text
 	lastChange []tea.KeyPressMsg
 	replaying  bool
+	comp       completion
 	wantFormat bool // space f was typed: the owner should format the text
 	reg        register
 	undo       []snapshot

@@ -85,6 +85,7 @@ func NewQueryTab(conn int, connName string, run RunFunc, pageSize int, km keymap
 	q := &queryState{conn: conn, connName: connName, run: run, id: int(nextQueryID.Add(1)), editorFocus: true}
 	q.editor = editor.New()
 	q.editor.SetFocused(true)
+	q.editor.SetCompletion(true)
 	q.relayout = t.layout
 	t.query = q
 	t.SetKeymap(km)
@@ -668,4 +669,29 @@ func (t *Tab) commandList(w, h int) []string {
 		lines[top+i] = padTo(ansi.Truncate(line, w, ""), w)
 	}
 	return lines
+}
+
+// SetCandidates gives a query tab's editor the table and column names to complete.
+func (t *Tab) SetCandidates(c []editor.Candidate) {
+	if t.query != nil {
+		t.query.editor.SetCandidates(c)
+	}
+}
+
+// columnNames are the columns of a data tab's source (nil for a query tab).
+func (t *Tab) columnNames() []string {
+	if t.query != nil {
+		return nil
+	}
+	var out []string
+	for _, c := range t.schema.Columns {
+		out = append(out, c.Name)
+	}
+	return out
+}
+
+// EditorWantsKey reports whether the active tab's editor takes this ctrl key itself
+// (ctrl+n and ctrl+p while its completion popup is open).
+func (t *Tab) EditorWantsKey(msg tea.KeyPressMsg) bool {
+	return t.query != nil && t.query.editorFocus && t.query.editor.WantsKey(msg)
 }
