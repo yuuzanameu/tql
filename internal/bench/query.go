@@ -419,6 +419,23 @@ func (t *Tab) queryPaste(msg tea.PasteMsg) tea.Cmd {
 	return t.query.editor.Update(msg)
 }
 
+// paste puts pasted text where the tab is taking text: its query editor, the filter box
+// under the table (a data tab's or a query result's) or the JSON viewer's search box.
+func (t *Tab) paste(msg tea.PasteMsg) tea.Cmd {
+	text := msg.Content
+	switch {
+	case t.query != nil && t.query.editorFocus:
+		return t.query.editor.Update(msg)
+	case t.editing:
+		t.filterIn.Insert(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(text))
+		t.setFilter(t.filterIn.Value())
+		return t.Prefetch()
+	case t.ViewerFocused() && t.viewer.Editing():
+		t.viewer = t.viewer.Paste(text)
+	}
+	return nil
+}
+
 // queryMouse handles the mouse on the divider between the editor and the results: a
 // click starts a drag (a double click puts the split back), motion with the button
 // held moves it, release ends it. It reports whether it consumed the event.

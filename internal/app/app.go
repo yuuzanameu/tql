@@ -58,8 +58,9 @@ type Model struct {
 	hasDraft  bool
 	formOpen  bool
 	focus     Focus
-	pending   string     // the first key of a two-key chord (next_tab, prev_tab), waiting for the second
-	keys      keymap.Map // what each key does
+	heldKey   *tea.KeyPressMsg // the chord's first key, to type if no chord follows (Insert mode)
+	pending   string           // the first key of a two-key chord (next_tab, prev_tab), waiting for the second
+	keys      keymap.Map       // what each key does
 	store     ConnectionStore
 	storeNote string // where saved connections are kept, as the pop-up says it
 	lastTabs  int    // how many tabs there were at the last sync: closing the last one moves the focus
@@ -551,9 +552,39 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// ctrl+w is not one of them while typing (Insert mode): many terminals send
 			// ctrl+backspace as ctrl+w, and there it deletes a word, as in Neovim. In Normal
 			// mode it is the shell's again (close the tab); alt+w closes it from either.
-			if m.bench.EditorFocused() && !m.bench.EditingBox() && msg.Mod&(tea.ModCtrl|tea.ModAlt) != 0 && !(msg.String() == "ctrl+w" && m.bench.EditorInsert()) {
-				if cmd, handled := m.shellKey(msg); handled {
-					return m, cmd
+			if m.bench.EditorFocused() && !m.bench.EditingBox() {
+				typing := m.bench.EditorInsert()
+				// The tab chords ([b, ]b) belong to the bench, not the editor. In Normal and
+				// Visual mode those keys are no commands of the editor's. In Insert mode they
+				// are characters, so the chord only wins when there is another tab to go to,
+				// and a first key that turns out not to be a chord is typed after all.
+				if !typing || len(m.bench.Tabs()) > 1 {
+					if m.pending != "" {
+						held := m.heldKey
+						m.heldKey = nil
+						if cmd, handled := m.shellKey(msg); handled {
+							if m.pending != "" && held != nil && typing { // "]]": the first was a character
+								m.bench, _ = m.bench.Update(*held)
+								k := msg
+								m.heldKey = &k
+							}
+							return m, cmd
+						}
+						if held != nil && typing {
+							m.bench, _ = m.bench.Update(*held) // not a chord: type the first key
+						}
+					} else if m.isChordStart(msg) {
+						if cmd, handled := m.shellKey(msg); handled {
+							k := msg
+							m.heldKey = &k
+							return m, cmd
+						}
+					}
+				}
+				if msg.Mod&(tea.ModCtrl|tea.ModAlt) != 0 && !(msg.String() == "ctrl+w" && typing) {
+					if cmd, handled := m.shellKey(msg); handled {
+						return m, cmd
+					}
 				}
 			}
 			var cmd tea.Cmd
@@ -602,7 +633,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.form, _ = m.form.Update(msg)
 			return m, nil
 		}
-		if m.focus == FocusBench && !m.modal {
+		if m.modal {
+			return m, nil
+		}
+		if m.focus == FocusSidebar && m.treeShowing() && m.tree.Editing() {
+			m.tree = m.tree.Paste(msg.Content) // into the sidebar's filter box
+			return m, nil
+		}
+		if m.focus == FocusBench {
 			return m, m.bench.Paste(msg)
 		}
 		return m, nil
@@ -1096,4 +1134,16 @@ func (m *Model) newQuery() tea.Cmd {
 	m.syncMarks()
 	m.relayout()
 	return tea.Batch(t.Init(), m.bench.Prefetch())
+}
+
+// isChordStart reports whether a key is the first key of a tab chord ("]" of "] b").
+func (m Model) isChordStart(msg tea.KeyPressMsg) bool {
+	k := msg.String()
+	if f, _, ok := m.keys.Chord(keymap.NextTab); ok && k == f {
+		return true
+	}
+	if f, _, ok := m.keys.Chord(keymap.PrevTab); ok && k == f {
+		return true
+	}
+	return false
 }

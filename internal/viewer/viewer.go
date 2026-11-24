@@ -504,17 +504,33 @@ func (m Model) editSearch(ev tea.KeyPressMsg) Model {
 		m.searching = false
 		m.clamp()
 	case textedit.Edited:
-		m.query = m.in.Value()
-		m.matches = m.tree.Search(m.query)
-		m.cur = m.origin
-		if len(m.matches) > 0 {
-			m.goToMatch(m.firstMatchFrom(m.origin, true))
-		} else {
-			m.snap()
-			m.reveal()
-		}
+		m = m.searchEdited()
 	}
 	return m
+}
+
+// searchEdited finds the matches of what is in the search box so far and goes to the
+// first at or after where the search started.
+func (m Model) searchEdited() Model {
+	m.query = m.in.Value()
+	m.matches = m.tree.Search(m.query)
+	m.cur = m.origin
+	if len(m.matches) > 0 {
+		m.goToMatch(m.firstMatchFrom(m.origin, true))
+	} else {
+		m.snap()
+		m.reveal()
+	}
+	return m
+}
+
+// Paste puts pasted text into the search box, if it has the keyboard.
+func (m Model) Paste(text string) Model {
+	if !m.searching || m.tree == nil {
+		return m
+	}
+	m.in.Insert(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(text))
+	return m.searchEdited()
 }
 
 // firstMatchFrom is the index into matches of the first match at or after line

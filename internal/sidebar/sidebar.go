@@ -80,6 +80,10 @@ type entry struct {
 	err      error
 	expanded bool
 	folded   map[string]bool // groups (schemas) the user has collapsed
+	// While a filter is applied everything starts opened so the matches show; these are
+	// what the user collapses on top of that (they are forgotten when the filter goes).
+	filtCollapsed bool
+	filtFolded    map[string]bool
 }
 
 type rowKind int
@@ -357,7 +361,7 @@ func (m Model) rows() []row {
 			continue
 		}
 		out = append(out, row{kind: rowConn, conn: i})
-		if !e.expanded && q == "" {
+		if !m.shows(e) {
 			continue
 		}
 		switch {
@@ -378,7 +382,7 @@ func (m Model) rows() []row {
 					last, hidden = g, false
 					if g != "" {
 						out = append(out, row{kind: rowGroup, conn: i, grp: g})
-						hidden = e.folded[g] && q == ""
+						hidden = m.groupFolded(e, g)
 					}
 				}
 				if !hidden {
@@ -563,6 +567,36 @@ func (m Model) click(msg tea.MouseClickMsg) (Model, tea.Cmd) {
 }
 
 // activate does what a click or enter on row i means: expand or collapse a
+// filtering reports whether a filter is applied.
+func (m Model) filtering() bool { return strings.TrimSpace(m.filter) != "" }
+
+// shows reports whether an entry shows its objects: its own state, or while a filter is
+// applied the filter's (open unless the user collapsed it there).
+func (m Model) shows(e *entry) bool {
+	if m.filtering() {
+		return !e.filtCollapsed
+	}
+	return e.expanded
+}
+
+// groupFolded is the same for a schema heading.
+func (m Model) groupFolded(e *entry, g string) bool {
+	if m.filtering() {
+		return e.filtFolded[g]
+	}
+	return e.folded[g]
+}
+
+// forgetFilterState drops what was collapsed while filtering, when the filter is gone.
+func (m Model) forgetFilterState() {
+	if m.filtering() {
+		return
+	}
+	for _, e := range m.entries {
+		e.filtCollapsed, e.filtFolded = false, nil
+	}
+}
+
 // connection, open an object, retry a failed listing.
 func (m Model) activate(i int) (Model, tea.Cmd) {
 	rows := m.rows()
@@ -573,12 +607,25 @@ func (m Model) activate(i int) (Model, tea.Cmd) {
 	e := m.entries[r.conn]
 	switch r.kind {
 	case rowConn:
+		if m.filtering() { // opening and closing works on what the filter shows
+			e.filtCollapsed = !e.filtCollapsed
+			m.clamp()
+			return m, nil // and never connects: filtering does not
+		}
 		e.expanded = !e.expanded
 		m.clamp()
 		if e.expanded {
 			return m, m.wake(r.conn) // the first expansion is what connects
 		}
 	case rowGroup:
+		if m.filtering() {
+			if e.filtFolded == nil {
+				e.filtFolded = map[string]bool{}
+			}
+			e.filtFolded[r.grp] = !e.filtFolded[r.grp]
+			m.clamp()
+			break
+		}
 		if e.folded == nil {
 			e.folded = map[string]bool{}
 		}
@@ -629,12 +676,12 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		if m.cursor < len(rows) {
 			switch r := rows[m.cursor]; r.kind {
 			case rowConn:
-				if !m.entries[r.conn].expanded {
+				if !m.shows(m.entries[r.conn]) {
 					return m.activate(m.cursor)
 				}
 				move(m.cursor + 1) // already open: step into it
 			case rowGroup:
-				if m.entries[r.conn].folded[r.grp] {
+				if m.groupFolded(m.entries[r.conn], r.grp) {
 					return m.activate(m.cursor)
 				}
 				move(m.cursor + 1)
@@ -649,10 +696,10 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			r := rows[m.cursor]
 			switch {
 			case r.kind == rowConn:
-				if m.entries[r.conn].expanded {
+				if m.shows(m.entries[r.conn]) {
 					return m.activate(m.cursor)
 				}
-			case r.kind == rowGroup && !m.entries[r.conn].folded[r.grp]:
+			case r.kind == rowGroup && !m.groupFolded(m.entries[r.conn], r.grp):
 				return m.activate(m.cursor) // fold the group
 			default: // from a child, back up to its group, or its connection
 				for i := m.cursor - 1; i >= 0; i-- {
@@ -678,6 +725,7 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case msg.String() == "esc":
 		if m.filter != "" {
 			m.filter = ""
+			m.forgetFilterState()
 			m.clamp()
 		}
 	}
@@ -710,6 +758,24 @@ func (m Model) editKey(msg tea.KeyPressMsg) Model {
 		if t := msg.Text; t != "" && len(m.filter) < 64 {
 			m.filter += t
 		}
+	}
+	m.forgetFilterState()
+	m.cursor, m.offset = 0, 0
+	m.clamp()
+	return m
+}
+
+// Paste puts pasted text into the filter box, if it has the keyboard.
+func (m Model) Paste(text string) Model {
+	if !m.editing {
+		return m
+	}
+	text = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(text)
+	if room := 64 - len(m.filter); room > 0 {
+		if len(text) > room {
+			text = text[:room]
+		}
+		m.filter += text
 	}
 	m.cursor, m.offset = 0, 0
 	m.clamp()
@@ -867,7 +933,7 @@ func (m Model) renderRow(r row, idx, cw int) string {
 	switch r.kind {
 	case rowConn:
 		chev := "▸"
-		if e.state != idle && (e.expanded || strings.TrimSpace(m.filter) != "") {
+		if e.state != idle && m.shows(e) {
 			chev = "▾"
 		}
 		left, leftStyle = chev+" "+e.conn.Name(), on(connStyle)
@@ -900,7 +966,7 @@ func (m Model) renderRow(r row, idx, cw int) string {
 		lead = "   "
 	case rowGroup:
 		chev := "▸"
-		if !e.folded[r.grp] || strings.TrimSpace(m.filter) != "" {
+		if !m.groupFolded(e, r.grp) {
 			chev = "▾"
 		}
 		left, leftStyle, lead = chev+" "+r.grp, on(textStyle).Bold(true), "   "

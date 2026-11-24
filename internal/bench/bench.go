@@ -221,10 +221,11 @@ func (m Model) ActiveConn() (int, bool) {
 	return 0, false
 }
 
-// Paste hands pasted text to the active tab's editor, if it has the keyboard.
+// Paste hands pasted text to whatever of the active tab is taking text: its query editor,
+// the filter box under the table, or the JSON viewer's search box.
 func (m *Model) Paste(msg tea.PasteMsg) tea.Cmd {
 	if t := m.Tab(); t != nil {
-		return t.queryPaste(msg)
+		return t.paste(msg)
 	}
 	return nil
 }

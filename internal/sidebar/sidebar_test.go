@@ -1229,3 +1229,86 @@ func TestFilteringMatchesSchemaNamesAndShowsEveryHeadingItNeeds(t *testing.T) {
 		t.Errorf("a table match keeps its heading:\n%s", s)
 	}
 }
+
+func TestCollapsingAndExpandingStillWorkWhileAFilterIsApplied(t *testing.T) {
+	m := build(40, 20, stub{name: "pg", objs: schemaObjs()})
+	m.SetFocused(true)
+	m, _ = key(m, "/")
+	m = typeText(m, "u")   // matches "users" (and, by its heading, nothing else)
+	m, _ = key(m, "enter") // keep the filter, leave the box
+	if m.Editing() || m.Filter() != "u" {
+		t.Fatal("the filter is kept and the box is left")
+	}
+	rows := func() int { return len(m.rows()) }
+	before := rows() // pg, public, users, ...
+	if before < 3 {
+		t.Fatalf("the filter shows the matches: %d rows", before)
+	}
+	m.cursor = 0 // the connection's row
+	m, _ = key(m, "left")
+	if rows() != 1 {
+		t.Errorf("left collapses the connection even with the filter on: %d rows", rows())
+	}
+	m, _ = key(m, "right")
+	if rows() != before {
+		t.Errorf("and right opens it again: %d, want %d", rows(), before)
+	}
+	// The same for a schema heading.
+	m.cursor = 1
+	if m.rows()[1].kind != rowGroup {
+		t.Fatal("row 1 is the schema")
+	}
+	m, _ = key(m, "left")
+	if rows() >= before {
+		t.Errorf("a schema folds: %d rows", rows())
+	}
+	m, _ = key(m, "right")
+	if rows() != before {
+		t.Errorf("and unfolds: %d", rows())
+	}
+	// Clicking works too, and what was collapsed is forgotten when the filter goes.
+	m, _ = click(m, ox+3, oy+treeTop) // the connection's row
+	if rows() != 1 {
+		t.Errorf("a click collapses it as well: %d", rows())
+	}
+	m, _ = key(m, "esc") // clears the filter
+	if m.Filter() != "" {
+		t.Fatal("cleared")
+	}
+	if got := len(m.rows()); got < 6 {
+		t.Errorf("without the filter the connection is open as it was: %d rows", got)
+	}
+}
+
+func TestFilteringNeverConnectsAServerEvenWhenOpening(t *testing.T) {
+	calls := 0
+	c := stub{name: "pg", objs: schemaObjs(), calls: &calls}
+	m := New([]connection.Connection{c})
+	m.SetRect(image.Rect(ox, oy, ox+40, oy+20))
+	m, _ = drive(m, m.Init())
+	m.filter = "pg" // matches by its name, but nothing was listed yet
+	m.SetFocused(true)
+	m.cursor = 0
+	m, cmd := key(m, "right")
+	if cmd != nil || calls != 0 {
+		t.Errorf("opening a row while filtering lists nothing: %d calls", calls)
+	}
+}
+
+func TestPastingIntoTheSidebarFilter(t *testing.T) {
+	m := build(40, 20, stub{name: "pg", objs: schemaObjs()})
+	m.SetFocused(true)
+	m = m.Paste("ignored: the box is not open")
+	if m.Filter() != "" {
+		t.Error("nothing is pasted when the box is not taking text")
+	}
+	m, _ = key(m, "/")
+	m = m.Paste("us\ners")
+	if m.Filter() != "us ers" {
+		t.Errorf("line breaks become spaces: %q", m.Filter())
+	}
+	m = m.Paste(strings.Repeat("x", 200))
+	if len(m.Filter()) != 64 {
+		t.Errorf("the filter keeps its limit: %d", len(m.Filter()))
+	}
+}

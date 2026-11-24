@@ -207,8 +207,18 @@ type motionResult struct {
 	vertical bool // j and k keep the wanted column
 }
 
+// motionAlias are keys that are another motion by another name: ctrl+left and
+// shift+left are b (the start of the previous word), ctrl+right and shift+right are w
+// (the start of the next one), as in the author's setup.
+var motionAlias = map[string]string{
+	"ctrl+left": "b", "shift+left": "b", "ctrl+right": "w", "shift+right": "w",
+}
+
 // motion resolves the keys as a motion from the cursor.
 func (m *Model) motion(keys []string, count int, has bool, op string) motionResult {
+	if a, ok := motionAlias[keys[0]]; ok {
+		keys = append([]string{a}, keys[1:]...)
+	}
 	p := Pos{m.row, m.col}
 	line := m.lines[m.row]
 	ok := func(to Pos, k kind) motionResult { return motionResult{to: to, k: k, ok: true, valid: true} }

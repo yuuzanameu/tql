@@ -9,26 +9,30 @@ import (
 )
 
 var special = map[string]tea.KeyPressMsg{
-	"esc":    {Code: tea.KeyEscape},
-	"enter":  {Code: tea.KeyEnter},
-	"bs":     {Code: tea.KeyBackspace},
-	"del":    {Code: tea.KeyDelete},
-	"tab":    {Code: tea.KeyTab},
-	"left":   {Code: tea.KeyLeft},
-	"right":  {Code: tea.KeyRight},
-	"up":     {Code: tea.KeyUp},
-	"down":   {Code: tea.KeyDown},
-	"home":   {Code: tea.KeyHome},
-	"end":    {Code: tea.KeyEnd},
-	"lt":     {Code: '<', Text: "<"},
-	"sp":     {Code: ' ', Text: " "},
-	"c-r":    {Code: 'r', Mod: tea.ModCtrl},
-	"c-w":    {Code: 'w', Mod: tea.ModCtrl},
-	"c-u":    {Code: 'u', Mod: tea.ModCtrl},
-	"c-d":    {Code: 'd', Mod: tea.ModCtrl},
-	"c-bs":   {Code: tea.KeyBackspace, Mod: tea.ModCtrl},
-	"c-up":   {Code: tea.KeyUp, Mod: tea.ModCtrl},
-	"c-down": {Code: tea.KeyDown, Mod: tea.ModCtrl},
+	"esc":     {Code: tea.KeyEscape},
+	"enter":   {Code: tea.KeyEnter},
+	"bs":      {Code: tea.KeyBackspace},
+	"del":     {Code: tea.KeyDelete},
+	"tab":     {Code: tea.KeyTab},
+	"left":    {Code: tea.KeyLeft},
+	"right":   {Code: tea.KeyRight},
+	"up":      {Code: tea.KeyUp},
+	"down":    {Code: tea.KeyDown},
+	"home":    {Code: tea.KeyHome},
+	"end":     {Code: tea.KeyEnd},
+	"lt":      {Code: '<', Text: "<"},
+	"c-left":  {Code: tea.KeyLeft, Mod: tea.ModCtrl},
+	"c-right": {Code: tea.KeyRight, Mod: tea.ModCtrl},
+	"s-left":  {Code: tea.KeyLeft, Mod: tea.ModShift},
+	"s-right": {Code: tea.KeyRight, Mod: tea.ModShift},
+	"sp":      {Code: ' ', Text: " "},
+	"c-r":     {Code: 'r', Mod: tea.ModCtrl},
+	"c-w":     {Code: 'w', Mod: tea.ModCtrl},
+	"c-u":     {Code: 'u', Mod: tea.ModCtrl},
+	"c-d":     {Code: 'd', Mod: tea.ModCtrl},
+	"c-bs":    {Code: tea.KeyBackspace, Mod: tea.ModCtrl},
+	"c-up":    {Code: tea.KeyUp, Mod: tea.ModCtrl},
+	"c-down":  {Code: tea.KeyDown, Mod: tea.ModCtrl},
 }
 
 // feed types keys into the editor: plain characters as themselves, <name> for the others.
@@ -609,4 +613,29 @@ func TestClickPutsTheCursorWhereItWas(t *testing.T) {
 	is(t, m, m.Value(), 1, 3)
 	m.Click(g+25, 1) // past the end of the line: on its last character in Normal mode
 	is(t, m, m.Value(), 1, 5)
+}
+
+func TestCtrlAndShiftArrowsAreWordMotionsInNormalAndVisualMode(t *testing.T) {
+	for _, pair := range [][2]string{{"<c-right>", "<c-left>"}, {"<s-right>", "<s-left>"}} {
+		m := ed("select id, name from t")
+		feed(m, pair[0])
+		is(t, m, m.Value(), 0, 7) // the first letter of the next word
+		feed(m, pair[0])
+		is(t, m, m.Value(), 0, 9) // punctuation is a word, as with w
+		feed(m, pair[0])
+		is(t, m, m.Value(), 0, 11)
+		feed(m, pair[1])
+		is(t, m, m.Value(), 0, 9) // the first letter of the previous word
+		feed(m, "2"+pair[1])
+		is(t, m, m.Value(), 0, 0) // counts work
+	}
+	m := ed("one two three")
+	feed(m, "<c-right>d<c-right>") // as an operator motion: d w
+	is(t, m, "one three", 0, 4)
+	m = ed("one two three")
+	feed(m, "v<c-right><c-right>d")
+	is(t, m, "hree", 0, 0)
+	m = ed("a\nb c")
+	feed(m, "<c-right>")
+	is(t, m, m.Value(), 1, 0) // over the line end, as w does
 }

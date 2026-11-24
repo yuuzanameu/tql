@@ -793,3 +793,41 @@ func TestSpaceSlashTogglesACommentInTheEditor(t *testing.T) {
 	}
 	h.wantText("-- select 1")
 }
+
+func TestTabChordsBeatTheEditorWithSeveralTabs(t *testing.T) {
+	q := newQueryConn("prod")
+	h := multi(t, 140, 36, q)
+	openQuery(t, h)
+	h.press('t', tea.ModCtrl) // a second query tab
+	if len(h.m.Bench().Tabs()) != 2 {
+		t.Fatalf("tabs: %d", len(h.m.Bench().Tabs()))
+	}
+	typeInto(h, "x") // Insert mode in the second tab
+	active := h.m.Bench().ActiveIndex()
+	typeInto(h, "]b")
+	if h.m.Bench().ActiveIndex() == active || h.tab().Text() != "" && strings.Contains(h.tab().Text(), "]") {
+		t.Errorf("]b in Insert mode switches tabs (active %d -> %d)", active, h.m.Bench().ActiveIndex())
+	}
+	typeInto(h, "[b")
+	if h.m.Bench().ActiveIndex() != active {
+		t.Error("[b goes back")
+	}
+	typeInto(h, "a[1] ") // a lone bracket is still a character (a trailing one waits for the next key)
+	if got := h.tab().Text(); !strings.HasSuffix(got, "a[1] ") {
+		t.Errorf("brackets are typed when no chord follows: %q", got)
+	}
+	// Normal mode too.
+	h.key("esc")
+	typeInto(h, "]b")
+	if h.m.Bench().ActiveIndex() == active {
+		t.Error("]b in Normal mode switches tabs")
+	}
+}
+
+func TestPastingIntoTheTableFilterBox(t *testing.T) {
+	h := start(t, fake.New(200), 120, 30)
+	h.key("tab") // harmless; the bench has the keyboard already
+	h.key("/")
+	h.deliver(tea.PasteMsg{Content: "ab\ncd"})
+	h.wantText("ab cd")
+}
