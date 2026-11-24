@@ -99,6 +99,7 @@ type Model struct {
 	mutated    bool // the command being recorded changed the text
 	lastChange []tea.KeyPressMsg
 	replaying  bool
+	wantFormat bool // space f was typed: the owner should format the text
 	reg        register
 	undo       []snapshot
 	redo       []snapshot
@@ -276,3 +277,24 @@ var (
 	curNumSt  = bg.Bold(true).Foreground(lipgloss.Color("#93A1A1"))
 	cursorLn  = lipgloss.Color("#053541") // the cursor line, a shade lighter than the pane
 )
+
+// TakeFormat reports whether the user asked for the text to be formatted since the last
+// call (space f in Normal mode), and forgets it.
+func (m *Model) TakeFormat() bool {
+	w := m.wantFormat
+	m.wantFormat = false
+	return w
+}
+
+// Replace swaps the whole text for a formatted version as one undoable change, keeping
+// the cursor on the same line and column (or the nearest place that exists).
+func (m *Model) Replace(text string) {
+	text = strings.TrimRight(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	if text == m.Value() {
+		return
+	}
+	m.checkpoint()
+	m.lines = splitLines(text)
+	m.clamp()
+	m.setWant()
+}

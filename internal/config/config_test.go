@@ -256,3 +256,20 @@ func TestSSHSettingsLoadForEveryKind(t *testing.T) {
 		t.Errorf("postgres: %+v", got)
 	}
 }
+
+func TestFormatCommandIsRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("[format]\ncommand = [\"pg_format\", \"-\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path, true)
+	if err != nil || len(cfg.Format.Command) != 2 || cfg.Format.Command[0] != "pg_format" {
+		t.Errorf("%v %v", cfg.Format, err)
+	}
+	if err := os.WriteFile(path, []byte("[format]\ncomand = [\"x\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path, true); err == nil {
+		t.Error("a misspelt setting is an error")
+	}
+}

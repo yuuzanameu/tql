@@ -105,6 +105,10 @@ func (c *Connection) checkSSH() error {
 type Config struct {
 	Entries []Connection `toml:"connection"`
 
+	// Format says how the query editor formats SQL: a program that reads the text on
+	// standard input and writes the result on standard output.
+	Format Format `toml:"format"`
+
 	// Keys are the [keys.*] tables: for each context, action name to the key or keys.
 	// Read loosely and checked in Keymap, since the toml package ignores a value of
 	// the wrong kind where a table is expected.
@@ -325,4 +329,11 @@ func (c Config) Connections(getenv func(string) string) []connection.Connection 
 		out = append(out, connection.Typesense(x.settings(key)))
 	}
 	return out
+}
+
+// Format is the [format] table: command = ["sqlfluff", "format", "--dialect", "{dialect}", "-"].
+// {dialect} becomes the connection's dialect (postgres, mysql, sqlite, ansi). Without a
+// command a default (sqlfluff) is used.
+type Format struct {
+	Command []string `toml:"command"`
 }

@@ -416,7 +416,7 @@ func TestWriteKeysReplacesEveryKeyTableAndKeepsTheRest(t *testing.T) {
 	}
 	// A missing file is created with just the keys.
 	fresh := filepath.Join(t.TempDir(), "n", "config.toml")
-	if err := (Store{Path: fresh}).WriteKeys(tables); err != nil || read(t, fresh) != tables {
+	if err := (Store{Path: fresh}).WriteKeys(tables); err != nil || !strings.HasPrefix(read(t, fresh), tables) {
 		t.Errorf("%v %q", err, read(t, fresh))
 	}
 	// Key settings written some other way (an inline table) are not guessed at.
@@ -489,5 +489,38 @@ func TestSSHSettingsAreWrittenAndReadBack(t *testing.T) {
 	}
 	if strings.Contains(strings.Split(read(t, path), "[[connection]]")[1], "ssh") {
 		t.Errorf("no tunnel, no ssh keys:\n%s", read(t, path))
+	}
+}
+
+func TestWriteKeysAddsACommentedFormatExampleOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	st := Store{Path: path}
+	if err := st.WriteKeys("[keys.table]\nup = [\"up\"]\n"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(path)
+	if !strings.Contains(string(got), "# [format]") || !strings.Contains(string(got), "# command = [\"sqlfluff\"") {
+		t.Fatalf("the example is written:\n%s", got)
+	}
+	if _, err := Load(path, true); err != nil {
+		t.Errorf("and it is only comments: %v", err)
+	}
+	if err := st.WriteKeys("[keys.table]\nup = [\"k\"]\n"); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := os.ReadFile(path)
+	if strings.Count(string(again), "[format]") != 1 {
+		t.Errorf("not written twice:\n%s", again)
+	}
+	// A file that already has a live [format] gets none.
+	if err := os.WriteFile(path, []byte("[format]\ncommand = [\"pg_format\", \"-\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteKeys("[keys.table]\nup = [\"up\"]\n"); err != nil {
+		t.Fatal(err)
+	}
+	live, _ := os.ReadFile(path)
+	if strings.Contains(string(live), "# [format]") {
+		t.Errorf("no example next to a live setting:\n%s", live)
 	}
 }

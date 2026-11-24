@@ -69,6 +69,7 @@ type Model struct {
 
 	conns     []connection.Connection
 	pageSize  int
+	format    []string              // the query editor's formatter command
 	openFirst bool                  // open the first connection that loads, once, when nothing is open
 	opened    bool                  // that has happened (or the user opened something themselves)
 	listed    []*sidebar.ObjectsMsg // each connection's listing once it has arrived, in connection order
@@ -98,6 +99,8 @@ type Options struct {
 	StorePath string
 	// Keymap says what each key does (the zero value is the default key map).
 	Keymap keymap.Map
+	// Format is the command that formats SQL in the query editor (nil: sqlfluff).
+	Format []string
 	// Tab is a tab that is open from the start (for tests and simple setups).
 	Tab *bench.Tab
 }
@@ -122,6 +125,7 @@ func New(o Options) Model {
 		now:       time.Now,
 		conns:     o.Connections,
 		pageSize:  o.PageSize,
+		format:    o.Format,
 		openFirst: o.OpenFirst,
 		opened:    o.Tab != nil,
 		listed:    make([]*sidebar.ObjectsMsg, len(o.Connections)),
@@ -1124,6 +1128,7 @@ func (m *Model) newQuery() tea.Cmd {
 		return nil
 	}
 	t := bench.NewQueryTab(i, c.Name(), q.RunQuery, m.pageSize, m.keys)
+	t.SetFormatter(m.format)
 	if l, ok := c.(connection.QueryLanguage); ok {
 		t.SetLanguage(l.QueryLanguage())
 	}

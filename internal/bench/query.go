@@ -43,6 +43,8 @@ type queryState struct {
 	conn     int    // the connection this tab queries (its index in the app's list)
 	connName string // and its name, as the tab says it
 	run      RunFunc
+	format   []string // the formatter command (nil: the default)
+	lang     string   // the dialect's lexer name
 	id       int
 
 	editor      editor.Model
@@ -93,6 +95,7 @@ func NewQueryTab(conn int, connName string, run RunFunc, pageSize int, km keymap
 func (t *Tab) SetLanguage(name string) {
 	if t.query != nil && name != "" {
 		t.query.editor.SetLanguage(name)
+		t.query.lang = name
 	}
 }
 
@@ -391,6 +394,8 @@ func (t *Tab) queryKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	switch {
 	case t.keys.Is(keymap.QueryRun, msg):
 		return t.runQuery(), true
+	case t.keys.Is(keymap.QueryFormat, msg):
+		return t.formatQuery(), true
 	case t.keys.Is(keymap.QueryEditor, msg):
 		q.setFocus(true)
 		return nil, true
@@ -406,7 +411,11 @@ func (t *Tab) queryKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		t.cancelQuery()
 		return nil, true
 	case q.editorFocus:
-		return q.editor.Update(msg), true
+		cmd := q.editor.Update(msg)
+		if q.editor.TakeFormat() {
+			cmd = tea.Batch(cmd, t.formatQuery())
+		}
+		return cmd, true
 	}
 	return nil, false
 }

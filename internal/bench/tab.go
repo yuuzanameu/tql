@@ -269,6 +269,9 @@ func (t *Tab) Update(msg tea.Msg, focused bool) tea.Cmd {
 	case schemaMsg:
 		t.schemaLoaded = t.gotSchema(msg)
 		return nil
+	case formatDone:
+		t.gotFormat(msg)
+		return nil
 	case queryDone:
 		if t.query == nil {
 			return nil

@@ -565,6 +565,8 @@ func (m *Model) leader(keys []string, count int) tea.Cmd {
 		m.srch.on = false
 	case "/":
 		m.toggleComment(m.row, m.row+count-1)
+	case "f":
+		m.wantFormat = true // the tab runs the formatter (see TakeFormat)
 	}
 	m.resetPending()
 	return nil

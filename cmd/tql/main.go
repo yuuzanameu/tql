@@ -130,7 +130,7 @@ func main() {
 		storePath = config.DefaultPath()
 	}
 	p := tea.NewProgram(
-		app.New(app.Options{Connections: conns, PageSize: *pageSize, OpenFirst: true, Keymap: km, Store: config.Store{Path: storePath}, StorePath: storePath}),
+		app.New(app.Options{Connections: conns, PageSize: *pageSize, OpenFirst: true, Keymap: km, Format: cfg.Format.Command, Store: config.Store{Path: storePath}, StorePath: storePath}),
 		tea.WithFilter(throttle.Filter),
 	)
 	throttle.Attach(p)

@@ -79,11 +79,34 @@ func (s Store) WriteKeys(tables string) error {
 		}
 		if len(spans) == 0 {
 			t.appendRaw(tables)
-			return nil
+		} else {
+			t.replaceKeyTables(spans, tables)
 		}
-		t.replaceKeyTables(spans, tables)
+		if !t.mentionsFormat() {
+			t.appendRaw(formatExample)
+		}
 		return nil
 	})
+}
+
+// formatExample is written (commented out) by WriteKeys when the file never mentions
+// [format], so that the setting can be found by reading the file.
+const formatExample = `# The formatter for the query editor (ctrl+s, or space f in Normal mode): a program that
+# reads SQL on stdin and writes it on stdout. {dialect} becomes postgres, mysql, sqlite
+# or ansi from the connection. This is the default; uncomment to change it.
+# [format]
+# command = ["sqlfluff", "format", "--disable-progress-bar", "--dialect", "{dialect}", "-"]`
+
+var formatHeader = regexp.MustCompile(`^\s*#?\s*\[\s*format\s*\]`)
+
+// mentionsFormat reports whether the file has a [format] table, live or commented out.
+func (t *text) mentionsFormat() bool {
+	for _, l := range t.lines {
+		if formatHeader.MatchString(l) {
+			return true
+		}
+	}
+	return false
 }
 
 // ---- the file as lines ----------------------------------------------------------------
