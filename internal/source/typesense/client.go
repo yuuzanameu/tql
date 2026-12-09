@@ -45,8 +45,33 @@ type Client struct {
 	http *http.Client
 }
 
+// fromURL lets Host be a pasted URL ("https://search.example.com", with or without a
+// port and path). The URL's scheme and port win over Protocol and Port; a URL that
+// names no port means the scheme's own (443, 80), as in a browser, not Port's default.
+func fromURL(cfg Config) Config {
+	u, err := url.Parse(strings.TrimSpace(cfg.Host))
+	if err != nil || u.Hostname() == "" {
+		return cfg
+	}
+	def := map[string]int{"http": 80, "https": 443}[strings.ToLower(u.Scheme)]
+	if def == 0 {
+		return cfg
+	}
+	cfg.Host, cfg.Protocol = u.Hostname(), u.Scheme
+	if p, err := strconv.Atoi(u.Port()); err == nil {
+		cfg.Port = p
+	} else if cfg.Port == 0 {
+		cfg.Port = def
+	}
+	if cfg.Path == "" {
+		cfg.Path = u.Path
+	}
+	return cfg
+}
+
 // New returns a client for cfg.
 func New(cfg Config) *Client {
+	cfg = fromURL(cfg)
 	proto := strings.ToLower(strings.TrimSpace(cfg.Protocol))
 	if proto == "" {
 		proto = "http"
