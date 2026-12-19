@@ -13,10 +13,19 @@ import (
 	"tql/internal/sidebar"
 )
 
-// toConnections shows the Connections view.
+// toConnections goes home, where the saved connections are.
 func (h *harness) toConnections() {
 	h.t.Helper()
-	h.click(1, rail.GlyphY(rail.Connections))
+	h.toBench(rail.Home)
+}
+
+// toBench shows a workbench (or home) by its rail entry.
+func (h *harness) toBench(i int) {
+	h.t.Helper()
+	if h.m.Current() == i && h.m.Shell().Visible() {
+		return // clicking the current one would collapse the sidebar
+	}
+	h.click(1, h.m.Rail().GlyphY(i))
 }
 
 func (h *harness) clickListRow(i int) {
@@ -27,6 +36,13 @@ func (h *harness) clickListRow(i int) {
 		h.t.Fatalf("row %d is not visible", i)
 	}
 	h.click(h.m.Shell().Rects().Sidebar.Min.X+4, y)
+}
+
+// editListRow opens the settings of row i, by the pencil at its right end.
+func (h *harness) editListRow(i int) {
+	h.t.Helper()
+	l := h.m.List()
+	h.click(l.PencilX(), l.RowY(i))
 }
 
 func (h *harness) clickPlus() {
@@ -74,7 +90,7 @@ func TestTheConnectionsViewListsOnlySavedConnections(t *testing.T) {
 	h := multi(t, 120, 40, conns...)
 	h.toConnections()
 	h.wantText("kept.csv")
-	h.wantText("saved")
+	h.wantText("kept.csv")
 	if h.m.List().Len() != 1 {
 		t.Errorf("one saved connection, %d listed", h.m.List().Len())
 	}
@@ -86,18 +102,18 @@ func TestTheConnectionsViewListsOnlySavedConnections(t *testing.T) {
 		}
 	}
 	// Clicking the saved one edits connection 3, whatever row it is on the list.
-	h.clickListRow(0)
+	h.editListRow(0)
 	if !h.m.FormOpen() || h.m.Form().Adding() {
 		t.Fatal("the saved connection opens its settings")
 	}
 	if !strings.Contains(h.m.Form().Path(), "kept.csv") {
 		t.Errorf("the form belongs to the saved connection, not to row 0 of the whole list: %q", h.m.Form().Path())
 	}
-	// And the Tables view still has every file.
+	// And every file still has its workbench.
 	h.key("esc")
-	h.click(1, rail.GlyphY(rail.Tables))
-	h.wantSidebar("people.csv")
-	h.wantSidebar("books.json")
+	if got := strings.Join(h.m.Workbenches(), " "); got != "people.csv books.json generated rows kept.csv" {
+		t.Errorf("%q", got)
+	}
 }
 
 func (h *harness) sidebarLines() []string { return strings.Split(h.sidebarText(), "\n") }
@@ -109,7 +125,7 @@ func TestAnEmptyConnectionsViewSaysSo(t *testing.T) {
 	h.wantText("click + to add one")
 }
 
-func TestAddingAFileFromTheFormListsItInTables(t *testing.T) {
+func TestAddingAFileFromTheFormOpensAWorkbench(t *testing.T) {
 	h := multi(t, 120, 40, files(t)...)
 	h.toConnections()
 	h.clickPlus()
@@ -125,16 +141,12 @@ func TestAddingAFileFromTheFormListsItInTables(t *testing.T) {
 	if len(h.m.Connections()) != 3 {
 		t.Fatalf("%d connections", len(h.m.Connections()))
 	}
-	// A file is a one-off: the sidebar switches to Tables, where it is listed, so
-	// the user is not left looking at an empty Connections list.
-	if h.m.Rail().Current != rail.Tables {
-		t.Fatal("after adding a file the sidebar shows the Tables view")
+	// A file is a one-off: it gets a workbench of its own, which opens it.
+	if h.m.Current() != 2 || h.openTitle() != "cities.csv" {
+		t.Fatalf("workbench %d, open %q", h.m.Current(), h.openTitle())
 	}
 	h.wantSidebar("cities.csv")
-	h.clickTreeRow(2)
-	if h.openTitle() != "cities.csv" {
-		t.Fatalf("opened %q", h.openTitle())
-	}
+	h.wantNoSidebarText("people.csv")
 	h.wantText("lima")
 }
 
@@ -170,11 +182,11 @@ func TestTheFormIsModalAndAClickOutsideClosesIt(t *testing.T) {
 		t.Error("clicking the form's own text must not close it")
 	}
 	// Anywhere outside closes it, and the click goes no further (the rail stays put).
-	h.click(1, rail.GlyphY(rail.Tables))
+	h.click(1, h.m.Rail().GlyphY(0))
 	if h.m.FormOpen() {
 		t.Error("a click outside closes the form")
 	}
-	if h.m.Rail().Current != rail.Connections {
+	if h.m.Current() != rail.Home {
 		t.Error("that click only closed the form: it did not also switch the rail")
 	}
 	for _, spot := range [][2]int{{100, 30}, {60, 1}} {
@@ -210,7 +222,7 @@ func TestEditingASavedConnectionReplacesItAndClosesItsTabs(t *testing.T) {
 		t.Fatalf("a tab for a.csv: %d", len(h.m.Bench().Tabs()))
 	}
 	h.toConnections()
-	h.clickListRow(0)
+	h.editListRow(0)
 	h.wantText("Edit connection")
 	if h.m.Form().Path() != a {
 		t.Fatalf("prefilled with %q", h.m.Form().Path())
@@ -223,71 +235,66 @@ func TestEditingASavedConnectionReplacesItAndClosesItsTabs(t *testing.T) {
 	if h.m.FormOpen() {
 		t.Fatalf("saved: %q", h.m.Form().Err())
 	}
-	// The form builds a file, which is a one-off: it replaces the saved connection
-	// and moves to the Tables view, where files live.
+	// The form builds a file, which is a one-off: it replaces the saved connection,
+	// in a fresh workbench that shows the new file and none of the old one's tabs.
 	if len(h.m.Connections()) != 1 || h.m.Connections()[0].Name() != "b.csv" {
 		t.Fatalf("replaced, not added: %v", h.m.Connections())
 	}
-	if len(h.m.Bench().Tabs()) != 0 {
-		t.Error("a.csv's tab is closed: it no longer exists")
+	if got := strings.Join(h.m.Workbenches(), " "); got != "b.csv" {
+		t.Fatalf("workbenches %q", got)
+	}
+	if len(h.m.Bench().Tabs()) != 1 || h.openTitle() != "b.csv" {
+		t.Errorf("a.csv's tab is gone and b.csv shows: %q", h.openTitle())
 	}
 }
 
-func TestRemovingASavedConnectionFixesEverythingThatPointedAtIt(t *testing.T) {
+func TestRemovingASavedConnectionClosesItsWorkbenchOnly(t *testing.T) {
 	a := newFile(t, "a.csv", "id\n1\n2\n")
 	b := newFile(t, "b.csv", "id\n7\n8\n")
-	h := multi(t, 140, 40, newSaved(a), newSaved(b)) // saved 0 and 1, neither opens by itself
+	h := multi(t, 140, 40, newSaved(a), newSaved(b)) // neither opens a table by itself
 	h.clickTreeRow(1)                                // a.csv
-	h.clickTreeRow(3)                                // b.csv (its connection is row 2)
-	if len(h.m.Bench().Tabs()) != 2 {
-		t.Fatalf("%d tabs", len(h.m.Bench().Tabs()))
-	}
+	h.toBench(1)
+	h.clickTreeRow(1) // b.csv
 	h.toConnections()
-	h.clickListRow(0) // remove a
+	h.editListRow(0) // remove a
 	h.formButton("Remove")
 	if h.m.FormOpen() || len(h.m.Connections()) != 1 {
 		t.Fatalf("removed: %d connections", len(h.m.Connections()))
 	}
-	tabs := h.m.Bench().Tabs()
-	if len(tabs) != 1 || tabs[0].Title() != "saved : b.csv" && tabs[0].Title() != "b.csv" {
-		t.Fatalf("only b's tab remains, got %d (%q)", len(tabs), tabs[0].Title())
+	if got := strings.Join(h.m.Workbenches(), " "); got != "b.csv" || h.m.Current() != rail.Home {
+		t.Fatalf("workbenches %q, current %d", got, h.m.Current())
 	}
-	// b is now connection 0, and its tab still knows which object it shows:
-	// clicking it in the sidebar activates that tab instead of opening a duplicate.
-	h.click(1, rail.GlyphY(rail.Tables))
-	h.wantNoSidebarText("a.csv")
-	h.clickTreeRow(1)
-	if len(h.m.Bench().Tabs()) != 1 {
-		t.Errorf("no duplicate tab after the indexes shifted: %d", len(h.m.Bench().Tabs()))
+	h.toBench(0)
+	if len(h.m.Bench().Tabs()) != 1 || h.openTitle() != "b.csv" {
+		t.Fatalf("b keeps its tab: %q", h.openTitle())
 	}
 	h.toConnections()
-	h.clickListRow(0)
+	h.editListRow(0)
 	h.formButton("Remove")
 	h.wantText("no saved connections yet")
-	h.click(1, rail.GlyphY(rail.Tables))
 	h.wantText("Nothing open")
+	if len(h.m.Workbenches()) != 0 {
+		t.Errorf("%v", h.m.Workbenches())
+	}
 }
 
-func TestAnAnswerForARemovedConnectionIsIgnored(t *testing.T) {
-	// A listing that is still on its way when its connection is removed must not
-	// land on the connection that took its place.
+func TestAnAnswerForAClosedWorkbenchIsIgnored(t *testing.T) {
+	// A listing that is still on its way when its workbench is closed must not land
+	// on another one.
 	h := multi(t, 120, 40, newSaved(newFile(t, "a.csv", "id\n1\n")), newSaved(newFile(t, "b.csv", "id\n2\n")))
-	staleUID := h.m.Tree().UID(0)
+	stale := h.m.Tree().UID(0)
 	h.toConnections()
-	h.clickListRow(0)
-	h.formButton("Remove") // b is now connection 0, with its own identity
-	if h.m.Tree().UID(0) == staleUID {
-		t.Fatalf("identities are not reused: stale %d, now %d, conns %d, form %v", staleUID, h.m.Tree().UID(0), len(h.m.Connections()), h.m.FormOpen())
+	h.editListRow(0)
+	h.formButton("Remove")
+	h.toBench(0)
+	if h.m.Tree().UID(0) == stale {
+		t.Fatal("identities are not reused")
 	}
 	rows := h.m.Tree().RowCount()
-	h.deliver(sidebarObjects(staleUID, 0, "ghost.csv"))
-	h.click(1, rail.GlyphY(rail.Tables))
+	h.deliver(sidebarObjects(stale, 0, "ghost.csv"))
 	h.wantNoSidebarText("ghost.csv")
 	if h.m.Tree().RowCount() != rows {
 		t.Error("the stale answer changed the list")
-	}
-	if l := h.m.listed[0]; l == nil || len(l.Objects) == 0 || l.Objects[0].Name == "ghost.csv" {
-		t.Error("the shell's own record of listings must not take the stale answer either")
 	}
 }
 
@@ -311,9 +318,8 @@ func sidebarObjects(uid, conn int, name string) tea.Msg {
 func TestTheAppOpensEmptyWithNoFiles(t *testing.T) {
 	h := multi(t, 120, 40)
 	h.wantText("Nothing open")
-	h.toConnections()
+	h.toConnections() // already home
 	h.wantText("no saved connections yet")
-	h.click(1, rail.GlyphY(rail.Tables))
 	h.key("q")
 	h.key("q") // the first only asks; the second quits
 	if !h.quit {

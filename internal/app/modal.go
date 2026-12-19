@@ -20,17 +20,22 @@ func (m Model) helpGroups() [][]key.Binding {
 		bench.Hint("click a name", "open it, or expand"),
 		bench.Hint(k.Short(keymap.SidebarFilter), "filter the tree"),
 		bench.Hint(k.Short(keymap.SidebarUp)+" "+k.Short(keymap.SidebarDown)+" "+k.Short(keymap.SidebarCollapse)+" "+k.Short(keymap.SidebarExpand)+" "+k.Short(keymap.SidebarOpen), "move in the tree"),
-		bench.Hint("Connections: +", "add; click or "+k.Short(keymap.ConnectionsEdit)+" to edit"),
+		bench.Hint("home: +", "add a connection"),
+		bench.Hint("home: click, "+k.Short(keymap.ConnectionsOpen), "open its workbench"),
+		bench.Hint("home: ✎, "+k.Short(keymap.ConnectionsChange), "edit it"),
 	})
 	groups = append(groups, []key.Binding{
 		bench.Hint(k.Short(keymap.FocusSidebar)+"  "+k.Short(keymap.FocusBench), "hop: sidebar, table, open viewer"),
 		bench.Hint(k.Short(keymap.NextTab)+"  "+k.Short(keymap.PrevTab), "next / previous tab"),
-		bench.Hint(k.Short(keymap.PrevView)+"  "+k.Short(keymap.NextView), "previous / next sidebar view"),
+		bench.Hint(k.Short(keymap.PrevWorkbench)+"  "+k.Short(keymap.NextWorkbench), "previous / next workbench"),
+		bench.Hint("alt+1 … 9  "+k.Short(keymap.Home), "jump to a workbench / home"),
+		bench.Hint(k.Short(keymap.CloseWorkbench)+", middle-click", "close a workbench"),
+		bench.Hint(k.Short(keymap.Databases), "another database"),
 		bench.Hint(k.Display(keymap.ToggleSidebar), "collapse sidebar"),
 		bench.Hint(k.Short(keymap.CloseTab)+"  "+k.Short(keymap.NewConnection), "close tab / new connection"),
 	})
 	return append(groups, []key.Binding{
-		bench.Hint("rail", "switch sidebar, collapse"),
+		bench.Hint("rail", "switch workbench, collapse"),
 		bench.Hint("drag divider", "resize ("+k.Short(keymap.GrowPane)+" "+k.Short(keymap.ShrinkPane)+" "+k.Short(keymap.ResetPane)+")"),
 		bench.Hint(k.Short(keymap.Quit)+" "+k.Short(keymap.Quit)+"  "+k.Short(keymap.Help), "quit (twice) / help"),
 		bench.Hint("tql -write-keys", "put the keys in the config to edit"),

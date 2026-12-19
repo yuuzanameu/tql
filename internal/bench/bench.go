@@ -39,6 +39,7 @@ type Model struct {
 	scroll     int // the first tab shown in the strip when the tabs do not all fit
 	rect       image.Rectangle
 	notice     string // shown in the footer over its usual text (see SetNotice)
+	hint       string // what the empty bench says ("" : pick a table)
 	focused    bool
 	hoverClose int // the tab whose close button the pointer is over, or -1
 	hoverTab   int // the tab the pointer is over, or -1
@@ -52,6 +53,9 @@ func New(tab *Tab) Model {
 	}
 	return m
 }
+
+// SetHint changes what the bench says while nothing is open.
+func (m *Model) SetHint(s string) { m.hint = s }
 
 // Init starts loading every open tab's data.
 func (m Model) Init() tea.Cmd {
@@ -402,7 +406,11 @@ func (m Model) content(w, h int) []string {
 	}
 	switch {
 	case m.Tab() == nil:
-		centre("Nothing open. Pick a table in the sidebar.", dim)
+		hint := m.hint
+		if hint == "" {
+			hint = "Nothing open. Pick a table in the sidebar."
+		}
+		centre(hint, dim)
 	case m.Tab().query != nil:
 		lines = m.Tab().contentLines(w, h) // the editor is there before anything has loaded
 	case !m.Tab().Ready():

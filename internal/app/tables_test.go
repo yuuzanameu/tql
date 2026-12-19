@@ -15,7 +15,6 @@ import (
 	"tql/internal/source/fake"
 
 	"tql/internal/connection"
-	"tql/internal/rail"
 	"tql/internal/sidebar"
 	"tql/internal/source"
 )
@@ -44,13 +43,16 @@ func multi(t *testing.T, w, h int, conns ...connection.Connection) *harness {
 	return hs
 }
 
-// expandServers opens every saved connection, which is what connects it: servers
-// stay idle until then.
+// expandServers opens a workbench for every saved connection, as picking each at
+// home would, and leaves the first workbench on screen.
 func (h *harness) expandServers() {
 	for i, c := range h.m.conns {
 		if !connection.OneOff(c) {
-			h.run(h.m.tree.Expand(i))
+			h.run(h.m.openWorkbench(i, -1))
 		}
+	}
+	if len(h.m.benches) > 0 {
+		h.run(h.m.switchTo(0))
 	}
 }
 
@@ -124,81 +126,47 @@ func (h *harness) openTitle() string {
 	return h.m.Bench().Tab().Title()
 }
 
-func TestSeveralFilesAreSingleEntriesWithTheirRowCounts(t *testing.T) {
+func TestEachFileHasAWorkbenchOfItsOwn(t *testing.T) {
 	h := multi(t, 120, 40, files(t)...)
-	for _, want := range []string{" Tables", "/ filter", "people.csv", "books.json"} {
-		h.wantSidebar(want)
+	if got := strings.Join(h.m.Workbenches(), " "); got != "people.csv books.json" || h.m.Current() != 0 {
+		t.Fatalf("workbenches %q, current %d", got, h.m.Current())
 	}
-	// A file is one line (its name and its row count), not a tree: no chevron, and
-	// no second line repeating the name.
+	// A file is one line (its name and its row count), not a tree: no chevron.
 	h.wantNoSidebarText("▾")
 	h.wantNoSidebarText("▸")
-	if n := strings.Count(h.sidebarText(), "people.csv"); n != 1 {
-		t.Errorf("people.csv appears %d times in the sidebar, want once", n)
-	}
-	if h.m.Tree().RowCount() != 2 {
-		t.Errorf("two files are two rows, got %d", h.m.Tree().RowCount())
-	}
-	people, books := h.sidebarLine(3), h.sidebarLine(4)
-	if !strings.Contains(people, "people.csv") || !strings.HasSuffix(people, " 3") {
-		t.Errorf("people.csv row: %q", people)
-	}
-	if !strings.Contains(books, "books.json") || !strings.HasSuffix(books, " 2") {
-		t.Errorf("books.json row: %q", books)
+	h.wantNoSidebarText("books.json")
+	if h.m.Tree().RowCount() != 1 || !strings.HasSuffix(h.sidebarLine(3), " 3") {
+		t.Errorf("people.csv row: %q", h.sidebarLine(3))
 	}
 	// `tql a b` shows the first file at once, and marks it.
-	if h.openTitle() != "people.csv" {
+	if h.openTitle() != "people.csv" || !strings.HasPrefix(h.sidebarLine(3), "▎") {
 		t.Fatalf("the first file opens by itself, got %q", h.openTitle())
 	}
 	h.wantText("ann")
-	if !strings.HasPrefix(people, "▎") || strings.HasPrefix(books, "▎") {
-		t.Errorf("only the open file is marked:\n%q\n%q", people, books)
-	}
-}
-
-func TestSavedConnectionsComeFirstThenTheFiles(t *testing.T) {
-	a := connection.File(writeTemp(t, "a.csv", threePeopleCSV), "")
-	b := connection.File(writeTemp(t, "b.json", twoBooksJSON), "")
-	srv := server(t, "typesense prod", "books", "authors")
-	// Given in an awkward order: file, server, file.
-	h := multi(t, 120, 40, a, srv, b)
-
-	var got []string
-	for y := 3; y < 9; y++ {
-		got = append(got, h.sidebarLine(y))
-	}
-	order := []string{"▾ typesense prod", "books", "authors", "a.csv", "b.json"}
-	for i, want := range order {
-		if !strings.Contains(got[i], want) {
-			t.Fatalf("row %d = %q, want it to contain %q (saved connections first, then files in the order given):\n%s",
-				i, got[i], want, strings.Join(got, "\n"))
-		}
-	}
-	// Moving them did not scramble which is which: clicking b.json opens b.json.
-	h.click(10, 30)
-	h.clickTreeRow(4)
-	if h.openTitle() != "b.json" {
-		t.Fatalf("clicked the 5th row, opened %q", h.openTitle())
+	// The second was opened too, in the background, and is there when asked for.
+	h.toBench(1)
+	if h.openTitle() != "books.json" {
+		t.Fatalf("got %q", h.openTitle())
 	}
 	h.wantText("Dune")
-	// And a server's object opens with its own tab label.
-	h.click(10, 30)
-	h.clickTreeRow(1)
-	if h.openTitle() != "books" {
-		t.Errorf("opened %q", h.openTitle())
-	}
+	h.wantNoText("ann")
 }
 
-func TestAutoOpenIgnoresSavedConnections(t *testing.T) {
+func TestFilesAreWorkbenchesAndSavedConnectionsStayAtHome(t *testing.T) {
+	a := connection.File(writeTemp(t, "a.csv", threePeopleCSV), "")
 	srv := server(t, "typesense prod", "books")
-	f := connection.File(writeTemp(t, "a.csv", threePeopleCSV), "")
-
-	// A saved connection never opens by itself, even when it is listed first...
-	h := multi(t, 120, 40, srv, f)
-	if h.openTitle() != "a.csv" {
-		t.Errorf("the file given on the command line opens, got %q", h.openTitle())
+	h := &harness{t: t, m: New(Options{Connections: []connection.Connection{srv, a}, OpenFirst: true})}
+	h.deliver(tea.WindowSizeMsg{Width: 120, Height: 40})
+	h.run(h.m.Init())
+	if got := strings.Join(h.m.Workbenches(), " "); got != "a.csv" || h.openTitle() != "a.csv" {
+		t.Fatalf("workbenches %q, open %q", got, h.openTitle())
 	}
-	// ...and with no file there is nothing to open until the user chooses.
+	h.toConnections()
+	h.wantSidebar("typesense prod")
+	h.wantNoSidebarText("a.csv")
+}
+
+func TestAServerAloneOpensNothing(t *testing.T) {
 	only := multi(t, 120, 40, server(t, "typesense prod", "books"))
 	if only.m.Bench().Tab() != nil {
 		t.Errorf("a server alone must not open anything, got %q", only.openTitle())
@@ -207,20 +175,14 @@ func TestAutoOpenIgnoresSavedConnections(t *testing.T) {
 	only.wantSidebar("▾ typesense prod")
 }
 
-func TestClickingAFileOpensItInTheBench(t *testing.T) {
-	h := multi(t, 120, 40, files(t)...)
+func TestClickingAnObjectOpensItInTheBench(t *testing.T) {
+	h := multi(t, 120, 40, server(t, "typesense prod", "books", "authors"))
 	h.click(10, 30) // focus the sidebar
-	if h.m.Focus() != FocusSidebar {
-		t.Fatal("the sidebar should be focused")
-	}
-	h.clickTreeRow(1) // books.json
-	if h.openTitle() != "books.json" {
+	h.clickTreeRow(2)
+	if h.openTitle() != "authors" {
 		t.Fatalf("opened %q", h.openTitle())
 	}
-	h.wantText("Dune")
-	h.wantText("Emma")
-	h.wantNoText("ann") // the old table is gone
-	h.wantText("2 rows")
+	h.wantText("ann")
 	if h.m.Focus() != FocusSidebar {
 		t.Error("a click leaves the keyboard where the pointer is: in the sidebar")
 	}
@@ -228,27 +190,18 @@ func TestClickingAFileOpensItInTheBench(t *testing.T) {
 	if h.m.Focus() != FocusBench {
 		t.Error("moving the pointer over the opened table gives it the keyboard")
 	}
-	if !strings.HasPrefix(h.sidebarLine(4), "▎") || strings.HasPrefix(h.sidebarLine(3), "▎") {
-		t.Error("the accent bar should move to books.json")
-	}
 	h.key("down")
 	if h.tab().Table().SelectedRowIndex() != 1 {
 		t.Error("the opened table takes keys")
 	}
-	h.wantText("title")
-	h.wantText("pages")
 }
 
-func TestSortPaginationAndScrollSurviveSwitchingTabs(t *testing.T) {
-	conns := append(files(t), connection.Generated(1000, 0, 0))
+func TestSortPaginationAndScrollSurviveSwitchingWorkbenches(t *testing.T) {
+	conns := []connection.Connection{connection.Generated(1000, 0, 0), files(t)[0]}
 	h := multi(t, 140, 40, conns...)
-	h.clickTreeRow(2) // generated rows
-
 	if h.openTitle() != "generated rows" {
 		t.Fatalf("opened %q", h.openTitle())
 	}
-	h.wantText("rows 1–100 of 1,000")
-
 	h.clickBar(" › ")
 	h.wantText("rows 101–200 of 1,000")
 	h.clickArrow("id", 0)
@@ -260,18 +213,13 @@ func TestSortPaginationAndScrollSurviveSwitchingTabs(t *testing.T) {
 	if h.firstID() != "997" {
 		t.Errorf("after scrolling: first id %s", h.firstID())
 	}
-	// A local file opened next sorts too, from its own header.
-	h.clickTreeRow(0)
-	if h.openTitle() != "people.csv" {
-		t.Fatalf("opened %q", h.openTitle())
-	}
+	h.toBench(1)
 	h.clickArrow("name", 0)
 	if got := h.order("ann", "bob", "cy"); got != "cy bob ann" {
 		t.Errorf("name desc: %s", got)
 	}
-	// Going back to the paginated one switches to its tab, exactly as it was left:
-	// still sorted, still scrolled.
-	h.clickTreeRow(2)
+	// Going back finds the first one exactly as it was left: sorted and scrolled.
+	h.toBench(0)
 	h.wantText("rows 1–100 of 1,000")
 	if h.firstID() != "997" {
 		t.Errorf("switching back restores sort and scroll: first id %s", h.firstID())
@@ -312,29 +260,23 @@ func TestClickingTheOpenFileOnlyFocusesTheBench(t *testing.T) {
 }
 
 func TestExpandingAndCollapsingAServerConnection(t *testing.T) {
-	srv := server(t, "typesense prod", "books", "authors")
-	f := connection.File(writeTemp(t, "a.csv", threePeopleCSV), "")
-	h := multi(t, 120, 40, srv, f)
+	h := multi(t, 120, 40, server(t, "typesense prod", "books", "authors"))
 	h.wantSidebar("▾ typesense prod")
-	h.wantSidebar("books")
-
+	h.clickTreeRow(1)
+	h.click(10, 30)
 	h.clickTreeRow(0)
 	h.wantSidebar("▸ typesense prod")
 	h.wantNoSidebarText("authors")
-	if h.openTitle() != "a.csv" {
+	if h.openTitle() != "books" {
 		t.Error("collapsing a connection must not close what is open")
 	}
-	if h.m.Focus() != FocusSidebar {
-		t.Error("the click focuses the sidebar")
-	}
-	h.wantSidebar("a.csv") // the files stay listed
 	h.clickTreeRow(0)
 	h.wantSidebar("▾ typesense prod")
 	h.wantSidebar("authors")
 }
 
 func TestTheFilterBox(t *testing.T) {
-	h := multi(t, 120, 40, files(t)...)
+	h := multi(t, 120, 40, server(t, "srv", "books", "people"))
 	sb := h.m.Shell().Rects().Sidebar
 	h.click(sb.Min.X+5, sb.Min.Y+1) // the filter box
 	if !h.m.Tree().Editing() || h.m.Focus() != FocusSidebar {
@@ -344,8 +286,8 @@ func TestTheFilterBox(t *testing.T) {
 	h.key("o")
 	h.key("o")
 	h.wantSidebar("boo")
-	h.wantSidebar("books.json")
-	h.wantNoSidebarText("people.csv")
+	h.wantSidebar("books")
+	h.wantNoSidebarText("people")
 
 	// While typing, q and ? are letters, not commands.
 	h.key("q")
@@ -366,7 +308,7 @@ func TestTheFilterBox(t *testing.T) {
 }
 
 func TestCtrlBackspaceInTheFilterBox(t *testing.T) {
-	h := multi(t, 120, 40, files(t)...)
+	h := multi(t, 120, 40, server(t, "srv", "books", "people"))
 	sb := h.m.Shell().Rects().Sidebar
 	h.click(sb.Min.X+5, sb.Min.Y+1)
 	for _, r := range "books" {
@@ -385,7 +327,7 @@ func TestCtrlBackspaceInTheFilterBox(t *testing.T) {
 	if h.m.Tree().Filter() != "" {
 		t.Errorf("ctrl+h (legacy ctrl+backspace) removes the word: %q", h.m.Tree().Filter())
 	}
-	h.wantSidebar("people.csv") // everything is listed again
+	h.wantSidebar("people") // everything is listed again
 	// Plain backspace still removes one letter.
 	h.key("b")
 	h.key("o")
@@ -396,7 +338,7 @@ func TestCtrlBackspaceInTheFilterBox(t *testing.T) {
 }
 
 func TestTheFilterBoxHandsKeysBack(t *testing.T) {
-	h := multi(t, 120, 40, files(t)...)
+	h := multi(t, 120, 40, server(t, "srv", "books", "people"))
 	sb := h.m.Shell().Rects().Sidebar
 	h.click(sb.Min.X+5, sb.Min.Y+1)
 	h.key("b")
@@ -404,11 +346,11 @@ func TestTheFilterBoxHandsKeysBack(t *testing.T) {
 	if h.m.Tree().Editing() {
 		t.Fatal("enter ends editing")
 	}
-	h.wantSidebar("books.json")
-	h.wantNoSidebarText("people.csv")
+	h.wantSidebar("books")
+	h.wantNoSidebarText("people")
 	// Not editing any more: esc clears the filter, and q quits.
 	h.key("esc")
-	h.wantSidebar("people.csv")
+	h.wantSidebar("people")
 	h.key("q")
 	h.key("q") // the first only asks; the second quits
 	if !h.quit {
@@ -417,14 +359,14 @@ func TestTheFilterBoxHandsKeysBack(t *testing.T) {
 }
 
 func TestOpeningFromTheKeyboard(t *testing.T) {
-	h := multi(t, 120, 40, files(t)...)
+	h := multi(t, 120, 40, server(t, "srv", "books", "people"))
 	h.click(10, 30) // focus the sidebar without activating anything
 	h.key("j")
 	if h.m.Tree().Cursor() != 1 {
 		t.Fatalf("cursor %d", h.m.Tree().Cursor())
 	}
 	h.key("enter")
-	if h.openTitle() != "books.json" {
+	if h.openTitle() != "books" {
 		t.Fatalf("opened %q", h.openTitle())
 	}
 	if h.m.Focus() != FocusBench {
@@ -448,30 +390,27 @@ func TestAFileThatCannotBeReadShowsInTheSidebar(t *testing.T) {
 	bad := writeTemp(t, "bad.json", `{"not":"an array"}`)
 	good := writeTemp(t, "good.csv", threePeopleCSV)
 	h := multi(t, 120, 40, connection.File(bad, ""), connection.File(good, ""))
-	// The app started fine; the failure is a row in the list.
+	// The app started fine; the failure is a row in its workbench.
 	h.wantSidebar("bad.json")
 	h.wantSidebar("expected a JSON")
 	if !strings.HasSuffix(h.sidebarLine(3), "!") {
 		t.Errorf("the file's own row carries the marker: %q", h.sidebarLine(3))
 	}
-	// The first file that works is the one shown.
+	h.toBench(1)
 	if h.openTitle() != "good.csv" {
 		t.Fatalf("opened %q", h.openTitle())
 	}
 	h.wantText("ann")
+	h.toBench(0)
 
-	// Fix the file and click it: it retries, and then shows its count.
+	// Fix the file and click it: it retries, and then opens.
 	if err := os.WriteFile(bad, []byte(twoBooksJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	h.clickTreeRow(0)
 	h.wantNoSidebarText("expected a JSON")
-	if !strings.HasSuffix(h.sidebarLine(3), " 2") {
-		t.Fatalf("after the retry bad.json lists its 2 rows: %q", h.sidebarLine(3))
-	}
-	h.clickTreeRow(0) // and now clicking it opens it
-	if h.openTitle() != "bad.json" {
-		t.Errorf("opened %q", h.openTitle())
+	if !strings.HasSuffix(h.sidebarLine(3), " 2") || h.openTitle() != "bad.json" {
+		t.Fatalf("after the retry: %q, open %q", h.sidebarLine(3), h.openTitle())
 	}
 	h.wantText("Dune")
 }
@@ -491,61 +430,22 @@ func TestClickingTheErrorLineRetriesToo(t *testing.T) {
 }
 
 func TestAnObjectThatCannotBeOpenedMarksItsConnection(t *testing.T) {
-	good := connection.File(writeTemp(t, "good.csv", threePeopleCSV), "")
-	flaky := failing{connection.FromSource("flaky", "typesense", 5, nil)}
-	h := multi(t, 120, 40, good, flaky)
-	// The saved connection is listed first: row 0 is flaky, row 1 its object.
-	h.clickTreeRow(1)
+	h := multi(t, 120, 40, failing{connection.FromSource("flaky", "typesense", 5, nil)})
+	h.clickTreeRow(1) // its object
 	h.wantSidebar("! server said no")
-	if h.openTitle() != "good.csv" {
+	if h.m.Bench().Tab() != nil {
 		t.Errorf("a failed open must leave the bench alone, got %q", h.openTitle())
 	}
 }
 
-func TestAutoOpenFollowsTheOrderOfTheArguments(t *testing.T) {
-	// Which file opens must not depend on which one happened to load first. The
-	// listings are delivered by hand, second connection first.
+func TestAutoOpenHappensOnce(t *testing.T) {
 	a := connection.File(writeTemp(t, "a.csv", threePeopleCSV), "")
-	b := connection.File(writeTemp(t, "b.json", twoBooksJSON), "")
-	h := &harness{t: t, m: New(Options{Connections: []connection.Connection{a, b}, OpenFirst: true})}
-	h.deliver(tea.WindowSizeMsg{Width: 120, Height: 40})
-
-	h.deliver(sidebar.ObjectsMsg{Conn: 1, Objects: []connection.Object{{Name: "b.json", Count: 2}}})
+	h := multi(t, 120, 40, a)
+	x, _ := h.find("×")
+	h.click(x, h.geo().TabBarY)
+	h.deliver(sidebar.ObjectsMsg{UID: h.m.Tree().UID(0), Objects: []connection.Object{{Name: "a.csv", Count: 3}}})
 	if h.m.Bench().Tab() != nil {
-		t.Fatal("the second file arrived first, but the first is still loading: wait")
-	}
-	h.deliver(sidebar.ObjectsMsg{Conn: 0, Objects: []connection.Object{{Name: "a.csv", Count: 3}}})
-	if h.openTitle() != "a.csv" {
-		t.Fatalf("the first argument opens, got %q", h.openTitle())
-	}
-	h.deliver(sidebar.ObjectsMsg{Conn: 1, Objects: []connection.Object{{Name: "b.json", Count: 2}}})
-	if h.openTitle() != "a.csv" {
-		t.Errorf("auto-open happens once: %q", h.openTitle())
-	}
-}
-
-func TestAutoOpenSkipsAFailedFirstFile(t *testing.T) {
-	a := connection.File(writeTemp(t, "a.csv", threePeopleCSV), "")
-	b := connection.File(writeTemp(t, "b.json", twoBooksJSON), "")
-	h := &harness{t: t, m: New(Options{Connections: []connection.Connection{a, b}, OpenFirst: true})}
-	h.deliver(tea.WindowSizeMsg{Width: 120, Height: 40})
-	h.deliver(sidebar.ObjectsMsg{Conn: 1, Objects: []connection.Object{{Name: "b.json", Count: 2}}})
-	h.deliver(sidebar.ObjectsMsg{Conn: 0, Err: errors.New("broken")})
-	if h.openTitle() != "b.json" {
-		t.Fatalf("the first file that works opens, got %q", h.openTitle())
-	}
-}
-
-func TestTheUserChoosingBeatsAutoOpen(t *testing.T) {
-	a := connection.File(writeTemp(t, "a.csv", threePeopleCSV), "")
-	b := connection.File(writeTemp(t, "b.json", twoBooksJSON), "")
-	h := &harness{t: t, m: New(Options{Connections: []connection.Connection{a, b}, OpenFirst: true})}
-	h.deliver(tea.WindowSizeMsg{Width: 120, Height: 40})
-	h.deliver(sidebar.ObjectsMsg{Conn: 1, Objects: []connection.Object{{Name: "b.json", Count: 2}}})
-	h.deliver(sidebar.OpenMsg{Conn: 1, Object: connection.Object{Name: "b.json", Count: 2}}) // the user clicked
-	h.deliver(sidebar.ObjectsMsg{Conn: 0, Objects: []connection.Object{{Name: "a.csv", Count: 3}}})
-	if h.openTitle() == "a.csv" {
-		t.Error("auto-open must not override what the user opened")
+		t.Error("a second listing must not reopen what was closed")
 	}
 }
 
@@ -560,21 +460,16 @@ func TestWithoutOpenFirstNothingOpensByItself(t *testing.T) {
 	h.wantSidebar("people.csv")
 }
 
-func TestTheWheelOverTheSidebarScrollsTheListNotTheTable(t *testing.T) {
+func TestTheWheelOverTheSidebarScrollsTheList(t *testing.T) {
 	names := make([]connection.Object, 60)
 	for i := range names {
 		names[i] = connection.Object{Name: fmt.Sprintf("collection_%02d", i), Count: i}
 	}
-	big := &listing{name: "big", objs: names}
-	h := multi(t, 120, 30, big, connection.Generated(1000, 0, 0)) // the generated file opens by itself
-	before := h.firstID()
+	h := multi(t, 120, 30, &listing{name: "big", objs: names})
 	sb := h.m.Shell().Rects().Sidebar
 	h.deliver(tea.MouseWheelMsg{X: sb.Min.X + 5, Y: 10, Button: tea.MouseWheelDown})
 	if h.m.Tree().Offset() != 3 {
 		t.Errorf("the list should scroll: offset %d", h.m.Tree().Offset())
-	}
-	if h.firstID() != before {
-		t.Error("the table must not scroll")
 	}
 	h.deliver(tea.MouseWheelMsg{X: h.geo().TableX + 20, Y: 10, Button: tea.MouseWheelDown})
 	if h.m.Tree().Offset() != 3 {
@@ -601,38 +496,30 @@ func (l *listing) Open(context.Context, connection.Object) (source.Source, error
 	return nil, errors.New("not openable")
 }
 
-func TestTheListKeepsItsStateWhenTheRailSwitchesViews(t *testing.T) {
-	srv := server(t, "typesense prod", "books", "authors")
-	f := connection.File(writeTemp(t, "a.csv", threePeopleCSV), "")
-	h := multi(t, 120, 40, srv, f)
-	h.clickTreeRow(0) // collapse the server
+func TestAWorkbenchKeepsItsStateWhileAwayFromIt(t *testing.T) {
+	h := multi(t, 120, 40, server(t, "typesense prod", "books", "authors"))
 	sb := h.m.Shell().Rects().Sidebar
 	h.click(sb.Min.X+5, sb.Min.Y+1)
 	h.key("a")
 	h.key("enter")
-
-	h.click(1, rail.GlyphY(rail.Connections))
-	h.wantText("Connections")
-	h.wantText("typesense prod") // the Connections list shows the saved connections
-	h.wantNoSidebarText("a.csv") // not the files: those live in the Tables view
+	h.toConnections()
+	h.wantSidebar("typesense prod")
 	h.wantNoText("/ filter")
-	h.click(1, rail.GlyphY(rail.Tables))
-	h.wantSidebar("a.csv")
+	h.toBench(0)
 	if h.m.Tree().Filter() != "a" {
 		t.Errorf("the filter was lost: %q", h.m.Tree().Filter())
 	}
-	h.key("esc")
-	h.wantSidebar("▸ typesense prod") // still collapsed
 }
 
-func TestTheConnectionsPlaceholderTakesNoKeys(t *testing.T) {
+func TestHomesKeysDoNotReachTheWorkbench(t *testing.T) {
 	h := multi(t, 120, 40, files(t)...)
-	h.click(1, rail.GlyphY(rail.Connections))
+	h.toConnections()
 	h.click(10, 30)
 	h.key("j")
 	h.key("enter")
-	if h.openTitle() != "people.csv" {
-		t.Error("keys must not reach the hidden list")
+	h.toBench(0)
+	if h.openTitle() != "people.csv" || h.m.Tree().Cursor() != 0 {
+		t.Error("keys at home must not reach a workbench")
 	}
 	h.key("q")
 	h.key("q") // the first only asks; the second quits
@@ -680,29 +567,35 @@ func TestNoServerIsContactedUntilTheUserOpensIt(t *testing.T) {
 	h := &harness{t: t, m: New(Options{Connections: []connection.Connection{srv, f}, PageSize: 100, OpenFirst: true})}
 	h.deliver(tea.WindowSizeMsg{Width: 120, Height: 40})
 	h.run(h.m.Init())
+	h.toConnections()
 	if calls != 0 {
 		t.Fatalf("launching connected to the server (%d)", calls)
 	}
-	h.wantSidebar("prod")
-	h.wantSidebar("a.csv") // the file still opens by itself
-	h.clickTreeRow(0)      // expanding the server is what connects
-	if calls != 1 {
-		t.Errorf("one connection after opening it, got %d", calls)
+	l := h.m.List()
+	h.click(10, l.RowY(0)) // opening its workbench is what connects
+	if calls != 1 || h.m.Current() != 1 {
+		t.Errorf("one connection after opening it, got %d (workbench %d)", calls, h.m.Current())
 	}
 	h.wantSidebar("books")
+	// Picking it again goes to the same workbench without reconnecting.
+	h.toConnections()
+	h.click(10, h.m.List().RowY(0))
+	if calls != 1 || len(h.m.Workbenches()) != 2 {
+		t.Errorf("%d listings, %v", calls, h.m.Workbenches())
+	}
 }
 
-func TestSameNamedCollectionsFromTwoServersAreToldApartAndHoverShowsTheOrigin(t *testing.T) {
+func TestSameNamedCollectionsOfTwoServersStayInTheirOwnWorkbench(t *testing.T) {
 	h := multi(t, 140, 30, server(t, "prod", "books"), server(t, "staging", "books"))
-	h.clickTreeRow(1) // prod: books
-	h.clickTreeRow(3) // staging: books
-	if n := len(h.m.Bench().Tabs()); n != 2 {
-		t.Fatalf("%d tabs", n)
+	h.clickTreeRow(1)
+	h.toBench(1)
+	h.clickTreeRow(1)
+	if len(h.m.Bench().Tabs()) != 1 {
+		t.Fatalf("%d tabs", len(h.m.Bench().Tabs()))
 	}
-	h.wantText("books · prod")
-	h.wantText("books · staging")
+	h.wantNoText("books ·")
 	h.deliver(tea.MouseMotionMsg{X: h.m.Bench().Geometry().TableX + 4, Y: h.m.Bench().Geometry().TabBarY})
-	h.wantText("prod : books")
+	h.wantText("staging : books")
 }
 
 func TestDraggingWithTheMouseSelectsLikeV(t *testing.T) {

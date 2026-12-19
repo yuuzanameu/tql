@@ -34,6 +34,9 @@ type PostgresSettings struct {
 type pgConn struct {
 	s PostgresSettings
 
+	// root is set on a sibling: the connection it was made from, whose name it
+	// carries with its own database after it.
+	root   *pgConn
 	mu     sync.Mutex
 	client *postgres.Client
 	tunnel *sshtunnel.Tunnel
@@ -62,6 +65,9 @@ func Postgres(s PostgresSettings) Connection { return &pgConn{s: s, tunnel: s.SS
 func (c *pgConn) PostgresSettings() PostgresSettings { return c.s }
 
 func (c *pgConn) Name() string {
+	if c.root != nil {
+		return c.root.Name() + "/" + c.s.Database
+	}
 	if n := strings.TrimSpace(c.s.Name); n != "" {
 		return n
 	}
@@ -152,3 +158,35 @@ func (c *pgConn) RunQuery(ctx context.Context, text string) (source.QueryResult,
 
 // QueryLanguage is PostgreSQL's own dialect.
 func (c *pgConn) QueryLanguage() string { return "postgresql" }
+
+var _ Databases = (*pgConn)(nil)
+
+// Database is the database this connection is for.
+func (c *pgConn) Database() string { return c.s.Database }
+
+// Databases lists the server's databases that can be connected to.
+func (c *pgConn) Databases(ctx context.Context) ([]string, error) {
+	cl, err := c.db()
+	if err != nil {
+		return nil, err
+	}
+	return cl.Databases(ctx)
+}
+
+// Sibling is a connection to another database of the same server. Asking for the
+// database of the connection the family started from gives its equal, by name.
+func (c *pgConn) Sibling(database string) Connection {
+	root := c
+	if c.root != nil {
+		root = c.root
+	}
+	s := root.s
+	s.Database = database
+	sib := &pgConn{s: s, tunnel: s.SSH.tunnel()}
+	if database != root.s.Database {
+		sib.root = root
+	} else if strings.TrimSpace(s.Name) == "" {
+		sib.s.Name = root.Name()
+	}
+	return sib
+}

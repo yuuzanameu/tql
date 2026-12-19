@@ -1,14 +1,16 @@
 package app
 
 import (
+	"context"
+	"path/filepath"
 	"strings"
 	"testing"
+	"tql/internal/source"
 
 	tea "charm.land/bubbletea/v2"
 
 	"tql/internal/connection"
 	"tql/internal/keymap"
-	"tql/internal/rail"
 	"tql/internal/source/fake"
 	"tql/internal/table"
 )
@@ -166,6 +168,7 @@ func TestShellKeysStayOutOfTheWayOfTyping(t *testing.T) {
 	}
 	h.key("esc")
 	// And inside the add-connection form.
+	tabs := len(h.m.Bench().Tabs())
 	h.toConnections()
 	h.clickPlus()
 	h.typeText("[]b")
@@ -173,7 +176,10 @@ func TestShellKeysStayOutOfTheWayOfTyping(t *testing.T) {
 		t.Errorf("form text %q", h.m.Form().Path())
 	}
 	h.press('w', tea.ModCtrl)
-	if !h.m.FormOpen() || len(h.m.Bench().Tabs()) == 0 {
+	open := h.m.FormOpen()
+	h.press(tea.KeyEscape, 0)
+	h.toBench(0)
+	if !open || len(h.m.Bench().Tabs()) != tabs {
 		t.Error("ctrl+w must not close a tab behind the form")
 	}
 }
@@ -186,16 +192,16 @@ func TestTheHelpBoxListsTheShellKeys(t *testing.T) {
 	}
 }
 
-func TestEnterEditsASavedConnectionFromTheKeyboard(t *testing.T) {
+func TestEEditsASavedConnectionFromTheKeyboard(t *testing.T) {
 	a := newFile(t, "a.csv", "id\n1\n")
 	b := newFile(t, "b.csv", "id\n2\n")
 	h := multi(t, 120, 40, newSaved(a), newSaved(b))
 	h.toConnections()
 	h.press(tea.KeyLeft, tea.ModAlt) // focus the sidebar
 	h.key("j")
-	h.press(tea.KeyEnter, 0)
+	h.key("e")
 	if !h.m.FormOpen() || h.m.Form().Path() != b {
-		t.Fatalf("enter opens the second connection's settings: open=%v path=%q", h.m.FormOpen(), h.m.Form().Path())
+		t.Fatalf("e opens the second connection's settings: open=%v path=%q", h.m.FormOpen(), h.m.Form().Path())
 	}
 	h.key("esc")
 }
@@ -342,7 +348,7 @@ func TestCtrlNOpensTheNewConnectionPopup(t *testing.T) {
 }
 
 func TestTheShellKeysCanBeReplaced(t *testing.T) {
-	km, err := keymap.Default().With(keymap.Overrides{"shell": {"toggle_sidebar": "ctrl+y", "close_tab": "ctrl+q"}})
+	km, err := keymap.Default().With(keymap.Overrides{"shell": {"toggle_sidebar": "ctrl+y", "close_tab": "ctrl+x"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -536,7 +542,7 @@ func TestAnEditFormIsNotAKeptDraft(t *testing.T) {
 	a := newFile(t, "a.csv", "id\n1\n")
 	h := multi(t, 120, 40, newSaved(a))
 	h.toConnections()
-	h.clickListRow(0)
+	h.editListRow(0)
 	if h.m.Form().Adding() {
 		t.Fatal("an edit form")
 	}
@@ -676,8 +682,20 @@ func TestTheFooterButtonAndTheHelpBoxMentionTheViewer(t *testing.T) {
 func TestTheViewerSurvivesTabSwitchingAndSidebarToggling(t *testing.T) {
 	a := newFile(t, "a.json", `[{"k":"alpha"}]`)
 	b := newFile(t, "b.json", `[{"k":"beta"}]`)
-	h := multi(t, 150, 30, connection.File(a, ""), connection.File(b, ""))
-	h.clickTreeRow(1) // b.json
+	open := func(path string) source.Source {
+		src, err := connection.File(path, "").Open(context.Background(), connection.Object{Name: filepath.Base(path)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return src
+	}
+	h := multi(t, 150, 30, &perObject{
+		listing: &listing{name: "srv", objs: []connection.Object{{Name: "a"}, {Name: "b"}}},
+		srcs:    map[string]source.Source{"a": open(a), "b": open(b)},
+	})
+	h.clickTreeRow(1) // a
+	h.clickTreeRow(2) // b
+	h.hoverBench()
 	h.press('o', tea.ModCtrl)
 	h.wantText(`"k": "beta"`)
 	h.key("]")
@@ -840,9 +858,9 @@ func TestReboundTableKeysWorkAndTheOldOnesStop(t *testing.T) {
 func TestReboundViewerAndTabKeys(t *testing.T) {
 	h := withKeys(t, keymap.Overrides{
 		"viewer": {"fold": "w", "unfold": "x", "search": "f", "yank": "c", "yank_value": "v"},
-		"shell":  {"next_tab": "alt+n alt+m", "toggle_viewer": "ctrl+g", "quit": "Q"},
+		"shell":  {"next_tab": "alt+n alt+m", "toggle_viewer": "ctrl+y", "quit": "Q"},
 	}, jsonRows(t)...)
-	h.press('g', tea.ModCtrl)
+	h.press('y', tea.ModCtrl)
 	if !h.m.Bench().ViewerFocused() {
 		t.Fatal("the new toggle opens the viewer")
 	}
@@ -888,7 +906,7 @@ func TestReboundViewerAndTabKeys(t *testing.T) {
 
 func TestReboundSidebarAndConnectionsKeys(t *testing.T) {
 	a := newFile(t, "a.csv", "id\n1\n")
-	h := withKeys(t, keymap.Overrides{"sidebar": {"down": "n", "open": "o"}, "connections": {"edit": "e"}}, newSaved(a))
+	h := withKeys(t, keymap.Overrides{"sidebar": {"down": "n", "open": "o"}, "connections": {"change": "x"}}, newSaved(a))
 	h.press(tea.KeyLeft, tea.ModAlt)
 	h.key("n") // the saved connection's row, then its object
 	h.key("o")
@@ -899,18 +917,20 @@ func TestReboundSidebarAndConnectionsKeys(t *testing.T) {
 	h.press(tea.KeyLeft, tea.ModAlt)
 	h.key("enter")
 	if h.m.FormOpen() {
-		t.Error("enter no longer edits")
+		t.Error("enter opens, it does not edit")
 	}
-	h.key("e")
+	h.toConnections()
+	h.press(tea.KeyLeft, tea.ModAlt)
+	h.key("x")
 	if !h.m.FormOpen() {
-		t.Error("e edits")
+		t.Error("x edits")
 	}
 }
 
 func TestTheHelpBoxShowsTheKeysInForce(t *testing.T) {
 	h := withKeys(t, keymap.Overrides{
 		"table": {"page_next": ".", "page_prev": ","},
-		"shell": {"help": "F1", "close_tab": "alt+q", "next_tab": "alt+n alt+m", "prev_tab": "alt+b alt+n"},
+		"shell": {"help": "F1", "close_tab": "alt+y", "next_tab": "alt+n alt+m", "prev_tab": "alt+b alt+n"},
 	}, connection.Generated(500, 0, 0))
 	h.key("?") // the old help key is gone
 	if h.m.HelpOpen() {
@@ -920,7 +940,7 @@ func TestTheHelpBoxShowsTheKeysInForce(t *testing.T) {
 	if !h.m.HelpOpen() {
 		t.Fatal("F1 does")
 	}
-	for _, want := range []string{".  ,", "alt+q", "alt+n alt+m", "alt+b alt+n"} {
+	for _, want := range []string{".  ,", "alt+y", "alt+n alt+m", "alt+b alt+n"} {
 		h.wantText(want)
 	}
 	h.wantNoText("] b")
@@ -960,37 +980,6 @@ func TestStartupFocusIsTheSidebarUnlessAFileOpensItself(t *testing.T) {
 	}
 	if h := multi(t, 120, 40, files(t)...); h.m.Focus() != FocusBench {
 		t.Error("`tql file` shows the file and the keyboard is on it")
-	}
-}
-
-func TestCtrlPageUpAndDownCycleTheSidebarViews(t *testing.T) {
-	h := multi(t, 120, 40, files(t)...)
-	if h.m.rail.Current != rail.Tables {
-		t.Fatal("starts on Tables")
-	}
-	h.press(tea.KeyPgUp, tea.ModCtrl)
-	if h.m.rail.Current != rail.Connections || h.m.Focus() != FocusSidebar {
-		t.Errorf("ctrl+pgup: %v focus %v", h.m.rail.Current, h.m.Focus())
-	}
-	h.press(tea.KeyPgUp, tea.ModCtrl)
-	if h.m.rail.Current != rail.Tables {
-		t.Error("it wraps")
-	}
-	h.press(tea.KeyPgDown, tea.ModCtrl)
-	if h.m.rail.Current != rail.Connections {
-		t.Error("ctrl+pgdown moves the other way")
-	}
-	// A collapsed sidebar is revealed, and the sidebar toggle is not one of the stops.
-	h.press('b', tea.ModCtrl)
-	h.press(tea.KeyPgDown, tea.ModCtrl)
-	if !h.m.Shell().Visible() || h.m.rail.Current != rail.Tables {
-		t.Error("revealed, on the next view")
-	}
-	// From the bench too.
-	h.m.setFocus(FocusBench)
-	h.press(tea.KeyPgDown, tea.ModCtrl)
-	if h.m.Focus() != FocusSidebar {
-		t.Error("it works from any pane")
 	}
 }
 
@@ -1094,4 +1083,14 @@ func TestRowEndAndRowStartMotions(t *testing.T) {
 	if _, cols, ok := h.tab().Table().Selection(); !ok || cols[0] != 0 || cols[1] < 4 {
 		t.Errorf("v then A: %v %v", cols, ok)
 	}
+}
+
+// perObject is a server whose objects are different tables.
+type perObject struct {
+	*listing
+	srcs map[string]source.Source
+}
+
+func (p perObject) Open(_ context.Context, o connection.Object) (source.Source, error) {
+	return p.srcs[o.Name], nil
 }

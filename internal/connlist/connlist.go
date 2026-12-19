@@ -19,13 +19,17 @@ import (
 type Item struct {
 	Index int // the connection's position in the shell's list, which EditMsg reports
 	Name  string
-	Kind  string // shown dim at the right: "file", "generated"
+	Kind  string // shown dim at the right: "postgres", "typesense"
+	Open  bool   // it has a workbench already: marked with a dot
 }
 
 // AddMsg is sent when the + button is clicked.
 type AddMsg struct{}
 
-// EditMsg is sent when a connection's row is clicked; Index is the Item's Index.
+// OpenMsg asks for a connection's workbench; Index is the Item's Index.
+type OpenMsg struct{ Index int }
+
+// EditMsg asks to edit a connection: the ✎ on its row, a right-click or the key.
 type EditMsg struct{ Index int }
 
 const (
@@ -158,7 +162,12 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			m.move(0)
 		case m.keys.Is(keymap.ConnectionsBottom, ev):
 			m.move(len(m.items) - 1)
-		case m.keys.Is(keymap.ConnectionsEdit, ev):
+		case m.keys.Is(keymap.ConnectionsOpen, ev):
+			if m.cursor < len(m.items) {
+				idx := m.items[m.cursor].Index
+				return m, func() tea.Msg { return OpenMsg{Index: idx} }
+			}
+		case m.keys.Is(keymap.ConnectionsChange, ev):
 			if m.cursor < len(m.items) {
 				idx := m.items[m.cursor].Index
 				return m, func() tea.Msg { return EditMsg{Index: idx} }
@@ -178,6 +187,12 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		m.point(ev.X, ev.Y)
 	case tea.MouseClickMsg:
+		if ev.Button == tea.MouseRight {
+			if i := m.rowAt(ev.X, ev.Y); i >= 0 {
+				idx := m.items[i].Index
+				return m, func() tea.Msg { return EditMsg{Index: idx} }
+			}
+		}
 		if ev.Button != tea.MouseLeft {
 			return m, nil
 		}
@@ -185,12 +200,22 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			return m, func() tea.Msg { return AddMsg{} }
 		}
 		if i := m.rowAt(ev.X, ev.Y); i >= 0 {
+			m.cursor = i
 			idx := m.items[i].Index
-			return m, func() tea.Msg { return EditMsg{Index: idx} }
+			if m.onPencil(ev.X) {
+				return m, func() tea.Msg { return EditMsg{Index: idx} }
+			}
+			return m, func() tea.Msg { return OpenMsg{Index: idx} }
 		}
 	}
 	return m, nil
 }
+
+// PencilX is the screen column of the ✎ that the highlighted row shows.
+func (m Model) PencilX() int { return m.rect.Max.X - 3 }
+
+// onPencil reports whether x is on the ✎ or a cell beside it.
+func (m Model) onPencil(x int) bool { return x >= m.PencilX()-1 && x <= m.PencilX()+1 }
 
 // View draws the list: exactly the rectangle's width and height.
 func (m Model) View() string {
@@ -243,19 +268,31 @@ func (m Model) row(i, w int) string {
 	}
 	it := m.items[i]
 	inner := w - 1
-	kind := it.Kind
-	if inner < 2+ansi.StringWidth(kind)+4 {
-		kind = ""
+	lit := i == m.hover || (m.focused && i == m.cursor)
+	// The right end says what kind it is; the highlighted row offers editing there.
+	tail := it.Kind
+	if lit {
+		tail = "✎"
+		// The kind stays beside the pencil when the name still fits.
+		if both := it.Kind + " ✎"; inner >= 3+ansi.StringWidth(it.Name)+ansi.StringWidth(both) {
+			tail = both
+		}
+	} else if inner < 2+ansi.StringWidth(tail)+4 {
+		tail = ""
 	}
-	avail := inner - 1 // leading space
-	if kind != "" {
-		avail -= ansi.StringWidth(kind) + 2
+	lead := " "
+	if it.Open {
+		lead = "•"
+	}
+	avail := inner - 1
+	if tail != "" {
+		avail -= ansi.StringWidth(tail) + 2
 	}
 	name := ansi.Truncate(it.Name, max(avail, 0), "…")
-	gap := max(inner-1-ansi.StringWidth(name)-ansi.StringWidth(kind)-boolInt(kind != ""), 0)
-	line := text.Background(bg).Render(" "+name) + lipgloss.NewStyle().Background(bg).Render(strings.Repeat(" ", gap))
-	if kind != "" {
-		line += dimSty.Background(bg).Render(kind) + lipgloss.NewStyle().Background(bg).Render(" ")
+	gap := max(inner-1-ansi.StringWidth(name)-ansi.StringWidth(tail)-boolInt(tail != ""), 0)
+	line := dimSty.Background(bg).Render(lead) + text.Background(bg).Render(name) + lipgloss.NewStyle().Background(bg).Render(strings.Repeat(" ", gap))
+	if tail != "" {
+		line += dimSty.Background(bg).Render(tail) + lipgloss.NewStyle().Background(bg).Render(" ")
 	}
 	return padTo(line, inner) + fill.Render(" ")
 }

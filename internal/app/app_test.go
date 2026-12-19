@@ -11,7 +11,6 @@ import (
 
 	"tql/internal/bench"
 	"tql/internal/connection"
-	"tql/internal/rail"
 	"tql/internal/source"
 	"tql/internal/source/fake"
 	"tql/internal/source/memory"
@@ -51,7 +50,7 @@ func (h *harness) benchLine(y int) string {
 // collapseSidebar clicks the active rail item, as a user would.
 func (h *harness) collapseSidebar() {
 	h.t.Helper()
-	h.click(1, rail.GlyphY(h.m.Rail().Current))
+	h.click(1, h.m.Rail().GlyphY(h.m.Rail().Current))
 	if h.m.Shell().Visible() {
 		h.t.Fatal("the sidebar should be collapsed")
 	}

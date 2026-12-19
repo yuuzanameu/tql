@@ -281,31 +281,6 @@ func TestOnlyTheActiveTabGetsKeysAndTheMouse(t *testing.T) {
 	}
 }
 
-func TestCloseAndDropConn(t *testing.T) {
-	m := New(nil)
-	m.SetRect(image.Rect(0, 0, 100, 10))
-	for _, k := range []Key{{0, "a"}, {1, "b"}, {1, "c"}, {2, "d"}} {
-		tab := NewTab(k.Object, fake.New(5), 100)
-		tab.SetKey(k)
-		m.AddTab(tab)
-	}
-	m.Activate(3) // d, connection 2
-	m.CloseConn(1)
-	if got := strings.Join(titles(m), " "); got != "a d" || m.Tab().Title() != "d" {
-		t.Errorf("CloseConn closes that connection's tabs only: %s (active %s)", got, m.Tab().Title())
-	}
-	m.DropConn(0) // connection 0 removed: a goes, d's connection becomes 1
-	if got := strings.Join(titles(m), " "); got != "d" {
-		t.Errorf("DropConn: %s", got)
-	}
-	if k, _ := m.Tab().Key(); k != (Key{1, "d"}) {
-		t.Errorf("later connections move up one: %+v", k)
-	}
-	if m.Find(Key{1, "d"}) != 0 {
-		t.Error("and Find follows")
-	}
-}
-
 func originTab(m Model, title, origin string, conn int) Model {
 	tab := NewTab(title, fake.New(5), 100)
 	tab.SetKey(Key{Conn: conn, Object: title})

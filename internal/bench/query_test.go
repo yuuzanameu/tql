@@ -78,10 +78,6 @@ func TestQueryTabsBelongToTheirConnectionAndAreNotMounted(t *testing.T) {
 	if m.Find(Key{Conn: 3, Object: ""}) >= 0 {
 		t.Error("and is never found as a table's tab")
 	}
-	m.DropConn(1)
-	if c, _ := tab.ConnIndex(); c != 2 {
-		t.Errorf("connections after a removed one move up: %d", c)
-	}
 }
 
 func TestTheEditorAndResultsDivideTheContentArea(t *testing.T) {

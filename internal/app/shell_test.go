@@ -69,7 +69,7 @@ func TestScreenIsExactlyTheTerminalSize(t *testing.T) {
 
 func TestEverythingIsOnScreen(t *testing.T) {
 	h := fakeHarness(t, 120, 40)
-	for _, want := range []string{"⛁", "⇄", "Tables", "test", "rows 1–100 of 1,000", "? help", "id int64"} {
+	for _, want := range []string{"⌂", "Tables", "test", "rows 1–100 of 1,000", "? help", "id int64"} {
 		h.wantText(want)
 	}
 	if h.m.Focus() != FocusBench {
@@ -82,9 +82,9 @@ func TestRailSwitchesViewsAndCollapses(t *testing.T) {
 	before := h.m.Shell().Rects().Bench
 
 	// Connections switches the sidebar's view; it does not collapse it.
-	h.click(1, rail.GlyphY(rail.Connections))
+	h.click(1, h.m.Rail().GlyphY(rail.Home))
 	h.wantText("Connections")
-	if !h.m.Shell().Visible() || h.m.Rail().Current != rail.Connections {
+	if !h.m.Shell().Visible() || h.m.Rail().Current != rail.Home {
 		t.Fatal("clicking the other item switches the view")
 	}
 	if h.m.Shell().Rects().Bench != before {
@@ -92,7 +92,8 @@ func TestRailSwitchesViewsAndCollapses(t *testing.T) {
 	}
 
 	// Clicking the active item collapses the sidebar: the bench takes its space.
-	h.click(1, rail.GlyphY(rail.Connections))
+	h.click(1, h.m.Rail().GlyphY(0))
+	h.click(1, h.m.Rail().GlyphY(0))
 	if h.m.Shell().Visible() {
 		t.Fatal("the active item collapses the sidebar")
 	}
@@ -102,7 +103,7 @@ func TestRailSwitchesViewsAndCollapses(t *testing.T) {
 	}
 	h.wantNoText("/ filter") // the sidebar is gone
 	// Full screen keeps the rail, the tab bar and the footer.
-	for _, want := range []string{"⛁", "⇄", "test", "rows 1–100 of 1,000", "? help", "id int64"} {
+	for _, want := range []string{"⌂", "test", "rows 1–100 of 1,000", "? help", "id int64"} {
 		h.wantText(want)
 	}
 	if h.m.Focus() != FocusBench {
@@ -110,8 +111,8 @@ func TestRailSwitchesViewsAndCollapses(t *testing.T) {
 	}
 
 	// Any rail item brings it back; Tables shows its own view.
-	h.click(1, rail.GlyphY(rail.Tables))
-	if !h.m.Shell().Visible() || h.m.Rail().Current != rail.Tables {
+	h.click(1, h.m.Rail().GlyphY(0))
+	if !h.m.Shell().Visible() || h.m.Rail().Current != 0 {
 		t.Fatal("a rail click reopens the sidebar")
 	}
 	h.wantText("Tables")
@@ -123,7 +124,7 @@ func TestRailSwitchesViewsAndCollapses(t *testing.T) {
 func TestRailTooltipAppearsOnHover(t *testing.T) {
 	h := fakeHarness(t, 120, 40)
 	h.wantNoText(" Connections ")
-	h.motion(1, rail.GlyphY(rail.Connections))
+	h.motion(1, h.m.Rail().GlyphY(rail.Home))
 	h.wantText(" Connections ")
 	h.motion(60, 20)
 	h.wantNoText(" Connections ")
@@ -250,7 +251,7 @@ func TestClicksStillLandOnTheRightCellWithPanesAround(t *testing.T) {
 	check("sidebar open")
 	h.collapseSidebar()
 	check("sidebar collapsed")
-	h.click(1, rail.GlyphY(rail.Tables))
+	h.click(1, h.m.Rail().GlyphY(0))
 	h.drag(h.divider().x, 50, 10)
 	h.release(50, 10)
 	check("after dragging the divider")
@@ -320,7 +321,7 @@ func TestAHiddenSidebarCannotHoldFocus(t *testing.T) {
 	if h.m.Shell().Visible() || h.m.Focus() != FocusBench {
 		t.Fatalf("at 45 columns the sidebar is hidden (visible=%v) and the bench focused (%v)", h.m.Shell().Visible(), h.m.Focus())
 	}
-	h.wantText("⛁") // the rail stays
+	h.wantText("⌂") // the rail stays
 	h.wantText("test")
 	h.wantNoText("/ filter")
 	h.deliver(tea.WindowSizeMsg{Width: 120, Height: 40})
@@ -387,14 +388,14 @@ func TestTheHelpBoxSitsOverEverything(t *testing.T) {
 	h.key("?")
 	h.wantText("Keys & mouse")
 	h.wantText("drag divider")
-	h.wantText("switch sidebar")
-	for _, want := range []string{"⛁", "test", "rows 1–100"} {
+	h.wantText("switch workbench")
+	for _, want := range []string{"⌂", "test", "rows 1–100"} {
 		h.wantText(want) // the panes stay visible around the box
 	}
 	// While it is open the shell ignores clicks on the rail and the divider.
-	h.click(1, rail.GlyphY(rail.Connections)) // outside the box: closes it, nothing else
+	h.click(1, h.m.Rail().GlyphY(rail.Home)) // outside the box: closes it, nothing else
 	h.wantNoText("Keys & mouse")
-	if h.m.Rail().Current != rail.Tables {
+	if h.m.Rail().Current != 0 {
 		t.Error("the click that closes the box must not also act on the rail")
 	}
 }
@@ -403,7 +404,7 @@ func TestEmptyBench(t *testing.T) {
 	h := &harness{t: t, m: New(Options{})}
 	h.deliver(tea.WindowSizeMsg{Width: 100, Height: 30})
 	h.run(h.m.Init())
-	for _, want := range []string{"Nothing open", "? help", "⛁"} {
+	for _, want := range []string{"Nothing open", "? help", "⌂"} {
 		h.wantText(want)
 	}
 	// The tab bar and the footer are still there, so the help button works.
@@ -433,21 +434,19 @@ func TestLoadingAndErrorStatesLiveInTheBench(t *testing.T) {
 	h.wantText("loading…")
 	h.wantText("slow") // the tab bar is already there
 	h.wantText("? help")
-	h.wantText("⛁") // and so is the rail
+	h.wantText("⌂") // and so is the rail
 }
 
 // ---- phase 4 feedback: rail order, toggle, background, tab close ----------
 
-func TestRailOrderConnectionsFirst(t *testing.T) {
+func TestRailHasHomeThenTheWorkbenches(t *testing.T) {
 	h := fakeHarness(t, 120, 40)
-	cx, cy := h.find("⇄")
-	tx, ty := h.find("⛁")
-	if cx != 1 || tx != 1 || cy >= ty {
-		t.Errorf("Connections (⇄) must sit above Tables (⛁): ⇄ at (%d,%d), ⛁ at (%d,%d)", cx, cy, tx, ty)
+	railRow := func(i int) string { return ansi.Cut(h.screen()[h.m.Rail().GlyphY(i)], 0, rail.Width) }
+	if !strings.Contains(railRow(rail.Home), "⌂") || railRow(0) != "▎te" || h.m.Rail().GlyphY(0) <= h.m.Rail().GlyphY(rail.Home) {
+		t.Errorf("home %q sits above the workbench %q", railRow(rail.Home), railRow(0))
 	}
-	// Tables is still what is selected at start, now in second place.
-	if h.m.Rail().Current != rail.Tables {
-		t.Error("Tables is the default view")
+	if h.m.Rail().Current != 0 {
+		t.Error("the file's workbench is shown at start")
 	}
 	h.wantText("Tables")
 }
@@ -492,12 +491,12 @@ func TestSidebarToggleAtTheBottomOfTheRail(t *testing.T) {
 	}
 
 	// Clicking a rail item still collapses and reopens it, as before.
-	h.click(1, rail.GlyphY(rail.Tables))
+	h.click(1, h.m.Rail().GlyphY(0))
 	if h.m.Shell().Visible() {
 		t.Error("the active item still collapses")
 	}
-	h.click(1, rail.GlyphY(rail.Connections))
-	if !h.m.Shell().Visible() || h.m.Rail().Current != rail.Connections {
+	h.click(1, h.m.Rail().GlyphY(rail.Home))
+	if !h.m.Shell().Visible() || h.m.Rail().Current != rail.Home {
 		t.Error("another item still reopens on its own view")
 	}
 }
@@ -522,7 +521,7 @@ func TestClosingTheTabFromItsButton(t *testing.T) {
 	if h.m.Bench().Tab() != nil {
 		t.Fatal("clicking × unmounts the tab")
 	}
-	for _, want := range []string{"Nothing open", "? help", "⛁", "⇄"} {
+	for _, want := range []string{"Nothing open", "? help", "⌂"} {
 		h.wantText(want)
 	}
 	h.wantNoText("rows 1–100")
@@ -584,12 +583,12 @@ func TestNoCellIsEverLeftUnpainted(t *testing.T) {
 		"narrow":           func(h *harness) { h.deliver(tea.WindowSizeMsg{Width: 45, Height: 20}) },
 		"too small":        func(h *harness) { h.deliver(tea.WindowSizeMsg{Width: 30, Height: 5}) },
 		"help box":         func(h *harness) { h.key("?") },
-		"rail tooltip":     func(h *harness) { h.motion(1, rail.GlyphY(rail.Connections)) },
+		"rail tooltip":     func(h *harness) { h.motion(1, h.m.Rail().GlyphY(rail.Home)) },
 		"toggle tooltip":   func(h *harness) { h.motion(1, rail.ToggleGlyphY(hgt)) },
 		"divider hover":    func(h *harness) { h.motion(31, 10) },
 		"divider drag":     func(h *harness) { h.drag(31, 50, 10) },
 		"sidebar focused":  func(h *harness) { h.click(10, 10) },
-		"connections view": func(h *harness) { h.click(1, rail.GlyphY(rail.Connections)) },
+		"connections view": func(h *harness) { h.click(1, h.m.Rail().GlyphY(rail.Home)) },
 		"second page":      func(h *harness) { h.clickBar(" › ") },
 		"column selected": func(h *harness) {
 			h.deliver(tea.MouseClickMsg{X: h.geo().TableX + 12, Y: h.geo().TableTop, Button: tea.MouseLeft})

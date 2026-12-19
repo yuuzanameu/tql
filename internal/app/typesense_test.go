@@ -14,7 +14,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"tql/internal/connection"
-	"tql/internal/rail"
 )
 
 // fakeTypesense serves a "books" collection of 230 documents and an empty "authors",
@@ -162,7 +161,7 @@ func TestSavedConnectionsAreListedInTheConnectionsView(t *testing.T) {
 	if h.m.List().Len() != 1 {
 		t.Errorf("the file is not saved: %d listed", h.m.List().Len())
 	}
-	h.clickListRow(0)
+	h.editListRow(0)
 	if !h.m.FormOpen() || h.m.Form().Kind() != "typesense" || h.m.Form().Name() != "prod" || h.m.Form().Host() == "" {
 		t.Errorf("a click opens its settings: %v %q", h.m.Form().Kind(), h.m.Form().Name())
 	}
@@ -196,11 +195,11 @@ func TestAddingATypesenseServerFromThePopup(t *testing.T) {
 	if len(h.m.Connections()) != 2 || h.m.Connections()[1].Name() != "mine" {
 		t.Fatalf("connections: %d", len(h.m.Connections()))
 	}
-	// It is a saved connection: the tree lists it (the sidebar stays on Tables)...
+	// It is a saved connection, and adding it opened its workbench...
 	h.wantSidebar("mine")
 	h.wantSidebar("books")
 	h.wantSidebar("230")
-	h.clickTreeRow(4) // rows: x.csv, its table, mine, authors, books
+	h.clickTreeRow(2) // rows: mine, authors, books
 	if !strings.Contains(h.openTitle(), "books") {
 		t.Errorf("opened %q", h.openTitle())
 	}
@@ -221,7 +220,7 @@ func TestEditingATypesenseConnectionReconnectsAndClosesItsTabs(t *testing.T) {
 		t.Fatal("books is open")
 	}
 	h.toConnections()
-	h.clickListRow(0)
+	h.editListRow(0)
 	h.key("shift+tab") // from the host (where an edit starts) to the name
 	h.typeText("-renamed")
 	h.key("enter")
@@ -231,7 +230,6 @@ func TestEditingATypesenseConnectionReconnectsAndClosesItsTabs(t *testing.T) {
 	if len(h.m.Bench().Tabs()) != 0 {
 		t.Error("its tabs are closed: what it offers may have changed")
 	}
-	h.click(1, rail.GlyphY(rail.Tables))
 	h.wantSidebar("ts-renamed")
 	h.wantSidebar("books")
 }

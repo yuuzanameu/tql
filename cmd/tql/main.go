@@ -82,8 +82,8 @@ func main() {
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "%s\n\n", usageHeader(os.Args[0]))
 		fmt.Fprintln(os.Stderr, "A .json file must hold an array of objects; a .csv file needs a header row.")
-		fmt.Fprintln(os.Stderr, "Each file is listed in the Tables sidebar. With no file, tql opens empty.")
-		fmt.Fprintln(os.Stderr, "Saved connections (Typesense servers) come from the settings file; see -config.")
+		fmt.Fprintln(os.Stderr, "Each file opens in a workbench of its own. With no file, tql starts at home.")
+		fmt.Fprintln(os.Stderr, "Saved connections (Typesense, Postgres) are listed at home; they come from the settings file, see -config.")
 		fmt.Fprintln(os.Stderr)
 		flag.PrintDefaults()
 	}

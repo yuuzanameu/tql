@@ -180,3 +180,12 @@ type QueryLanguage interface {
 
 // MaxQueryRows is how many rows of a result are kept.
 const MaxQueryRows = 1000
+
+// Databases is a server holding several databases, one of which this connection
+// is for. Another one is reached with a sibling connection: the same server and
+// login, its own pool, never saved.
+type Databases interface {
+	Databases(context.Context) ([]string, error)
+	Database() string
+	Sibling(database string) Connection
+}

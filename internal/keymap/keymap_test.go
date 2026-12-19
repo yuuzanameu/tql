@@ -241,3 +241,14 @@ func TestSuggestAndDistance(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+func TestSettingsForActionsThatAreGoneAreIgnored(t *testing.T) {
+	// What an older `tql -write-keys` pinned must not stop a newer tql from starting.
+	_, err := Default().With(Overrides{
+		"shell":       {"next_view": []any{"ctrl+pgdown"}, "prev_view": []any{"ctrl+pgup"}},
+		"connections": {"edit": []any{"enter", "space"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

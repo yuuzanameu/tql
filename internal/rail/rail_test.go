@@ -7,179 +7,127 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+func rail3(height, current int) Model {
+	m := New()
+	m.Set(height, []Entry{{"pr", "prod"}, {"st", "staging"}, {"pe", "people.csv"}}, current)
+	return m
+}
+
+func rows(m Model, h int, open bool) []string {
+	return strings.Split(ansi.Strip(m.View(h, open)), "\n")
+}
+
 func TestViewIsExactlyTheRightSize(t *testing.T) {
-	for _, h := range []int{0, 1, 3, 5, 6, 7, 24, 80} {
+	for _, h := range []int{1, 3, 5, 6, 7, 10, 24, 80} {
 		for _, open := range []bool{true, false} {
-			m := New()
-			m.SetHover(Connections, true)
+			m := rail3(h, 1)
+			m.SetHover(Home, true)
 			lines := strings.Split(m.View(h, open), "\n")
-			if h == 0 {
-				continue
-			}
 			if len(lines) != h {
 				t.Fatalf("height %d: %d lines", h, len(lines))
 			}
 			for y, l := range lines {
 				if w := ansi.StringWidth(l); w != Width {
-					t.Errorf("height %d line %d is %d wide", h, y, w)
+					t.Errorf("height %d line %d is %d wide: %q", h, y, w, l)
 				}
 			}
 		}
 	}
 }
 
-func TestGlyphsAreWhereTheyShouldBe(t *testing.T) {
-	m := New()
-	lines := strings.Split(ansi.Strip(m.View(14, true)), "\n")
-	if lines[GlyphY(Tables)] != "▎⛁ " {
-		t.Errorf("tables row %q", lines[GlyphY(Tables)])
+func TestHomeThenTheNumberedWorkbenches(t *testing.T) {
+	m := rail3(30, 1)
+	l := rows(m, 30, true)
+	if l[m.GlyphY(Home)] != " ⌂ " || l[m.GlyphY(0)] != " pr" || l[m.GlyphY(1)] != "▎st" || l[m.GlyphY(2)] != " pe" {
+		t.Fatalf("rows:\n%s", strings.Join(l, "\n"))
 	}
-	if lines[GlyphY(Connections)] != " ⇄ " {
-		t.Errorf("connections row %q", lines[GlyphY(Connections)])
+	if strings.TrimSpace(l[m.GlyphY(0)+1]) != "1" || strings.TrimSpace(strings.TrimPrefix(l[m.GlyphY(1)+1], "▎")) != "2" {
+		t.Error("each workbench is numbered, for alt+1…9")
 	}
-	if lines[0] != "   " {
-		t.Errorf("the top row is blank: %q", lines[0])
+	// Collapsed, the current workbench stays marked; home does not.
+	if l = rows(m, 30, false); !strings.HasPrefix(l[m.GlyphY(1)], "▎") {
+		t.Error("the current workbench says which connection the bench belongs to")
 	}
-	if GlyphY(Connections) >= GlyphY(Tables) {
-		t.Error("Connections is the first item, Tables the second")
-	}
-	// Collapsed sidebar: nothing is marked active.
-	lines = strings.Split(ansi.Strip(m.View(14, false)), "\n")
-	if strings.Contains(strings.Join(lines, ""), "▎") {
-		t.Error("no active marker when the sidebar is collapsed")
-	}
-}
-
-func TestActiveFollowsTheCurrentItem(t *testing.T) {
-	m := New()
-	m.Current = Connections
-	lines := strings.Split(ansi.Strip(m.View(14, true)), "\n")
-	if lines[GlyphY(Connections)] != "▎⇄ " || lines[GlyphY(Tables)] != " ⛁ " {
-		t.Errorf("%q %q", lines[GlyphY(Tables)], lines[GlyphY(Connections)])
-	}
-	// The whole 3-row target of the active item carries the marker.
-	for r := 0; r < itemH; r++ {
-		if !strings.HasPrefix(lines[firstRow+int(Connections)*itemH+r], "▎") {
-			t.Errorf("row %d of the active item lacks the marker", r)
-		}
-	}
-}
-
-func TestHoverAndActiveLookDifferent(t *testing.T) {
-	m := New()
-	idle := m.View(14, true)
-	m.SetHover(Connections, true)
-	hovered := m.View(14, true)
-	if idle == hovered {
-		t.Error("hover should change how an item looks")
-	}
-	if ansi.Strip(idle) != ansi.Strip(hovered) {
-		t.Error("hover changes colour only, not the text")
-	}
-	m.SetHover(0, false)
-	if m.View(14, true) != idle {
-		t.Error("leaving removes the hover")
-	}
-	if _, ok := m.Hover(); ok {
-		t.Error("no hover expected")
+	if l = rows(rail3(30, Home), 30, false); strings.Contains(strings.Join(l, ""), "▎") {
+		t.Error("home is not marked with its sidebar collapsed")
 	}
 }
 
 func TestItemAt(t *testing.T) {
-	cases := []struct {
-		x, y int
-		want Item
-		ok   bool
-	}{
-		{1, 0, 0, false}, // the blank top row
-		{0, 1, Connections, true}, {1, 2, Connections, true}, {2, 3, Connections, true},
-		{0, 4, Tables, true}, {1, 5, Tables, true}, {2, 6, Tables, true},
-		{1, 7, 0, false}, // below the last item
-		{3, 2, 0, false}, // right of the rail
-		{-1, 2, 0, false},
-	}
-	for _, c := range cases {
-		got, ok := ItemAt(c.x, c.y)
-		if ok != c.ok || (ok && got != c.want) {
-			t.Errorf("ItemAt(%d,%d) = %v %v, want %v %v", c.x, c.y, got, ok, c.want, c.ok)
+	m := rail3(30, Home)
+	for i := Home; i < 3; i++ {
+		for _, dy := range []int{-1, 0, 1} {
+			if got, ok := m.ItemAt(1, m.GlyphY(i)+dy); !ok || got != i {
+				t.Errorf("item %d row %+d: %d %v", i, dy, got, ok)
+			}
 		}
 	}
-	if Tables.Label() != "Tables" || Connections.Label() != "Connections" {
+	for _, p := range [][2]int{{1, 0}, {1, 13}, {3, 2}, {-1, 2}} {
+		if _, ok := m.ItemAt(p[0], p[1]); ok {
+			t.Errorf("nothing at %v", p)
+		}
+	}
+	if m.Label(Home) != "Connections" || m.Label(1) != "staging" {
 		t.Error("labels")
 	}
 }
 
-func TestEveryGlyphIsBoldInEveryState(t *testing.T) {
-	// A glyph that is bold only when selected can come from a different font
-	// than the unselected one, so all of them are bold, always.
-	for _, open := range []bool{true, false} {
-		for _, hover := range []bool{true, false} {
-			m := New()
-			m.SetHover(Tables, hover)
-			m.SetHoverToggle(hover)
-			lines := strings.Split(m.View(14, open), "\n")
-			for _, y := range []int{GlyphY(Connections), GlyphY(Tables), ToggleGlyphY(14)} {
-				if !strings.Contains(lines[y], "\x1b[1") {
-					t.Errorf("open=%v hover=%v row %d is not bold: %q", open, hover, y, lines[y])
-				}
-			}
-		}
+func TestMoreWorkbenchesThanRowsScrollToTheCurrentOne(t *testing.T) {
+	var es []Entry
+	for _, s := range []string{"a0", "a1", "a2", "a3", "a4", "a5"} {
+		es = append(es, Entry{s, s})
 	}
-	// The same glyph characters are drawn whatever the state.
-	a := ansi.Strip(New().View(14, true))
 	m := New()
-	m.Current = Connections
-	m.SetHover(Tables, true)
-	b := ansi.Strip(m.View(14, true))
-	for _, g := range []string{"⇄", "⛁"} {
-		if strings.Count(a, g) != 1 || strings.Count(b, g) != 1 {
-			t.Errorf("glyph %s should appear exactly once whatever the state", g)
-		}
+	m.Set(13, es, 0) // room for home, two workbenches and the toggle
+	m.Set(13, es, 4)
+	l := rows(m, 13, true)
+	if m.GlyphY(4) < 0 || l[m.GlyphY(4)] != "▎a4" || m.GlyphY(0) != -1 {
+		t.Fatalf("the current one is in view:\n%s", strings.Join(l, "\n"))
+	}
+	m.Scroll(-10)
+	if m.GlyphY(0) < 0 {
+		t.Error("the wheel goes back to the start")
+	}
+	m.Scroll(100)
+	if m.GlyphY(5) < 0 {
+		t.Error("and to the end, no further")
+	}
+	m.Set(13, es, 4) // nothing changed: the scroll stays where the wheel left it
+	if m.GlyphY(5) < 0 {
+		t.Error("scroll position kept")
 	}
 }
 
 func TestToggleAtTheBottom(t *testing.T) {
-	const h = 20
-	m := New()
-	open := strings.Split(ansi.Strip(m.View(h, true)), "\n")
-	closed := strings.Split(ansi.Strip(m.View(h, false)), "\n")
-	if open[ToggleGlyphY(h)] != " « " || closed[ToggleGlyphY(h)] != " » " {
-		t.Errorf("toggle rows %q %q", open[ToggleGlyphY(h)], closed[ToggleGlyphY(h)])
-	}
-	if ToggleGlyphY(h) != h-2 {
-		t.Errorf("the glyph sits in the middle of the bottom 3 rows: %d", ToggleGlyphY(h))
+	const h = 30
+	m := rail3(h, 0)
+	if rows(m, h, true)[ToggleGlyphY(h)] != " « " || rows(m, h, false)[ToggleGlyphY(h)] != " » " {
+		t.Error("toggle glyphs")
 	}
 	for y := 0; y < h; y++ {
-		on := ToggleAt(1, y, h)
-		if on != (y >= h-3) {
-			t.Errorf("row %d: toggle hit %v", y, on)
+		if ToggleAt(1, y, h) != (y >= h-3) {
+			t.Errorf("row %d", y)
 		}
 	}
-	if ToggleAt(3, h-2, h) || ToggleAt(-1, h-2, h) {
-		t.Error("the toggle is exactly the rail's width")
+	if HasToggle(6) || !HasToggle(7) || ToggleAt(3, h-2, h) {
+		t.Error("toggle bounds")
 	}
-	// Hovering changes colour only.
 	plain := m.View(h, true)
 	m.SetHoverToggle(true)
 	if hov := m.View(h, true); hov == plain || ansi.Strip(hov) != ansi.Strip(plain) {
-		t.Error("hovering the toggle should only change its colour")
+		t.Error("hovering only changes colour")
 	}
-	if !m.HoverToggle() {
-		t.Error("HoverToggle")
+}
+
+func TestHoverChangesColourOnly(t *testing.T) {
+	m := rail3(30, 0)
+	idle := m.View(30, true)
+	m.SetHover(1, true)
+	if h := m.View(30, true); h == idle || ansi.Strip(h) != ansi.Strip(idle) {
+		t.Error("hover")
 	}
-	// The labels name the action.
-	if ToggleLabel(true) != "Collapse sidebar" || ToggleLabel(false) != "Expand sidebar" {
-		t.Error("toggle labels")
-	}
-	// A rail too short for it leaves the items alone instead of overlapping them.
-	if HasToggle(9) || !HasToggle(10) {
-		t.Errorf("toggle needs 10 rows: 9=%v 10=%v", HasToggle(9), HasToggle(10))
-	}
-	short := strings.Split(ansi.Strip(New().View(9, true)), "\n")
-	if strings.Contains(strings.Join(short, ""), "«") {
-		t.Error("no toggle on a short rail")
-	}
-	if ToggleAt(1, 8, 9) {
-		t.Error("no toggle target on a short rail")
+	m.SetHover(0, false)
+	if m.View(30, true) != idle {
+		t.Error("leaving removes it")
 	}
 }

@@ -225,32 +225,24 @@ func TestNothingTypedMeansNothingRunsAndAnEmptyRunDoesNotCrash(t *testing.T) {
 func TestCtrlTChoosesTheConnectionFromContext(t *testing.T) {
 	a, b := newQueryConn("alpha"), newQueryConn("beta")
 	h := multi(t, 140, 36, a, b)
-	// Sidebar focused, cursor on the second connection's row.
+	// At home, the connection under the cursor gets its workbench and a query.
+	h.toConnections()
 	h.hover(sidebarPoint(h))
-	h.key("G") // last row: beta's table
+	h.key("G")
 	h.press('t', tea.ModCtrl)
-	if got := h.openTitle(); got != "query · beta" {
-		t.Fatalf("the connection under the cursor: %q", got)
+	if got := h.openTitle(); got != "query · beta" || h.m.Current() != 1 {
+		t.Fatalf("the connection under the cursor: %q in %d", got, h.m.Current())
 	}
 	// From a query tab, ctrl+t makes another on the same connection, even from the editor.
 	h.press('t', tea.ModCtrl)
 	if tabs := h.m.Bench().Tabs(); len(tabs) != 2 || tabs[1].Title() != "query · beta" {
 		t.Errorf("a second query for the same connection: %d tabs", len(tabs))
 	}
-	// From the sidebar again, on the first connection.
-	h.hover(sidebarPoint(h))
-	h.key("g")
+	// In another workbench it is that workbench's connection.
+	h.toBench(0)
 	h.press('t', tea.ModCtrl)
-	if got := h.openTitle(); got != "query · alpha" {
+	if got := h.openTitle(); got != "query · alpha" || len(h.m.Bench().Tabs()) != 1 {
 		t.Errorf("%q", got)
-	}
-	// With the bench focused on a data tab, that tab's connection.
-	h.hoverBench()
-	h.press('w', tea.ModAlt)
-	h.press('w', tea.ModAlt)
-	h.press('w', tea.ModAlt)
-	if len(h.m.Bench().Tabs()) != 0 {
-		t.Fatalf("closed %d", len(h.m.Bench().Tabs()))
 	}
 }
 
@@ -324,18 +316,15 @@ func TestCtrlWInTheEditorDeletesAWordAndDoesNotCloseTheTab(t *testing.T) {
 	}
 }
 
-func TestRemovingAConnectionClosesItsQueryTabs(t *testing.T) {
-	a, b := newQueryConn("alpha"), newQueryConn("beta")
-	h := multi(t, 140, 36, a, b)
-	h.hover(sidebarPoint(h))
-	h.key("G")
-	h.press('t', tea.ModCtrl)
+func TestClosingAWorkbenchClosesItsQueryTabs(t *testing.T) {
+	h := multi(t, 140, 36, newQueryConn("alpha"), newQueryConn("beta"))
+	openQuery(t, h)
 	if len(h.m.Bench().Tabs()) != 1 {
 		t.Fatal("one query tab")
 	}
-	h.m.bench.DropConn(1)
-	if len(h.m.Bench().Tabs()) != 0 {
-		t.Error("a query tab belongs to its connection")
+	h.press('q', tea.ModCtrl)
+	if got := strings.Join(h.m.Workbenches(), " "); got != "beta" || len(h.m.Bench().Tabs()) != 0 {
+		t.Errorf("workbenches %q, %d tabs", got, len(h.m.Bench().Tabs()))
 	}
 }
 

@@ -340,30 +340,6 @@ func (m *Model) CloseAt(i int) {
 // the last one.
 func (m *Model) CloseTab() { m.CloseAt(m.active) }
 
-// CloseConn closes every tab of connection conn (its settings changed, so what
-// it offered may too).
-func (m *Model) CloseConn(conn int) {
-	for i := len(m.tabs) - 1; i >= 0; i-- {
-		if c, ok := m.tabs[i].ConnIndex(); ok && c == conn {
-			m.CloseAt(i)
-		}
-	}
-}
-
-// DropConn is CloseConn for a connection that is being removed: the connections
-// after it move up one, and the tabs that belong to them follow.
-func (m *Model) DropConn(conn int) {
-	m.CloseConn(conn)
-	for _, t := range m.tabs {
-		if t.hasKey && t.key.Conn > conn {
-			t.key.Conn--
-		}
-		if t.query != nil && t.query.conn > conn {
-			t.query.conn--
-		}
-	}
-}
-
 // SetTab replaces the active tab with t (or adds it when nothing is open); nil
 // closes the active tab. The old tab is closed, which cancels its requests.
 func (m *Model) SetTab(t *Tab) {

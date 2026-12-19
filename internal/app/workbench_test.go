@@ -1,0 +1,189 @@
+package app
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+
+	"tql/internal/connection"
+	"tql/internal/rail"
+)
+
+func (h *harness) wantBench(i int) {
+	h.t.Helper()
+	if h.m.Current() != i {
+		h.t.Fatalf("on %d, want %d (%v)", h.m.Current(), i, h.m.Workbenches())
+	}
+}
+
+func three(t *testing.T) *harness {
+	t.Helper()
+	return multi(t, 140, 40, server(t, "prod db", "books"), server(t, "staging db", "authors"), server(t, "local", "reviews"))
+}
+
+func TestKeysMoveBetweenWorkbenches(t *testing.T) {
+	h := three(t)
+	h.wantBench(0)
+	h.press(tea.KeyPgDown, tea.ModCtrl)
+	h.wantBench(1)
+	h.wantSidebar("staging db")
+	h.press(tea.KeyPgUp, tea.ModCtrl)
+	h.press(tea.KeyPgUp, tea.ModCtrl)
+	h.wantBench(2) // it wraps
+	h.press('2', tea.ModAlt)
+	h.wantBench(1)
+	h.press('9', tea.ModAlt)
+	h.wantBench(1) // there is no ninth
+	h.press('g', tea.ModCtrl)
+	h.wantBench(rail.Home)
+	if h.m.Focus() != FocusSidebar || h.m.List().Len() != 3 {
+		t.Error("home: the saved connections, with the keyboard")
+	}
+	h.press(tea.KeyPgUp, tea.ModCtrl)
+	h.wantBench(2) // from home, backwards is the last
+	h.press('g', tea.ModCtrl)
+	h.press(tea.KeyPgDown, tea.ModCtrl)
+	h.wantBench(0)
+}
+
+func TestEachWorkbenchKeepsItsOwnTabsAndQueryText(t *testing.T) {
+	h := multi(t, 140, 36, newQueryConn("alpha"), newQueryConn("beta"))
+	openQuery(t, h)
+	typeInto(h, "select alpha")
+	h.press('2', tea.ModAlt) // works from inside the editor
+	h.wantBench(1)
+	if len(h.m.Bench().Tabs()) != 0 {
+		t.Fatal("beta has no tabs of alpha's")
+	}
+	openQuery(t, h)
+	typeInto(h, "select beta")
+	h.press('1', tea.ModAlt)
+	if h.tab().Text() != "select alpha" {
+		t.Errorf("alpha's text: %q", h.tab().Text())
+	}
+}
+
+func TestAnAnswerReachesAWorkbenchThatIsNotOnScreen(t *testing.T) {
+	a, b := newQueryConn("alpha"), newQueryConn("beta")
+	h := multi(t, 140, 36, a, b)
+	openQuery(t, h)
+	typeInto(h, "select 1")
+	run := h.deliverCmd(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModCtrl}) // not run yet
+	h.press('2', tea.ModAlt)
+	h.run(run) // the server answers while we are elsewhere
+	h.wantNoText("ann")
+	h.press('1', tea.ModAlt)
+	h.wantText("ann")
+}
+
+func TestClosingAWorkbench(t *testing.T) {
+	h := three(t)
+	h.press('2', tea.ModAlt)
+	h.press('q', tea.ModCtrl)
+	if got := strings.Join(h.m.Workbenches(), ","); got != "prod db,local" {
+		t.Fatal(got)
+	}
+	h.wantBench(1) // its neighbour
+	// The middle button on the rail closes the one under it.
+	h.deliver(tea.MouseClickMsg{X: 1, Y: h.m.Rail().GlyphY(0), Button: tea.MouseMiddle})
+	if got := strings.Join(h.m.Workbenches(), ","); got != "local" || h.m.Current() != 0 {
+		t.Fatal(got, h.m.Current())
+	}
+	h.press('q', tea.ModCtrl)
+	h.wantBench(rail.Home)
+	h.press('q', tea.ModCtrl) // nothing to close at home
+	if h.m.List().Len() != 3 {
+		t.Error("closing forgets nothing that is saved")
+	}
+	// Opening it again from home starts afresh.
+	h.click(10, h.m.List().RowY(1))
+	h.wantBench(0)
+	h.wantSidebar("authors")
+}
+
+func TestClosingAFilesWorkbenchForgetsTheFile(t *testing.T) {
+	h := multi(t, 120, 40, files(t)...)
+	h.press('q', tea.ModCtrl)
+	if len(h.m.Connections()) != 1 || h.m.Connections()[0].Name() != "books.json" {
+		t.Fatalf("%d connections", len(h.m.Connections()))
+	}
+	h.wantBench(0)
+}
+
+func TestTheRailShowsInitialsAndNamesOnHover(t *testing.T) {
+	h := three(t)
+	h.wantText("pd")
+	h.wantText("sd")
+	h.wantText("lo")
+	h.motion(1, h.m.Rail().GlyphY(1))
+	h.wantText(" staging db ")
+	h.click(1, h.m.Rail().GlyphY(2))
+	h.wantBench(2)
+}
+
+func TestInitials(t *testing.T) {
+	for name, want := range map[string]string{"prod db": "pd", "staging": "st", "people.csv": "pe", "my-prod-ts": "mp", "x": "x", "--": "?", "新库": "新"} {
+		if got := initials(name, strings.HasSuffix(name, ".csv")); got != want {
+			t.Errorf("%q: %q, want %q", name, got, want)
+		}
+	}
+}
+
+// cluster is a server with several databases.
+type cluster struct {
+	openable
+	db string
+}
+
+func (c *cluster) Name() string     { return "pg/" + c.db }
+func (c *cluster) Database() string { return c.db }
+func (c *cluster) Databases(context.Context) ([]string, error) {
+	return []string{"app", "scratch", "postgres"}, nil
+}
+func (c *cluster) Sibling(db string) connection.Connection {
+	return &cluster{openable: c.openable, db: db}
+}
+
+func TestAnotherDatabaseGetsItsOwnWorkbench(t *testing.T) {
+	base := &cluster{openable: openable{listing: &listing{objs: []connection.Object{{Name: "users"}}}, src: fakeSource(t)}, db: "app"}
+	h := multi(t, 140, 40, base)
+	h.wantSidebar("databases…")
+	h.clickTreeRow(1)
+	h.press('d', tea.ModAlt)
+	h.wantText("scratch")
+	h.key("down")
+	h.press(tea.KeyEnter, 0)
+	if got := strings.Join(h.m.Workbenches(), ","); got != "pg/app,pg/scratch" || h.m.Current() != 1 {
+		t.Fatal(got, h.m.Current())
+	}
+	if len(h.m.Bench().Tabs()) != 0 || h.m.List().Len() != 1 {
+		t.Error("a fresh workbench, and nothing new saved")
+	}
+	// Picking the first one again goes back to it, tabs and all; no third.
+	x, y := h.find("databases…")
+	h.click(x, y)
+	x, y = h.find("app")
+	for i, l := range h.screen() { // the row inside the box, not the sidebar
+		if j := strings.Index(l, "  app "); j >= 0 && strings.Contains(l, "│") && i > 3 {
+			x, y = len([]rune(l[:j]))+2, i
+			break
+		}
+	}
+	h.click(x, y)
+	h.wantBench(0)
+	if len(h.m.Workbenches()) != 2 || len(h.m.Bench().Tabs()) != 1 {
+		t.Error(h.m.Workbenches())
+	}
+	h.press('d', tea.ModAlt)
+	h.key("esc")
+	h.wantNoText("enter opens a workbench")
+}
+
+func TestAWorkbenchWithOneDatabaseHasNoSuchButton(t *testing.T) {
+	h := three(t)
+	h.wantNoSidebarText("databases")
+	h.press('d', tea.ModAlt)
+	h.wantText("no other databases")
+}

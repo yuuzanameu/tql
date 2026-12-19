@@ -154,6 +154,24 @@ func (c *Client) Tables(ctx context.Context) ([]Table, error) {
 	return out, tidy(rows.Err())
 }
 
+// Databases lists the databases that accept connections, templates left out.
+func (c *Client) Databases(ctx context.Context) ([]string, error) {
+	rows, err := c.pool.Query(ctx, `SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate ORDER BY datname`)
+	if err != nil {
+		return nil, tidy(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, tidy(err)
+		}
+		out = append(out, name)
+	}
+	return out, tidy(rows.Err())
+}
+
 // tidy turns the driver's error into one line a sidebar row can show.
 func tidy(err error) error {
 	if err == nil {

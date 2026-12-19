@@ -304,15 +304,6 @@ func (m Model) RowCount() int { return len(m.rows()) }
 // Cursor, Offset and Hover expose the view state (tests, mostly).
 func (m Model) Cursor() int { return m.cursor }
 
-// CursorConn is the connection the cursor's row belongs to (a connection's own row, or
-// one of its tables).
-func (m Model) CursorConn() (int, bool) {
-	rows := m.rows()
-	if m.cursor < 0 || m.cursor >= len(rows) {
-		return 0, false
-	}
-	return rows[m.cursor].conn, true
-}
 func (m Model) Offset() int { return m.offset }
 func (m Model) Hover() int  { return m.hover }
 

@@ -68,23 +68,27 @@ func (s Spec) scope() string {
 
 // The actions.
 const (
-	Quit          = "shell.quit"
-	Help          = "shell.help"
-	FocusSidebar  = "shell.focus_sidebar"
-	FocusBench    = "shell.focus_bench"
-	CloseTab      = "shell.close_tab"
-	ToggleSidebar = "shell.toggle_sidebar"
-	GrowPane      = "shell.grow_pane"
-	ShrinkPane    = "shell.shrink_pane"
-	ResetPane     = "shell.reset_pane"
-	NewConnection = "shell.new_connection"
-	ToggleViewer  = "shell.toggle_viewer"
-	ToggleSchema  = "shell.toggle_schema"
-	NewQuery      = "shell.new_query"
-	NextView      = "shell.next_view"
-	PrevView      = "shell.prev_view"
-	NextTab       = "shell.next_tab"
-	PrevTab       = "shell.prev_tab"
+	Quit           = "shell.quit"
+	Help           = "shell.help"
+	FocusSidebar   = "shell.focus_sidebar"
+	FocusBench     = "shell.focus_bench"
+	CloseTab       = "shell.close_tab"
+	ToggleSidebar  = "shell.toggle_sidebar"
+	GrowPane       = "shell.grow_pane"
+	ShrinkPane     = "shell.shrink_pane"
+	ResetPane      = "shell.reset_pane"
+	NewConnection  = "shell.new_connection"
+	ToggleViewer   = "shell.toggle_viewer"
+	ToggleSchema   = "shell.toggle_schema"
+	NewQuery       = "shell.new_query"
+	Home           = "shell.home"
+	NextWorkbench  = "shell.next_workbench"
+	PrevWorkbench  = "shell.prev_workbench"
+	JumpWorkbench  = "shell.jump_workbench"
+	CloseWorkbench = "shell.close_workbench"
+	Databases      = "shell.databases"
+	NextTab        = "shell.next_tab"
+	PrevTab        = "shell.prev_tab"
 
 	TableUp         = "table.up"
 	TableDown       = "table.down"
@@ -152,7 +156,8 @@ const (
 	ConnectionsDown   = "connections.down"
 	ConnectionsTop    = "connections.top"
 	ConnectionsBottom = "connections.bottom"
-	ConnectionsEdit   = "connections.edit"
+	ConnectionsOpen   = "connections.open"
+	ConnectionsChange = "connections.change"
 )
 
 const yankScope = "viewer.yank" // the keys pressed after the viewer's yank key
@@ -169,8 +174,12 @@ var registry = []Spec{
 	{ID: ShrinkPane, Keys: []string{"alt+-"}, Desc: "make the focused pane narrower"},
 	{ID: ResetPane, Keys: []string{"alt+0"}, Desc: "reset the focused pane's width"},
 	{ID: NewConnection, Keys: []string{"ctrl+n"}, Desc: "open or put away the new-connection pop-up"},
-	{ID: NextView, Keys: []string{"ctrl+pgdown"}, Desc: "next sidebar view (Connections, Tables), revealing the sidebar"},
-	{ID: PrevView, Keys: []string{"ctrl+pgup"}, Desc: "previous sidebar view"},
+	{ID: Home, Keys: []string{"ctrl+g"}, Desc: "go home: the saved connections"},
+	{ID: NextWorkbench, Keys: []string{"ctrl+pgdown"}, Desc: "next open workbench"},
+	{ID: PrevWorkbench, Keys: []string{"ctrl+pgup"}, Desc: "previous open workbench"},
+	{ID: JumpWorkbench, Keys: []string{"alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7", "alt+8", "alt+9"}, Desc: "go to a workbench: the first key is the first one, and so on"},
+	{ID: CloseWorkbench, Keys: []string{"ctrl+q"}, Desc: "close the current workbench, with its tabs"},
+	{ID: Databases, Keys: []string{"alt+d"}, Desc: "open another database of the same server in its own workbench"},
 	{ID: ToggleSchema, Keys: []string{"ctrl+e"}, Desc: "show the structure of the object (its columns), or go back to the data"},
 	{ID: NewQuery, Keys: []string{"ctrl+t"}, Desc: "open a query editor for the connection (the active tab's, or the one under the sidebar cursor)"},
 	{ID: ToggleViewer, Keys: []string{"ctrl+o"}, Desc: "open the JSON viewer and enter it, or close it"},
@@ -243,7 +252,8 @@ var registry = []Spec{
 	{ID: ConnectionsDown, Keys: []string{"down", "j"}, Desc: "down"},
 	{ID: ConnectionsTop, Keys: []string{"g", "home"}, Desc: "first connection"},
 	{ID: ConnectionsBottom, Keys: []string{"G", "end"}, Desc: "last connection"},
-	{ID: ConnectionsEdit, Keys: []string{"enter", "space"}, Desc: "edit the connection"},
+	{ID: ConnectionsOpen, Keys: []string{"enter", "space"}, Desc: "open the connection's workbench"},
+	{ID: ConnectionsChange, Keys: []string{"e"}, Desc: "edit the connection"},
 }
 
 var byID = func() map[string]Spec {
@@ -253,6 +263,21 @@ var byID = func() map[string]Spec {
 	}
 	return m
 }()
+
+// retired are actions that no longer exist but that a settings file written by
+// an older tql may still name; they are ignored rather than refused.
+var retired = map[string]bool{"shell.next_view": true, "shell.prev_view": true, "connections.edit": true}
+
+// Index is which of an action's keys was pressed, or -1.
+func (k Map) Index(id string, msg tea.KeyPressMsg) int {
+	s := normalize(msg.String())
+	for i, key := range k.Keys(id) {
+		if key == s {
+			return i
+		}
+	}
+	return -1
+}
 
 // Specs lists every action in documentation order.
 func Specs() []Spec { return append([]Spec(nil), registry...) }
@@ -492,6 +517,9 @@ func (k Map) With(o Overrides) (Map, error) {
 		sort.Strings(names)
 		for _, n := range names {
 			id := c + "." + n
+			if retired[id] {
+				continue
+			}
 			spec, ok := byID[id]
 			if !ok {
 				return Map{}, errf("keys.%s: unknown action %q%s", c, n, suggest(n, actionNames(c)))

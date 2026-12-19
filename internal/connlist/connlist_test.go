@@ -86,11 +86,11 @@ func TestClicksAskForAddAndEdit(t *testing.T) {
 		t.Error("+ asks to add")
 	}
 	_, cmd = m.Update(tea.MouseClickMsg{X: 8, Y: m.RowY(1), Button: tea.MouseLeft})
-	if got, ok := msgOf(cmd).(EditMsg); !ok || got.Index != 1 {
-		t.Errorf("row 1 asks to edit connection 1, got %v", msgOf(cmd))
+	if got, ok := msgOf(cmd).(OpenMsg); !ok || got.Index != 1 {
+		t.Errorf("row 1 asks to open connection 1, got %v", msgOf(cmd))
 	}
 	for _, ev := range []tea.MouseClickMsg{
-		{X: 8, Y: m.RowY(1), Button: tea.MouseRight},
+		{X: 8, Y: m.RowY(1), Button: tea.MouseMiddle},
 		{X: 8, Y: m.RowY(2) + 4, Button: tea.MouseLeft}, // below the last row
 		{X: 8, Y: 3, Button: tea.MouseLeft},             // the spacer under the title
 		{X: 1, Y: m.RowY(1), Button: tea.MouseLeft},     // left of the list
@@ -101,12 +101,43 @@ func TestClicksAskForAddAndEdit(t *testing.T) {
 	}
 }
 
+func TestEditingIsThePencilARightClickOrE(t *testing.T) {
+	m := build(30, 8, 3)
+	m.SetFocused(true)
+	for name, ev := range map[string]tea.Msg{
+		"pencil":      tea.MouseClickMsg{X: m.PencilX(), Y: m.RowY(1), Button: tea.MouseLeft},
+		"right-click": tea.MouseClickMsg{X: 8, Y: m.RowY(1), Button: tea.MouseRight},
+	} {
+		_, cmd := m.Update(ev)
+		if got, ok := msgOf(cmd).(EditMsg); !ok || got.Index != 1 {
+			t.Errorf("%s edits connection 1, got %v", name, msgOf(cmd))
+		}
+	}
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'e', Text: "e"})
+	if got, ok := msgOf(cmd).(EditMsg); !ok || got.Index != 0 {
+		t.Errorf("e edits the cursor's connection: %v", msgOf(cmd))
+	}
+	// The pencil is drawn on the highlighted row.
+	if l := lines(m); !strings.Contains(l[2], "✎") || strings.Contains(l[3], "✎") {
+		t.Errorf("%q %q", l[2], l[3])
+	}
+}
+
+func TestAnOpenConnectionIsMarked(t *testing.T) {
+	m := New()
+	m.SetItems([]Item{{Name: "a", Open: true}, {Name: "b"}})
+	m.SetRect(image.Rect(0, 0, 30, 8))
+	if l := lines(m); !strings.HasPrefix(l[2], "•a") || !strings.HasPrefix(l[3], " b") {
+		t.Errorf("%q %q", l[2], l[3])
+	}
+}
+
 func TestHoverRecoloursOnly(t *testing.T) {
 	m := build(30, 8, 3)
 	idle := m.View()
 	h, _ := m.Update(tea.MouseMotionMsg{X: 8, Y: m.RowY(0)})
-	if h.View() == idle || ansi.Strip(h.View()) != ansi.Strip(idle) {
-		t.Error("hovering a row recolours it and moves nothing")
+	if h.View() == idle || !strings.Contains(ansi.Strip(h.View()), "✎") {
+		t.Error("hovering a row recolours it and offers editing")
 	}
 	btn := m.AddButton()
 	b, _ := m.Update(tea.MouseMotionMsg{X: btn.Min.X, Y: btn.Min.Y})
@@ -143,7 +174,7 @@ func TestTheWheelScrollsAndStopsAtTheEnds(t *testing.T) {
 	// A click after scrolling reaches the row that is drawn there.
 	m, _ = m.Update(tea.MouseWheelMsg{X: 8, Y: 5, Button: tea.MouseWheelDown})
 	_, cmd := m.Update(tea.MouseClickMsg{X: 8, Y: m.RowY(4), Button: tea.MouseLeft})
-	if got, ok := msgOf(cmd).(EditMsg); !ok || got.Index != 4 {
+	if got, ok := msgOf(cmd).(OpenMsg); !ok || got.Index != 4 {
 		t.Errorf("clicked row 4, got %v", msgOf(cmd))
 	}
 }
@@ -157,17 +188,17 @@ func TestSetItemsClampsTheScroll(t *testing.T) {
 	}
 }
 
-func TestEditReportsTheItemsOwnIndex(t *testing.T) {
+func TestOpenReportsTheItemsOwnIndex(t *testing.T) {
 	m := New()
 	m.SetItems([]Item{{Index: 4, Name: "kept-a"}, {Index: 9, Name: "kept-b"}})
 	m.SetRect(image.Rect(0, 0, 30, 8))
 	_, cmd := m.Update(tea.MouseClickMsg{X: 5, Y: m.RowY(1), Button: tea.MouseLeft})
-	if got, ok := msgOf(cmd).(EditMsg); !ok || got.Index != 9 {
+	if got, ok := msgOf(cmd).(OpenMsg); !ok || got.Index != 9 {
 		t.Errorf("the second row is connection 9 in the shell's list, got %v", msgOf(cmd))
 	}
 }
 
-func TestKeysMoveTheCursorAndEnterEdits(t *testing.T) {
+func TestKeysMoveTheCursorAndEnterOpens(t *testing.T) {
 	m := New()
 	m.SetItems([]Item{{Index: 3, Name: "a"}, {Index: 7, Name: "b"}, {Index: 8, Name: "c"}})
 	m.SetRect(image.Rect(0, 0, 30, 8))
@@ -183,8 +214,8 @@ func TestKeysMoveTheCursorAndEnterEdits(t *testing.T) {
 	}
 	press("k")
 	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	if got, ok := msgOf(cmd).(EditMsg); !ok || got.Index != 7 {
-		t.Errorf("enter edits the cursor's connection (shell index 7): %v", msgOf(cmd))
+	if got, ok := msgOf(cmd).(OpenMsg); !ok || got.Index != 7 {
+		t.Errorf("enter opens the cursor's connection (shell index 7): %v", msgOf(cmd))
 	}
 	press("g")
 	if m.Cursor() != 0 {
@@ -197,14 +228,14 @@ func TestKeysMoveTheCursorAndEnterEdits(t *testing.T) {
 	// The cursor row is highlighted only while the list has the keyboard.
 	focused := m.View()
 	m.SetFocused(false)
-	if m.View() == focused || ansi.Strip(m.View()) != ansi.Strip(focused) {
+	if m.View() == focused {
 		t.Error("the cursor row is coloured only when focused")
 	}
 	// Enter with nothing listed does nothing.
 	e := New()
 	e.SetRect(image.Rect(0, 0, 30, 8))
 	if _, cmd := e.Update(tea.KeyPressMsg{Code: tea.KeyEnter}); cmd != nil {
-		t.Error("nothing to edit")
+		t.Error("nothing to open")
 	}
 }
 
