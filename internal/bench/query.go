@@ -7,12 +7,14 @@ import (
 	"image"
 	"strings"
 	"sync/atomic"
+	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"tql/internal/clipboard"
 	"tql/internal/editor"
 	"tql/internal/keymap"
 	"tql/internal/source"
@@ -86,6 +88,9 @@ func NewQueryTab(conn int, connName string, run RunFunc, pageSize int, km keymap
 	q.editor = editor.New()
 	q.editor.SetFocused(true)
 	q.editor.SetCompletion(true)
+	if !testing.Testing() { // tests must not touch the user's clipboard
+		q.editor.SetClipboard(clipboard.Read, clipboard.Write)
+	}
 	q.relayout = t.layout
 	t.query = q
 	t.SetKeymap(km)

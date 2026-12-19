@@ -100,7 +100,9 @@ type Model struct {
 	lastChange []tea.KeyPressMsg
 	replaying  bool
 	comp       completion
-	wantFormat bool // space f was typed: the owner should format the text
+	clipboard  func() (string, bool) // reads the system clipboard (nil: the register only)
+	copyOut    func(string)          // sets it on a yank, besides the terminal's way
+	wantFormat bool                  // space f was typed: the owner should format the text
 	reg        register
 	undo       []snapshot
 	redo       []snapshot
@@ -298,4 +300,38 @@ func (m *Model) Replace(text string) {
 	m.lines = splitLines(text)
 	m.clamp()
 	m.setWant()
+}
+
+// SetClipboard sets how p and P read the system clipboard, and how a yank sets it
+// besides the terminal's own way.
+func (m *Model) SetClipboard(read func() (string, bool), write func(string)) {
+	m.clipboard, m.copyOut = read, write
+}
+
+// pullClipboard puts what is on the system clipboard into the register before a paste,
+// as clipboard=unnamedplus does. Text that is what was last yanked keeps its shape
+// (lines or characters); other text is whole lines when it ends with a newline. With no
+// way to read the clipboard the register is used as it is.
+func (m *Model) pullClipboard() {
+	if m.clipboard == nil {
+		return
+	}
+	text, ok := m.clipboard()
+	if !ok || text == "" {
+		return
+	}
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	if len(m.reg.lines) > 0 && strings.TrimSuffix(text, "\n") == registerText(m.reg.lines) {
+		return
+	}
+	linewise := strings.HasSuffix(text, "\n")
+	m.reg = register{lines: splitLines(strings.TrimSuffix(text, "\n")), linewise: linewise}
+}
+
+func registerText(lines [][]rune) string {
+	parts := make([]string, len(lines))
+	for i, l := range lines {
+		parts[i] = string(l)
+	}
+	return strings.Join(parts, "\n")
 }

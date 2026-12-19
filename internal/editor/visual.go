@@ -281,6 +281,7 @@ func (m *Model) changeCase(s, e Pos, linewise bool, how string) {
 // visualPaste is p in Visual mode: the selection is replaced by the register, and
 // what was selected goes into the register.
 func (m *Model) visualPaste() {
+	m.pullClipboard()
 	if len(m.reg.lines) == 0 {
 		m.exitVisual()
 		return

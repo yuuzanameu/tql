@@ -550,6 +550,9 @@ func (m *Model) yank(lines [][]rune, linewise bool) tea.Cmd {
 	if linewise {
 		text += "\n"
 	}
+	if m.copyOut != nil {
+		m.copyOut(text)
+	}
 	return tea.SetClipboard(text)
 }
 

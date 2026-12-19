@@ -179,6 +179,7 @@ func (m *Model) joinLines(n int) {
 
 // paste is p and P.
 func (m *Model) paste(before bool, count int) {
+	m.pullClipboard()
 	if len(m.reg.lines) == 0 {
 		return
 	}
