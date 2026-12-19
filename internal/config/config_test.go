@@ -1,6 +1,8 @@
 package config
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,7 +105,7 @@ func TestLoadingFromDisk(t *testing.T) {
 	if err != nil || len(cfg.Entries) != 0 {
 		t.Errorf("a missing default file is fine: %v %v", cfg, err)
 	}
-	if _, err := Load(path, true); err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "no such file") {
+	if _, err := Load(path, true); err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), noSuchFile(path)) {
 		t.Errorf("a file the user named must exist: %v", err)
 	}
 	if err := os.WriteFile(path, []byte("[[connection]]\nkind='typesense'\nhost='h'\napi_key='k'\n"), 0o600); err != nil {
@@ -269,4 +271,14 @@ func TestFormatCommandIsRead(t *testing.T) {
 	if _, err := Load(path, true); err == nil {
 		t.Error("a misspelt setting is an error")
 	}
+}
+
+// noSuchFile is what this system says about opening a path that is not there.
+func noSuchFile(path string) string {
+	_, err := os.Open(path)
+	var pe *fs.PathError
+	if !errors.As(err, &pe) {
+		return "(the path exists)"
+	}
+	return pe.Err.Error()
 }

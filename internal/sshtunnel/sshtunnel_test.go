@@ -377,7 +377,14 @@ func startAgent(t *testing.T, privs ...crypto.PrivateKey) {
 			t.Fatal(err)
 		}
 	}
-	sock := filepath.Join(t.TempDir(), "agent.sock")
+	// A socket's path is limited to about 104 bytes (macOS), and t.TempDir, which
+	// holds the test's name, is longer than that there.
+	dir, err := os.MkdirTemp("", "ag")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "s")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)

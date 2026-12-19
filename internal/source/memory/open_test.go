@@ -2,6 +2,8 @@ package memory
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,10 +86,10 @@ func TestLoadFileErrorsAreClear(t *testing.T) {
 			}
 		}
 	}
-	if _, err := Open(filepath.Join(t.TempDir(), "missing.json"), ""); err == nil || !strings.Contains(err.Error(), "no such file") {
+	if _, err := Open(filepath.Join(t.TempDir(), "missing.json"), ""); err == nil || !strings.Contains(err.Error(), noSuchFile(filepath.Join(t.TempDir(), "missing"))) {
 		t.Errorf("a missing file should say so (not complain about the extension): %v", err)
 	}
-	if _, err := Open(filepath.Join(t.TempDir(), "missing.xyz"), ""); err == nil || !strings.Contains(err.Error(), "no such file") {
+	if _, err := Open(filepath.Join(t.TempDir(), "missing.xyz"), ""); err == nil || !strings.Contains(err.Error(), noSuchFile(filepath.Join(t.TempDir(), "missing"))) {
 		t.Errorf("a missing file with an odd extension: %v", err)
 	}
 }
@@ -119,8 +121,8 @@ func TestFormatAndCheck(t *testing.T) {
 		}
 	}
 	for _, c := range []struct{ path, explicit, want string }{
-		{filepath.Join(t.TempDir(), "missing.json"), "", "no such file"},
-		{filepath.Join(t.TempDir(), "missing.xyz"), "", "no such file"}, // missing beats an odd extension
+		{filepath.Join(t.TempDir(), "missing.json"), "", noSuchFile(filepath.Join(t.TempDir(), "missing"))},
+		{filepath.Join(t.TempDir(), "missing.xyz"), "", noSuchFile(filepath.Join(t.TempDir(), "missing"))}, // missing beats an odd extension
 		{writeFile(t, "data.txt", "x"), "", "cannot tell the format"},
 		{ok, "yaml", `unknown format "yaml"`},
 	} {
@@ -135,4 +137,14 @@ func TestLenIsTheRowCount(t *testing.T) {
 	if err != nil || src.Len() != 3 {
 		t.Fatalf("%v %d", err, src.Len())
 	}
+}
+
+// noSuchFile is what this system says about opening a path that is not there.
+func noSuchFile(path string) string {
+	_, err := os.Open(path)
+	var pe *fs.PathError
+	if !errors.As(err, &pe) {
+		return "(the path exists)"
+	}
+	return pe.Err.Error()
 }

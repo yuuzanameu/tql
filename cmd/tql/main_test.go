@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,8 +83,8 @@ func TestObviousMistakesFailAtOnce(t *testing.T) {
 		format string
 		want   string
 	}{
-		{[]string{filepath.Join(dir, "missing.csv")}, "", "no such file"},
-		{[]string{good, filepath.Join(dir, "missing.csv")}, "", "no such file"}, // one bad file spoils the lot
+		{[]string{filepath.Join(dir, "missing.csv")}, "", noSuchFile(filepath.Join(dir, "missing.csv"))},
+		{[]string{good, filepath.Join(dir, "missing.csv")}, "", noSuchFile(filepath.Join(dir, "missing.csv"))}, // one bad file spoils the lot
 		{[]string{write(t, dir, "data.txt", "x")}, "", "cannot tell the format"},
 		{[]string{write(t, dir, "rows.jsonl", "{}")}, "", "JSON Lines"},
 		{[]string{good}, "yaml", `unknown format "yaml"`},
@@ -201,4 +203,14 @@ func TestWriteKeysBringsAnOutOfDateFileUpToTheDefaults(t *testing.T) {
 	if km, err := cfg.Keymap(); err != nil || len(km.Keys("table.row_end")) != 3 {
 		t.Errorf("%v", err)
 	}
+}
+
+// noSuchFile is what this system says about opening a path that is not there.
+func noSuchFile(path string) string {
+	_, err := os.Open(path)
+	var pe *fs.PathError
+	if !errors.As(err, &pe) {
+		return "(the path exists)"
+	}
+	return pe.Err.Error()
 }

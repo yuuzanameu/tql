@@ -1,6 +1,8 @@
 package app
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -158,7 +160,7 @@ func TestAProblemStaysInTheFormUntilFixed(t *testing.T) {
 	h.wantText("enter the path of a file")
 	h.typeText("/no/such/file.csv")
 	h.key("enter")
-	h.wantText("no such file")
+	h.wantText(noSuchFile("/no/such/file.csv"))
 	if !h.m.FormOpen() || len(h.m.Connections()) != 2 {
 		t.Error("nothing was added")
 	}
@@ -325,4 +327,14 @@ func TestTheAppOpensEmptyWithNoFiles(t *testing.T) {
 	if !h.quit {
 		t.Error("q still quits")
 	}
+}
+
+// noSuchFile is what this system says about opening a path that is not there.
+func noSuchFile(path string) string {
+	_, err := os.Open(path)
+	var pe *fs.PathError
+	if !errors.As(err, &pe) {
+		return "(the path exists)"
+	}
+	return pe.Err.Error()
 }

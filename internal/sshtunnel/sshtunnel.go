@@ -118,6 +118,9 @@ func (c Config) resolve() (resolved, error) {
 		r.user = os.Getenv("USER")
 	}
 	if r.user == "" {
+		r.user = os.Getenv("USERNAME") // Windows's name for it
+	}
+	if r.user == "" {
 		return r, errors.New("no ssh user: set one, or give the alias a User in ~/.ssh/config")
 	}
 	r.addr = net.JoinHostPort(host, strconv.Itoa(port))
