@@ -9,6 +9,50 @@ tql data.json more.csv   # each file in a workbench of its own
 tql -h
 ```
 
+## Build from source
+
+You need [Git](https://git-scm.com) and [Go](https://go.dev/dl/) 1.26 or newer.
+
+```
+# Windows (then open a new terminal)
+winget install Git.Git GoLang.Go
+
+# macOS, with Homebrew
+brew install git go
+
+# Arch Linux
+sudo pacman -S git go
+```
+
+Other Linux distributions often ship an older Go; take it from
+[go.dev](https://go.dev/dl/) instead.
+
+Then, on any of them:
+
+```
+git clone https://github.com/yuuzanameu/tql.git
+cd tql
+go build ./cmd/tql
+```
+
+This leaves a single program in the folder, `tql` (`tql.exe` on Windows). Check
+it, and open the sample file:
+
+```
+./tql -version
+./tql testdata/example.json
+```
+
+In PowerShell, type `.\tql.exe` in place of `./tql`. To run `tql` from anywhere,
+move the program into a folder on your `PATH`. To update, `git pull` and build
+again.
+
+Optional: [sqlfluff](https://sqlfluff.com) formats queries (`space f`, `ctrl+s`), and
+on Linux `wl-clipboard` or `xclip` lets the query editor paste what you copied
+elsewhere.
+
+## Settings
+
 Everything you configure is in plain files you can edit by hand:
 
 ```
@@ -61,12 +105,6 @@ with `ctrl+l`; in the list `r` renames and `dd` deletes. Closing a tab drops uns
 included, so look before you publish your config.
 
 Press `?` in the app for the keys and the mouse.
-
-## Credit
-
-The way tql is organised, one open connection per workbench, stacked in a rail
-and switched between, is inspired by [TablePlus](https://tableplus.com). tql is
-not a copy of it and is not affiliated with it.
 
 ## Licence
 

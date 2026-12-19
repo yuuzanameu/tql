@@ -6,6 +6,7 @@ example.json
 
 # build and test artifacts
 /tql
+/tql.exe
 *.test
 *.prof
 *.out
