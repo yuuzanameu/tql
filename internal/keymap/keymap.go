@@ -87,6 +87,7 @@ const (
 	JumpWorkbench  = "shell.jump_workbench"
 	CloseWorkbench = "shell.close_workbench"
 	Databases      = "shell.databases"
+	Workspaces     = "shell.workspaces"
 	NextTab        = "shell.next_tab"
 	PrevTab        = "shell.prev_tab"
 
@@ -179,6 +180,7 @@ var registry = []Spec{
 	{ID: PrevWorkbench, Keys: []string{"ctrl+pgup"}, Desc: "previous open workbench"},
 	{ID: JumpWorkbench, Keys: []string{"alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7", "alt+8", "alt+9"}, Desc: "go to a workbench: the first key is the first one, and so on"},
 	{ID: CloseWorkbench, Keys: []string{"ctrl+q"}, Desc: "close the current workbench, with its tabs"},
+	{ID: Workspaces, Keys: []string{"ctrl+k"}, Desc: "switch to another workspace, or make one"},
 	{ID: Databases, Keys: []string{"alt+d"}, Desc: "open another database of the same server in its own workbench"},
 	{ID: ToggleSchema, Keys: []string{"ctrl+e"}, Desc: "show the structure of the object (its columns), or go back to the data"},
 	{ID: NewQuery, Keys: []string{"ctrl+t"}, Desc: "open a query editor for the connection (the active tab's, or the one under the sidebar cursor)"},

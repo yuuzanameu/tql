@@ -146,44 +146,53 @@ func (c *cluster) Sibling(db string) connection.Connection {
 	return &cluster{openable: c.openable, db: db}
 }
 
-func TestAnotherDatabaseGetsItsOwnWorkbench(t *testing.T) {
+func TestSwitchingDatabaseSwapsTheWholeWorkbench(t *testing.T) {
 	base := &cluster{openable: openable{listing: &listing{objs: []connection.Object{{Name: "users"}}}, src: fakeSource(t)}, db: "app"}
 	h := multi(t, 140, 40, base)
-	h.wantSidebar("databases…")
+	top := func() string { return h.sidebarLine(h.m.Shell().Rects().Sidebar.Min.Y) }
+	if !strings.Contains(top(), "app") {
+		t.Fatalf("the database is at the top of the sidebar: %q", top())
+	}
 	h.clickTreeRow(1)
+	if len(h.m.Bench().Tabs()) != 1 {
+		t.Fatalf("no tab to begin with:\n%s", h.text())
+	}
 	h.press('d', tea.ModAlt)
 	h.wantText("scratch")
 	h.key("down")
 	h.press(tea.KeyEnter, 0)
-	if got := strings.Join(h.m.Workbenches(), ","); got != "pg/app,pg/scratch" || h.m.Current() != 1 {
-		t.Fatal(got, h.m.Current())
+	if got := strings.Join(h.m.Workbenches(), ","); got != "pg/scratch" {
+		t.Fatal(got)
 	}
-	if len(h.m.Bench().Tabs()) != 0 || h.m.List().Len() != 1 {
-		t.Error("a fresh workbench, and nothing new saved")
+	if len(h.m.Bench().Tabs()) != 0 || h.m.List().Len() != 1 || !strings.Contains(top(), "scratch") {
+		t.Errorf("another database, nothing of the first: %q", top())
 	}
-	// Picking the first one again goes back to it, tabs and all; no third.
-	x, y := h.find("databases…")
-	h.click(x, y)
-	x, y = h.find("app")
-	for i, l := range h.screen() { // the row inside the box, not the sidebar
-		if j := strings.Index(l, "  app "); j >= 0 && strings.Contains(l, "│") && i > 3 {
-			x, y = len([]rune(l[:j]))+2, i
-			break
-		}
+	// The selector is clicked open too, and going back finds things as they were.
+	r := h.m.Shell().Rects().Sidebar
+	h.click(r.Min.X+3, r.Min.Y)
+	h.key("up")
+	h.press(tea.KeyEnter, 0)
+	if got := strings.Join(h.m.Workbenches(), ","); got != "pg/app" || len(h.m.Bench().Tabs()) != 1 {
+		t.Fatal(got, len(h.m.Bench().Tabs()))
 	}
-	h.click(x, y)
-	h.wantBench(0)
-	if len(h.m.Workbenches()) != 2 || len(h.m.Bench().Tabs()) != 1 {
-		t.Error(h.m.Workbenches())
-	}
+	// Home opens the same workbench, whichever database it is on.
 	h.press('d', tea.ModAlt)
-	h.key("esc")
-	h.wantNoText("enter opens a workbench")
+	h.key("down")
+	h.press(tea.KeyEnter, 0)
+	h.toConnections()
+	h.click(10, h.m.List().RowY(0))
+	if got := strings.Join(h.m.Workbenches(), ","); got != "pg/scratch" || h.m.Current() != 0 {
+		t.Fatal(got)
+	}
+	h.press('q', tea.ModCtrl)
+	if len(h.m.Workbenches()) != 0 {
+		t.Error("closing closes every database of it")
+	}
 }
 
 func TestAWorkbenchWithOneDatabaseHasNoSuchButton(t *testing.T) {
 	h := three(t)
-	h.wantNoSidebarText("databases")
+	h.wantNoSidebarText("alt+d")
 	h.press('d', tea.ModAlt)
 	h.wantText("no other databases")
 }

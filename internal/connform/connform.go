@@ -41,7 +41,7 @@ const (
 	maxBoxW = 64
 	padX    = 2
 	padY    = 1
-	labelW  = 10 // "Protocol  "
+	labelW  = 12 // "Default DB  "
 )
 
 // kind is what sort of connection the form is making.
@@ -330,7 +330,7 @@ func rowLabel(id rowID) string {
 	case rPassword:
 		return "Password"
 	case rDatabase:
-		return "Database"
+		return "Default DB"
 	case rSSL:
 		return "SSL mode"
 	case rSSHHost:
@@ -373,7 +373,7 @@ func (m Model) rowPlaceholder(id rowID) string {
 		case rPassword:
 			return "optional"
 		case rDatabase:
-			return "the database to browse"
+			return "opened first; switch in the sidebar"
 		}
 	}
 	switch id {
@@ -738,7 +738,7 @@ func (m Model) buildPostgres() (connection.Connection, string) {
 	}
 	db := strings.TrimSpace(m.database.Value())
 	if db == "" {
-		return nil, "enter the database to browse"
+		return nil, "enter a default database"
 	}
 	ssh, problem := m.buildSSH()
 	if problem != "" {

@@ -246,7 +246,7 @@ func TestAFileItCannotEditSafelyIsLeftAlone(t *testing.T) {
 	cases := map[string]string{
 		"inline tables": "connection = [{ name = 'a', kind = 'typesense', host = 'h', api_key = 'k' }]\n",
 		"not valid":     "[[connection]]\nkind = 'typesense'\n",
-		"unknown key":   "colour = 'red'\n",
+		"unknown key":   "colr = 'red'\n",
 	}
 	for name, content := range cases {
 		path := filepath.Join(t.TempDir(), "config.toml")

@@ -184,8 +184,14 @@ const MaxQueryRows = 1000
 // Databases is a server holding several databases, one of which this connection
 // is for. Another one is reached with a sibling connection: the same server and
 // login, its own pool, never saved.
+//
+// One that also has a Rest method is asked to let go of its database when the
+// user switches away from it (so that it can be dropped, say).
 type Databases interface {
 	Databases(context.Context) ([]string, error)
 	Database() string
 	Sibling(database string) Connection
 }
+
+// Resting is a connection that can drop what it holds open and pick it up later.
+type Resting interface{ Rest() }

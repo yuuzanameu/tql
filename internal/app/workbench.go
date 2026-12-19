@@ -24,6 +24,59 @@ type workbench struct {
 	focus    Focus
 	lastTabs int  // how many tabs there were at the last sync: closing the last one moves the focus
 	opened   bool // a file's table has been shown, or the user chose something: no auto-open
+	family   *family
+}
+
+// family is the workbenches one connection has made, one for each database that
+// has been looked at. Only one of them is in the rail at a time; the others keep
+// their tree, tabs and query text until switched back to.
+type family struct {
+	root    connection.Connection
+	members map[string]*workbench // by database
+}
+
+// root is the connection the workbench was opened for, whatever database it is on.
+func (wb *workbench) root() connection.Connection {
+	if wb.family != nil {
+		return wb.family.root
+	}
+	return wb.conn
+}
+
+// members is the workbench and those of the connection's other databases.
+func (wb *workbench) members() []*workbench {
+	if wb.family == nil {
+		return []*workbench{wb}
+	}
+	out := make([]*workbench, 0, len(wb.family.members))
+	for _, x := range wb.family.members {
+		out = append(out, x)
+	}
+	return out
+}
+
+// switchDatabase puts the workbench of another database in this one's place.
+func (m *Model) switchDatabase(name string) tea.Cmd {
+	old := m.workbench
+	from, ok := old.conn.(connection.Databases)
+	if !ok || m.atHome() || name == from.Database() {
+		return nil
+	}
+	if old.family == nil {
+		old.family = &family{root: old.conn, members: map[string]*workbench{from.Database(): old}}
+	}
+	next, open := old.family.members[name], tea.Cmd(nil)
+	if next == nil {
+		next = m.newWorkbench(from.Sibling(name))
+		next.family = old.family
+		old.family.members[name] = next
+		open = next.start()
+	}
+	m.benches[m.cur] = next
+	if r, ok := old.conn.(connection.Resting); ok {
+		go r.Rest() // may wait on the network; the UI must not
+	}
+	return tea.Batch(open, m.switchTo(m.cur))
 }
 
 // newWorkbench is a workbench for a connection, not yet listed (see open).
@@ -54,7 +107,7 @@ func (m Model) Current() int { return m.cur }
 func (m Model) Workbenches() []string {
 	out := make([]string, len(m.benches))
 	for i, wb := range m.benches {
-		out[i] = wb.conn.Name()
+		out[i] = wb.conn.Name() // with the database, when it is not the default one
 	}
 	return out
 }
@@ -63,17 +116,18 @@ func (m Model) Workbenches() []string {
 // itself that counts, not its address: the same server saved twice is two.
 func (m Model) benchOf(c connection.Connection) int {
 	for i, wb := range m.benches {
-		if wb.conn == c {
+		if wb.root() == c {
 			return i
 		}
 	}
 	return -1
 }
 
-// benchByUID is the workbench whose tree asked for something, or nil.
+// benchByUID is the workbench whose tree asked for something, in whichever
+// workspace it is, or nil.
 func (m Model) benchByUID(uid int) *workbench {
-	for _, wb := range m.benches {
-		if wb.tree.UID(0) == uid {
+	for _, wb := range m.everyWorkbench() {
+		if wb.conn != nil && wb.tree.UID(0) == uid {
 			return wb
 		}
 	}
@@ -83,15 +137,19 @@ func (m Model) benchByUID(uid int) *workbench {
 // within runs fn with another workbench in place of the one on screen, for an
 // answer that arrives for a workbench in the background.
 func (m *Model) within(wb *workbench, fn func()) {
-	shown, cur := m.workbench, m.cur
+	shownSpace, shown := m.space, m.workbench
 	if wb == shown {
 		fn()
 		return
 	}
-	m.workbench, m.cur = wb, m.benchOf(wb.conn)
+	s := m.spaceOf(wb)
+	cur := s.cur
+	m.space, m.workbench = s, wb
+	m.cur = m.benchOf(wb.root())
 	fn()
 	m.bench.SetFocused(false)
-	m.workbench, m.cur = shown, cur
+	s.cur = cur
+	m.space, m.workbench = shownSpace, shown
 	m.relayout()
 }
 
@@ -154,14 +212,10 @@ func (m *Model) addWorkbench(wb *workbench, at int) tea.Cmd {
 }
 
 // dropWorkbench takes a workbench out: its tabs are closed (cancelling what they
-// had asked for) and the connection is closed. The one on screen, if it was that,
-// gives way to its neighbour, else to home.
+// had asked for) and the connection is closed, for every database it was on. The
+// one on screen, if it was that, gives way to its neighbour, else to home.
 func (m *Model) dropWorkbench(i int) {
-	wb := m.benches[i]
-	for len(wb.bench.Tabs()) > 0 {
-		wb.bench.CloseTab()
-	}
-	closeConn(wb.conn)
+	shutWorkbench(m.benches[i])
 	cur := m.cur
 	m.benches = append(m.benches[:i:i], m.benches[i+1:]...)
 	switch {
@@ -177,13 +231,23 @@ func (m *Model) dropWorkbench(i int) {
 	}
 }
 
+// shutWorkbench ends everything a workbench holds.
+func shutWorkbench(wb *workbench) {
+	for _, x := range wb.members() {
+		for len(x.bench.Tabs()) > 0 {
+			x.bench.CloseTab()
+		}
+		closeConn(x.conn)
+	}
+}
+
 // closeWorkbench closes a workbench for the user. A file is forgotten with it; a
 // saved connection stays at home, to be opened again.
 func (m *Model) closeWorkbench(i int) tea.Cmd {
 	if i < 0 || i >= len(m.benches) {
 		return nil
 	}
-	c := m.benches[i].conn
+	c := m.benches[i].root()
 	m.dropWorkbench(i)
 	if connection.OneOff(c) {
 		for j, x := range m.conns {
@@ -201,10 +265,14 @@ func (m *Model) closeWorkbench(i int) tea.Cmd {
 func (m *Model) syncRail() {
 	entries := make([]rail.Entry, len(m.benches))
 	for i, wb := range m.benches {
-		name := wb.conn.Name()
-		entries[i] = rail.Entry{Short: initials(name, connection.OneOff(wb.conn)), Label: name}
+		name := wb.root().Name()
+		label := name
+		if d, ok := wb.conn.(connection.Databases); ok && wb.conn != wb.root() {
+			label += " · " + d.Database()
+		}
+		entries[i] = rail.Entry{Short: initials(name, connection.OneOff(wb.root())), Label: label}
 	}
-	m.rail.Set(m.h, entries, m.cur)
+	m.rail.Set(m.h, entries, m.cur, m.colour)
 	m.syncList()
 }
 

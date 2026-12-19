@@ -42,12 +42,14 @@ type queryDone struct {
 }
 
 type queryState struct {
-	conn     int    // the connection this tab queries (its index in the app's list)
-	connName string // and its name, as the tab says it
-	run      RunFunc
-	format   []string // the formatter command (nil: the default)
-	lang     string   // the dialect's lexer name
-	id       int
+	protected bool   // ask before running what changes or removes data
+	confirm   string // the text waiting for a second run
+	conn      int    // the connection this tab queries (its index in the app's list)
+	connName  string // and its name, as the tab says it
+	run       RunFunc
+	format    []string // the formatter command (nil: the default)
+	lang      string   // the dialect's lexer name
+	id        int
 
 	editor      editor.Model
 	editorFocus bool // the editor has the keyboard (the results do otherwise)
@@ -330,6 +332,12 @@ func (t *Tab) runQuery() tea.Cmd {
 		t.status = "nothing to run: type a query first"
 		return nil
 	}
+	if verb := destructive(text); q.protected && verb != "" && q.confirm != text {
+		q.confirm = text
+		t.status = "protected workspace: this has " + verb + " in it · " + t.keys.Short(keymap.QueryRun) + " again to run it"
+		return nil
+	}
+	q.confirm = ""
 	ctx, cancel := context.WithCancel(context.Background())
 	q.cancel, q.running, q.err = cancel, true, nil
 	id, run := q.id, q.run
@@ -397,6 +405,9 @@ func (t *Tab) cancelQuery() {
 // queryKey handles a key in a query tab. It reports whether it used it.
 func (t *Tab) queryKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	q := t.query
+	if !t.keys.Is(keymap.QueryRun, msg) {
+		q.confirm = "" // any other key answers "no"
+	}
 	switch {
 	case t.keys.Is(keymap.QueryRun, msg):
 		return t.runQuery(), true
@@ -493,6 +504,7 @@ func (t *Tab) queryMouse(msg tea.MouseMsg) bool {
 // queryClick moves the keyboard to the part of the tab that was clicked.
 func (t *Tab) queryClick(x, y int) {
 	q := t.query
+	q.confirm = ""
 	switch p := image.Pt(x, y); {
 	case p.In(q.editorR):
 		q.setFocus(true)

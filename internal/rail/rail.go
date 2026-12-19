@@ -84,6 +84,7 @@ type Model struct {
 	// Current is the workbench shown, or Home.
 	Current int
 	Styles  Styles
+	Colour  string // the workspace's colour, "#rrggbb" or ""
 
 	height      int
 	offset      int // the first workbench drawn, when they do not all fit
@@ -95,11 +96,12 @@ type Model struct {
 // New returns a rail on home with no workbenches.
 func New() Model { return Model{Current: Home, Styles: DefaultStyles()} }
 
-// Set gives the rail its height, workbenches and current one, and scrolls so
-// that the current one is in view.
-func (m *Model) Set(height int, entries []Entry, current int) {
+// Set gives the rail its height, workbenches, current one and the workspace's
+// colour ("" for none), and scrolls so that the current one is in view.
+func (m *Model) Set(height int, entries []Entry, current int, colour string) {
 	moved := current != m.Current
 	m.height, m.Entries, m.Current = height, entries, current
+	m.Colour = colour
 	if v := m.fits(); moved && current >= 0 && v > 0 {
 		m.offset = min(max(m.offset, current-v+1), current)
 	}
@@ -108,11 +110,16 @@ func (m *Model) Set(height int, entries []Entry, current int) {
 
 // fits is how many workbenches there is room for.
 func (m Model) fits() int {
-	room := m.height - listRow
-	if HasToggle(m.height) {
-		room -= itemH
-	}
+	room := m.listBottom(m.height) - listRow
 	return max(room/itemH, 0)
+}
+
+// listBottom is the row the workbenches stop above.
+func (m Model) listBottom(height int) int {
+	if HasToggle(height) {
+		return height - itemH
+	}
+	return height
 }
 
 func (m *Model) clamp() { m.offset = min(max(m.offset, 0), max(len(m.Entries)-m.fits(), 0)) }
@@ -196,9 +203,9 @@ func (m Model) View(height int, sidebarOpen bool) string {
 	for y := range lines {
 		lines[y] = blank
 	}
-	bottom := height
-	if HasToggle(height) {
-		bottom -= itemH
+	bottom := m.listBottom(height)
+	if m.Colour != "" {
+		m.Styles.Accent = m.Styles.Accent.Foreground(lipgloss.Color(m.Colour))
 	}
 	// item draws a 3-row target: [accent bar][two cells] on every row.
 	item := func(top, i int, glyph, under string) {
@@ -229,7 +236,12 @@ func (m Model) View(height int, sidebarOpen bool) string {
 		}
 	}
 	if height >= listRow {
+		idle := m.Styles.Idle
+		if m.Colour != "" {
+			m.Styles.Idle = idle.Foreground(lipgloss.Color(m.Colour))
+		}
 		item(firstRow, Home, HomeGlyph, "")
+		m.Styles.Idle = idle
 	}
 	for n := 0; n < m.fits(); n++ {
 		i := m.offset + n

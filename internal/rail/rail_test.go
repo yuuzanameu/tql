@@ -9,7 +9,7 @@ import (
 
 func rail3(height, current int) Model {
 	m := New()
-	m.Set(height, []Entry{{"pr", "prod"}, {"st", "staging"}, {"pe", "people.csv"}}, current)
+	m.Set(height, []Entry{{"pr", "prod"}, {"st", "staging"}, {"pe", "people.csv"}}, current, "")
 	return m
 }
 
@@ -78,8 +78,8 @@ func TestMoreWorkbenchesThanRowsScrollToTheCurrentOne(t *testing.T) {
 		es = append(es, Entry{s, s})
 	}
 	m := New()
-	m.Set(13, es, 0) // room for home, two workbenches and the toggle
-	m.Set(13, es, 4)
+	m.Set(13, es, 0, "") // room for home, two workbenches and the toggle
+	m.Set(13, es, 4, "")
 	l := rows(m, 13, true)
 	if m.GlyphY(4) < 0 || l[m.GlyphY(4)] != "▎a4" || m.GlyphY(0) != -1 {
 		t.Fatalf("the current one is in view:\n%s", strings.Join(l, "\n"))
@@ -92,7 +92,7 @@ func TestMoreWorkbenchesThanRowsScrollToTheCurrentOne(t *testing.T) {
 	if m.GlyphY(5) < 0 {
 		t.Error("and to the end, no further")
 	}
-	m.Set(13, es, 4) // nothing changed: the scroll stays where the wheel left it
+	m.Set(13, es, 4, "") // nothing changed: the scroll stays where the wheel left it
 	if m.GlyphY(5) < 0 {
 		t.Error("scroll position kept")
 	}

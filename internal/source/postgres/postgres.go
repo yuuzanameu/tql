@@ -78,6 +78,17 @@ func New(cfg Config) (*Client, error) {
 	return &Client{cfg: cfg, pool: pool, wcfg: wc}, nil
 }
 
+// Rest drops the connections that are not in use, and those in use once they are
+// done, so that nothing keeps the database busy. The next use connects again.
+func (c *Client) Rest() {
+	c.pool.Reset()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.writer != nil {
+		c.writer.Reset()
+	}
+}
+
 // Close ends every connection.
 func (c *Client) Close() {
 	c.pool.Close()

@@ -54,6 +54,13 @@ func New(tab *Tab) Model {
 	return m
 }
 
+// SetProtected makes every query editor ask before it runs something destructive.
+func (m Model) SetProtected(on bool) {
+	for _, t := range m.tabs {
+		t.SetProtected(on)
+	}
+}
+
 // SetHint changes what the bench says while nothing is open.
 func (m *Model) SetHint(s string) { m.hint = s }
 

@@ -110,7 +110,7 @@ func (h *harness) sidebarLine(y int) string {
 // box and a spacer).
 func (h *harness) treeRowXY(i int) (int, int) {
 	r := h.m.Shell().Rects().Sidebar
-	return r.Min.X + 4, r.Min.Y + 3 + i - h.m.Tree().Offset()
+	return r.Min.X + 4, h.m.innerSidebar(r).Min.Y + 3 + i - h.m.Tree().Offset()
 }
 
 func (h *harness) clickTreeRow(i int) {

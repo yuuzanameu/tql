@@ -16,6 +16,7 @@ import (
 	"tql/internal/connection"
 	"tql/internal/keymap"
 	"tql/internal/source/memory"
+	"tql/internal/workspace"
 )
 
 // loadConfig reads the settings file. A file at the default place is optional; one
@@ -57,6 +58,24 @@ func connections(files []string, format string, fakeRows, fakeCols int, latency 
 	return conns, nil
 }
 
+// checkWorkspace fails at once for a workspace that is not there or cannot be read.
+func checkWorkspace(spaces workspace.Dir, name string) error {
+	if name == workspace.Default {
+		return nil
+	}
+	all, err := spaces.List()
+	if err != nil {
+		return err
+	}
+	for _, e := range all {
+		if e.Name == name {
+			_, err := spaces.Load(name)
+			return err
+		}
+	}
+	return fmt.Errorf("there is no workspace called %s in %s", name, spaces.Path)
+}
+
 // usageHeader is the first line of the help text. It shows only the program's
 // name: os.Args[0] is whatever path the program was started by, and under `go run`
 // that is a temporary build directory.
@@ -78,12 +97,13 @@ func main() {
 	latency := flag.Duration("latency", 0, "artificial per-request latency for -fake, e.g. 150ms")
 	printKeys := flag.Bool("print-keys", false, "print every key binding in force, as settings-file tables to copy and edit, and exit")
 	writeKeys := flag.Bool("write-keys", false, "write the default key bindings into the settings file, replacing its [keys.*] tables (the old file is kept as .bak), and exit")
-	configPath := flag.String("config", "", "settings file with saved connections (default: $XDG_CONFIG_HOME/tql/config.toml)")
+	inWorkspace := flag.String("workspace", "", "workspace to start in (default: the one in the settings file)")
+	configPath := flag.String("config", "", "settings file; the workspaces folder is beside it (default: $XDG_CONFIG_HOME/tql/config.toml)")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "%s\n\n", usageHeader(os.Args[0]))
 		fmt.Fprintln(os.Stderr, "A .json file must hold an array of objects; a .csv file needs a header row.")
 		fmt.Fprintln(os.Stderr, "Each file opens in a workbench of its own. With no file, tql starts at home.")
-		fmt.Fprintln(os.Stderr, "Saved connections (Typesense, Postgres) are listed at home; they come from the settings file, see -config.")
+		fmt.Fprintln(os.Stderr, "Saved connections (Typesense, Postgres) are listed at home; they are kept in the workspaces folder beside the settings file.")
 		fmt.Fprintln(os.Stderr)
 		flag.PrintDefaults()
 	}
@@ -92,6 +112,21 @@ func main() {
 	// With no file the app simply opens, empty; the usage text is only for -h and
 	// -help (the flag package prints it and exits).
 	files := flag.Args()
+	path := *configPath
+	if path == "" {
+		path = config.DefaultPath()
+	}
+	spaces := workspace.Beside(path)
+	notice := ""
+	if !*printKeys && !*writeKeys {
+		backup, err := config.MoveToWorkspace(path, spaces.Store(workspace.Default).Path)
+		if err != nil {
+			fatal(err)
+		}
+		if backup != "" {
+			notice = "connections moved to workspaces/default · backup: " + filepath.Base(backup)
+		}
+	}
 	cfg, err := loadConfig(*configPath, *configPath != "" && !*writeKeys) // -write-keys may create the file
 	if err != nil {
 		fatal(err)
@@ -105,17 +140,26 @@ func main() {
 		return
 	}
 	if *writeKeys {
-		path := *configPath
-		if path == "" {
-			path = config.DefaultPath()
-		}
 		if err := writeDefaultKeys(path); err != nil {
 			fatal(err)
 		}
 		fmt.Printf("tql: key bindings written to %s (any [keys.*] there was replaced; the old file is %s.bak); edit them there\n", path, path)
 		return
 	}
-	saved := cfg.Connections(os.Getenv)
+	def, err := spaces.Load(workspace.Default)
+	if err != nil {
+		fatal(err)
+	}
+	saved := def.Connections(os.Getenv)
+	tint, err := def.Tint()
+	if err != nil {
+		fatal(err)
+	}
+	if *inWorkspace != "" {
+		if err := checkWorkspace(spaces, *inWorkspace); err != nil {
+			fatal(err)
+		}
+	}
 	fileConns, err := connections(files, *format, *fakeRows, *fakeCols, *latency)
 	if err != nil {
 		fatal(err)
@@ -125,12 +169,10 @@ func main() {
 	// The mouse reports far more motion than can be drawn; without this the hover
 	// trails a quick pointer (see app.MotionThrottle).
 	throttle := app.NewMotionThrottle(motionInterval)
-	storePath := *configPath
-	if storePath == "" {
-		storePath = config.DefaultPath()
-	}
+	store := spaces.Store(workspace.Default)
 	p := tea.NewProgram(
-		app.New(app.Options{Connections: conns, PageSize: *pageSize, OpenFirst: true, Keymap: km, Format: cfg.Format.Command, Store: config.Store{Path: storePath}, StorePath: storePath}),
+		app.New(app.Options{Connections: conns, PageSize: *pageSize, OpenFirst: true, Keymap: km, Format: cfg.Format.Command, Store: store, StorePath: store.Path, Notice: notice,
+			Colour: tint, Protected: def.Protected, Workspaces: spaces, Workspace: *inWorkspace}),
 		tea.WithFilter(throttle.Filter),
 	)
 	throttle.Attach(p)

@@ -76,7 +76,7 @@ func TestMistakesAreNamedPrecisely(t *testing.T) {
 		{"both keys", "[[connection]]\nkind='typesense'\nhost='h'\napi_key='k'\napi_key_env='X'", "not both"},
 		{"env unset", "[[connection]]\nkind='typesense'\nhost='h'\napi_key_env='NOPE'", "api_key_env NOPE is not set"},
 		{"typo", "[[connection]]\nkind='typesense'\nhost='h'\napi_kye='k'", "unknown setting connection.api_kye"},
-		{"typo at the top", "colour='red'", "unknown setting colour"},
+		{"typo at the top", "colr='red'", "unknown setting colr"},
 		{"duplicate", "[[connection]]\nname='a'\nkind='typesense'\nhost='h'\napi_key='k'\n[[connection]]\nname='a'\nkind='typesense'\nhost='h2'\napi_key='k'", `another connection is already called "a"`},
 		{"duplicate default names", "[[connection]]\nkind='typesense'\nhost='h'\napi_key='k'\n[[connection]]\nkind='typesense'\nhost='h'\napi_key='k2'", `already called "h:8108"`},
 		{"postgres without a database", "[[connection]]\nkind='postgres'\nhost='h'", "needs a database"},

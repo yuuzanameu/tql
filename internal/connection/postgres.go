@@ -56,6 +56,15 @@ func (c *pgConn) Close() error {
 	return nil
 }
 
+// Rest drops the idle connections to this database (see postgres.Client.Rest).
+func (c *pgConn) Rest() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.client != nil {
+		c.client.Rest()
+	}
+}
+
 // Postgres is a connection to one database: its schemas are headings in the
 // sidebar and their tables, views and materialized views the objects. It only
 // ever reads.
@@ -173,8 +182,8 @@ func (c *pgConn) Databases(ctx context.Context) ([]string, error) {
 	return cl.Databases(ctx)
 }
 
-// Sibling is a connection to another database of the same server. Asking for the
-// database of the connection the family started from gives its equal, by name.
+// Sibling is a connection to another database of the same server. It is named
+// after the one the family started from, with its database.
 func (c *pgConn) Sibling(database string) Connection {
 	root := c
 	if c.root != nil {

@@ -1,12 +1,17 @@
-// Package config reads tql's settings file: saved connections that are there
-// when the program starts. Reading only: tql never writes the file, so editing a
-// connection inside the program lasts for that session.
+// Package config reads and edits tql's settings files, which have one format:
+// config.toml holds what applies everywhere ([keys.*], [format]) and each
+// workspace's workspace.toml its connections, colour and protected.
 //
 //	# $XDG_CONFIG_HOME/tql/config.toml  (or ~/.config/tql/config.toml)
 //
 //	[keys.table]                        # optional: change what keys do (tql -print-keys
 //	page_next = "n"                     # lists every action and its keys)
 //	retry = []                          # an empty list unbinds an action
+//
+//	# $XDG_CONFIG_HOME/tql/workspaces/default/workspace.toml
+//
+//	colour = "red"                      # optional
+//	protected = true                    # ask before a destructive query
 //
 //	[[connection]]
 //	name = "prod"                       # what the sidebar shows (default host:port)
@@ -105,6 +110,12 @@ func (c *Connection) checkSSH() error {
 type Config struct {
 	Entries []Connection `toml:"connection"`
 
+	// The workspace's own settings: in a workspace.toml, or in config.toml for the
+	// default workspace. See Tint.
+	Colour    string `toml:"colour"`
+	Color     string `toml:"color"`
+	Protected bool   `toml:"protected"`
+
 	// Format says how the query editor formats SQL: a program that reads the text on
 	// standard input and writes the result on standard output.
 	Format Format `toml:"format"`
@@ -202,6 +213,9 @@ func Parse(text string, getenv func(string) string) (Config, error) {
 		return Config{}, fmt.Errorf("unknown setting %s", key)
 	}
 	if _, err := cfg.Keymap(); err != nil {
+		return Config{}, err
+	}
+	if _, err := cfg.Tint(); err != nil {
 		return Config{}, err
 	}
 	seen := map[string]bool{}

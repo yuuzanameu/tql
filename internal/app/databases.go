@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"image"
 	"strings"
 	"time"
 
@@ -16,8 +15,8 @@ import (
 )
 
 // The databases pop-up lists what else is on the workbench's server. Picking one
-// opens a workbench of its own for it, so nothing ever changes database under a
-// tab that is already open.
+// switches the workbench to it: tree, tabs and query text are that database's, so
+// nothing ever changes database under a tab that is already open.
 
 const (
 	pickerW    = 36
@@ -44,25 +43,6 @@ type databasesMsg struct {
 func (m Model) hasDatabases() bool {
 	_, ok := m.conn.(connection.Databases)
 	return ok
-}
-
-// treeRect leaves the sidebar's last line to the databases button, where there is one.
-func (m Model) treeRect(r image.Rectangle) image.Rectangle {
-	if m.hasDatabases() && r.Dy() > 1 {
-		r.Max.Y--
-	}
-	return r
-}
-
-func (m Model) onDatabasesButton(x, y int) bool {
-	r := m.shell.Rects()
-	return m.treeShowing() && m.hasDatabases() && image.Pt(x, y).In(r.Sidebar) && y == r.Sidebar.Max.Y-1
-}
-
-func (m Model) databasesButton(w int) string {
-	text := ansi.Truncate(" ⇄ databases…  "+m.keys.Short(keymap.Databases), w, "…")
-	pad := strings.Repeat(" ", max(w-ansi.StringWidth(text), 0))
-	return lipgloss.NewStyle().Foreground(lipgloss.Color("#7FA6B0")).Background(theme.Chrome).Render(text + pad)
 }
 
 // openDatabases shows the pop-up and asks the server.
@@ -99,30 +79,14 @@ func (p *databasePicker) move(i int) {
 	p.offset = min(max(p.offset, p.cursor-pickerRows+1), p.cursor)
 }
 
-// openDatabase goes to the workbench of the picked database, making one if needed.
-// The connection's own database, and one already saved, are those workbenches.
+// openDatabase switches the workbench to the picked database.
 func (m *Model) openDatabase(i int) tea.Cmd {
 	p := m.databases
 	if p == nil || i < 0 || i >= len(p.names) {
 		return nil
 	}
 	m.databases = nil
-	name := p.names[i]
-	if name == p.from.Database() {
-		return nil
-	}
-	sib := p.from.Sibling(name)
-	for j, wb := range m.benches {
-		if wb.conn.Name() == sib.Name() {
-			return m.switchTo(j)
-		}
-	}
-	for j, c := range m.conns {
-		if !connection.OneOff(c) && c.Name() == sib.Name() {
-			return m.openWorkbench(j, -1)
-		}
-	}
-	return m.addWorkbench(m.newWorkbench(sib), m.cur+1)
+	return m.switchDatabase(p.names[i])
 }
 
 func (m *Model) databaseKey(msg tea.KeyPressMsg) tea.Cmd {
@@ -202,7 +166,7 @@ func (m Model) databaseBox() (box string, x, y int) {
 		}
 		lines = append(lines, line(mark+p.names[i], style))
 	}
-	lines = append(lines, "", line("enter opens a workbench · esc", dim))
+	lines = append(lines, "", line("enter switches · esc", dim))
 	box = lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(lipgloss.Color("#2F6F7E")).

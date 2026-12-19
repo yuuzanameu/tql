@@ -26,6 +26,7 @@ import (
 	"tql/internal/table"
 	"tql/internal/theme"
 	"tql/internal/viewer"
+	"tql/internal/workspace"
 )
 
 // Focus says which pane gets the keyboard.
@@ -49,13 +50,15 @@ var (
 	tooltips = lipgloss.NewStyle().Foreground(lipgloss.Color("#EEE8D5")).Background(theme.Raised)
 )
 
-// Model is the whole application. The embedded workbench is the one on screen:
-// an open connection's, or home.
+// Model is the whole application. The embedded space is the workspace on screen,
+// and the embedded workbench the one of its workbenches that is shown: an open
+// connection's, or home.
 type Model struct {
+	*space
 	*workbench
-	home    *workbench
-	benches []*workbench // the open workbenches, in the order of the rail
-	cur     int          // the one on screen, or rail.Home
+	spaces     []*space // the default one first
+	workspaces Workspaces
+	switcher   *switcher // the list of workspaces, while it is up
 
 	shell     layout.Shell
 	rail      rail.Model
@@ -68,12 +71,10 @@ type Model struct {
 	heldKey   *tea.KeyPressMsg // the chord's first key, to type if no chord follows (Insert mode)
 	pending   string           // the first key of a two-key chord (next_tab, prev_tab), waiting for the second
 	keys      keymap.Map       // what each key does
-	store     ConnectionStore
-	storeNote string // where saved connections are kept, as the pop-up says it
-	modal     bool   // the keys & mouse help box is open
+	modal     bool             // the keys & mouse help box is open
 	w, h      int
+	sideHover int // which of the sidebar's fixed lines the pointer is on
 
-	conns     []connection.Connection
 	pageSize  int
 	candDirty bool     // the tables and columns the editor completes may have changed
 	format    []string // the query editor's formatter command
@@ -107,6 +108,16 @@ type Options struct {
 	Keymap keymap.Map
 	// Format is the command that formats SQL in the query editor (nil: sqlfluff).
 	Format []string
+	// Colour ("#rrggbb") and Protected are the default workspace's.
+	Colour    string
+	Protected bool
+	// Notice is said once at the start, until the first key or click.
+	Notice string
+	// Workspaces, if set, holds the other workspaces.
+	Workspaces Workspaces
+	// Workspace is the one to start in (default: the default one). Files given to
+	// open are opened there.
+	Workspace string
 	// Tab is a tab that is open from the start (for tests and simple setups).
 	Tab *bench.Tab
 }
@@ -120,39 +131,65 @@ func New(o Options) Model {
 	if km.IsZero() {
 		km = keymap.Default()
 	}
-	home := &workbench{tree: sidebar.New(nil), bench: bench.New(o.Tab), focus: FocusSidebar, opened: true}
-	home.tree.SetKeymap(km)
-	home.bench.SetHint("Nothing open. Pick a connection in the sidebar.")
 	m := Model{
-		keys:      km,
-		shell:     layout.New(layout.DefaultConfig()),
-		rail:      rail.New(),
-		list:      connlist.New(),
-		workbench: home,
-		home:      home,
-		cur:       rail.Home,
-		now:       time.Now,
-		conns:     o.Connections,
-		pageSize:  o.PageSize,
-		format:    o.Format,
-		openFirst: o.OpenFirst,
+		keys:       km,
+		shell:      layout.New(layout.DefaultConfig()),
+		rail:       rail.New(),
+		list:       connlist.New(),
+		now:        time.Now,
+		pageSize:   o.PageSize,
+		format:     o.Format,
+		openFirst:  o.OpenFirst,
+		workspaces: o.Workspaces,
 	}
-	m.store, m.storeNote = o.Store, tilde(o.StorePath)
-	m.list.SetKeymap(km)
+	def := m.newSpace(workspace.Default)
+	def.loaded, def.conns, def.colour, def.protected = true, o.Connections, o.Colour, o.Protected
+	def.store, def.storeNote = o.Store, tilde(o.StorePath)
 	if o.Tab != nil {
+		def.home.bench = bench.New(o.Tab)
 		o.Tab.SetKeymap(km)
 	}
+	m.spaces = []*space{def}
+	m.space, m.workbench = def, def.home
+	m.list.SetKeymap(km)
+
+	problem := m.rescan()
+	if o.Workspace != "" && o.Workspace != workspace.Default {
+		for _, s := range m.spaces[1:] {
+			if s.name != o.Workspace {
+				continue
+			}
+			if problem = m.load(s); problem == nil {
+				m.space, m.workbench = s, s.home
+			}
+		}
+	}
+	// Files (among the default's connections) are opened in the workspace started in.
+	var files []connection.Connection
+	def.conns = nil
 	for _, c := range o.Connections {
 		if connection.OneOff(c) {
-			wb := m.newWorkbench(c)
-			wb.opened = !o.OpenFirst
-			m.benches = append(m.benches, wb)
+			files = append(files, c)
+		} else {
+			def.conns = append(def.conns, c)
 		}
+	}
+	for _, c := range files {
+		m.conns = append(m.conns, c)
+		wb := m.newWorkbench(c)
+		wb.opened = !o.OpenFirst
+		m.benches = append(m.benches, wb)
 	}
 	if len(m.benches) > 0 {
 		m.cur, m.workbench = 0, m.benches[0]
 	}
 	m.syncRail()
+	switch {
+	case problem != nil:
+		m.flash(problem.Error())
+	case o.Notice != "":
+		m.flash(o.Notice)
+	}
 	return m
 }
 
@@ -186,7 +223,7 @@ func (m Model) Connections() []connection.Connection { return m.conns }
 
 // Init lists the files that were given and starts loading anything already open.
 func (m Model) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.home.bench.Init()}
+	cmds := []tea.Cmd{m.spaces[0].home.bench.Init()}
 	for _, wb := range m.benches {
 		cmds = append(cmds, wb.bench.Init(), wb.tree.Init())
 	}
@@ -199,8 +236,9 @@ func (m *Model) relayout() {
 	m.shell.Resize(m.w, m.h)
 	r := m.shell.Rects()
 	m.bench.SetRect(r.Bench)
-	m.tree.SetRect(m.treeRect(r.Sidebar)) // empty when the sidebar is hidden
-	m.list.SetRect(r.Sidebar)
+	inner := m.innerSidebar(r.Sidebar) // empty when the sidebar is hidden
+	m.tree.SetRect(inner)
+	m.list.SetRect(inner)
 	m.placeForm()
 	if !r.SidebarVisible {
 		m.focus = FocusBench // a hidden sidebar cannot hold the focus
@@ -247,6 +285,7 @@ type ConnectionStore interface {
 // persist saves what a form asked for, if it concerns a saved connection, and
 // returns the reason it could not (or "").
 func (m *Model) persist(msg tea.Msg) string {
+	m.follow()
 	switch msg := msg.(type) {
 	case connform.SaveMsg:
 		var old connection.Connection
@@ -546,6 +585,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.String() == "ctrl+z" {
 			return m, nil
 		}
+		if m.switcher != nil {
+			return m, m.switcherKey(msg)
+		}
 		if m.databases != nil {
 			return m, m.databaseKey(msg)
 		}
@@ -658,7 +700,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case tea.PasteMsg:
-		if m.databases != nil {
+		if m.switcher != nil || m.databases != nil {
 			return m, nil
 		}
 		if m.formOpen {
@@ -692,8 +734,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	default:
 		// Anything else (a page of rows, a query's answer) may be for a workbench in
 		// the background: each tab takes only what is its own.
-		cmds := make([]tea.Cmd, 0, len(m.benches)+1)
-		for _, wb := range append([]*workbench{m.home}, m.benches...) {
+		var cmds []tea.Cmd
+		for _, wb := range m.everyWorkbench() {
 			var c tea.Cmd
 			wb.bench, c = wb.bench.Update(msg)
 			cmds = append(cmds, c)
@@ -791,6 +833,8 @@ func (m *Model) shellKeyAlone(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		return nil, true
 	case m.keys.Is(keymap.CloseWorkbench, msg):
 		return m.closeWorkbench(m.cur), true
+	case m.keys.Is(keymap.Workspaces, msg):
+		return m.openSwitcher(), true
 	case m.keys.Is(keymap.Databases, msg):
 		return m.openDatabases(), true
 	case m.keys.Is(keymap.CloseTab, msg):
@@ -812,6 +856,9 @@ func (m *Model) shellKeyAlone(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 // divider and focus. It returns done=true when the event needs no further
 // routing; otherwise the bench gets it.
 func (m Model) mouse(msg tea.MouseMsg) (Model, tea.Cmd, bool) {
+	if m.switcher != nil {
+		return m, m.switcherMouse(msg), true
+	}
 	if m.databases != nil {
 		return m, m.databaseMouse(msg), true
 	}
@@ -838,7 +885,7 @@ func (m Model) mouse(msg tea.MouseMsg) (Model, tea.Cmd, bool) {
 	case tea.MouseClickMsg:
 		if ev.Button == tea.MouseMiddle && layout.In(r.Rail, ev.X, ev.Y) {
 			// As on a tab, the middle button closes a workbench.
-			if i, ok := m.rail.ItemAt(ev.X-r.Rail.Min.X, ev.Y); ok && i != rail.Home {
+			if i, ok := m.rail.ItemAt(ev.X-r.Rail.Min.X, ev.Y); ok && i >= 0 {
 				return m, m.closeWorkbench(i), true
 			}
 			return m, nil, true
@@ -863,8 +910,10 @@ func (m Model) mouse(msg tea.MouseMsg) (Model, tea.Cmd, bool) {
 		case layout.In(r.Rail, ev.X, ev.Y):
 			cmd := m.clickRail(ev.X-r.Rail.Min.X, ev.Y)
 			return m, tea.Batch(cmd, m.bench.Prefetch()), true
-		case m.onDatabasesButton(ev.X, ev.Y):
+		case m.sideAt(ev.X, ev.Y) == sideDatabase:
 			return m, m.openDatabases(), true
+		case m.sideAt(ev.X, ev.Y) == sideWorkspace:
+			return m, m.openSwitcher(), true
 		case r.SidebarVisible && layout.In(r.Sidebar, ev.X, ev.Y):
 			m.setFocus(FocusSidebar)
 			var cmd tea.Cmd
@@ -892,6 +941,7 @@ func (m Model) mouse(msg tea.MouseMsg) (Model, tea.Cmd, bool) {
 			}
 		}
 		m.followPointer(ev, r)
+		m.sideHover = m.sideAt(ev.X, ev.Y)
 		m.dividerHot = r.SidebarVisible && layout.In(r.Divider, ev.X, ev.Y)
 		inRail := layout.In(r.Rail, ev.X, ev.Y)
 		item, ok := m.rail.ItemAt(ev.X-r.Rail.Min.X, ev.Y)
@@ -964,8 +1014,12 @@ func (m Model) View() tea.View {
 		out = "terminal too small"
 	} else {
 		out = m.compose()
-		if !m.modal && !m.formOpen && m.databases == nil {
+		if !m.modal && !m.formOpen && m.databases == nil && m.switcher == nil {
 			out = m.withTooltip(out)
+		}
+		if m.switcher != nil {
+			box, x, y := m.switcherBox()
+			out = overlay(out, m.w, m.h, box, x, y)
 		}
 		if m.databases != nil {
 			box, x, y := m.databaseBox()
@@ -988,7 +1042,7 @@ func (m Model) View() tea.View {
 	v.MouseMode = tea.MouseModeAllMotion // hover needs motion events
 	// The query editor's cursor is the terminal's own: a bar while typing, a block
 	// otherwise. Nothing else on screen has a text cursor; a pop-up hides it.
-	if m.focus == FocusBench && !m.modal && !m.formOpen && m.databases == nil {
+	if m.focus == FocusBench && !m.modal && !m.formOpen && m.databases == nil && m.switcher == nil {
 		if x, y, bar, ok := m.bench.EditorCursorCell(); ok {
 			shape := tea.CursorBlock
 			if bar {
@@ -1014,11 +1068,12 @@ func (m Model) compose() string {
 			sl = strings.Split(m.list.View(), "\n")
 		} else {
 			sl = strings.Split(m.tree.View(), "\n")
-			if m.hasDatabases() {
-				sl = append(sl, m.databasesButton(r.Sidebar.Dx()))
-			}
 		}
+		sl = m.sidebarLines(r.Sidebar, sl)
 		style := divIdle
+		if m.colour != "" {
+			style = style.Foreground(lipgloss.Color(m.colour))
+		}
 		switch {
 		case m.dragging:
 			style = divDrag
@@ -1133,7 +1188,7 @@ func (m *Model) takeKeyboardForOpen() {
 // while a button is held (a drag), while a pane is capturing typing (a filter box
 // or a search), and while a pop-up or the help box is up.
 func (m *Model) followPointer(ev tea.MouseMotionMsg, r layout.Rects) {
-	if ev.Button != tea.MouseNone || m.formOpen || m.modal || m.databases != nil || m.dragging {
+	if ev.Button != tea.MouseNone || m.formOpen || m.modal || m.databases != nil || m.switcher != nil || m.dragging {
 		return
 	}
 	switch {
@@ -1198,6 +1253,7 @@ func (m *Model) newQuery() tea.Cmd {
 	}
 	t := bench.NewQueryTab(0, c.Name(), q.RunQuery, m.pageSize, m.keys)
 	t.SetFormatter(m.format)
+	t.SetProtected(m.protected)
 	m.candDirty = true
 	if l, ok := c.(connection.QueryLanguage); ok {
 		t.SetLanguage(l.QueryLanguage())
