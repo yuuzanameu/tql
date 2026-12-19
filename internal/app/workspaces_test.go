@@ -272,3 +272,24 @@ func TestTheConnectionIsNamedUnderItsWorkspace(t *testing.T) {
 	h.click(x, y) // the whole block opens the switcher
 	h.wantText("Workspaces")
 }
+
+func TestTheWorkspaceOnScreenIsRemembered(t *testing.T) {
+	d := spaces(t, map[string]string{"prod": ""})
+	var last string
+	h := inSpaces(t, Options{Workspaces: d, Workspace: "prod", Remember: func(n string) { last = n }})
+	if last != "prod" {
+		t.Fatalf("where it started: %q", last)
+	}
+	h.press('k', tea.ModCtrl)
+	h.key("up")
+	h.press(tea.KeyEnter, 0)
+	if h.m.Workspace() != "default" || last != "default" {
+		t.Errorf("on %q, remembered %q", h.m.Workspace(), last)
+	}
+	// One that has gone means default.
+	last = ""
+	h = inSpaces(t, Options{Workspaces: d, Workspace: "gone", Remember: func(n string) { last = n }})
+	if h.m.Workspace() != "default" || last != "default" {
+		t.Errorf("on %q, remembered %q", h.m.Workspace(), last)
+	}
+}

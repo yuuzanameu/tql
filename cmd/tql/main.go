@@ -16,6 +16,7 @@ import (
 	"tql/internal/connection"
 	"tql/internal/keymap"
 	"tql/internal/source/memory"
+	"tql/internal/state"
 	"tql/internal/workspace"
 )
 
@@ -97,7 +98,7 @@ func main() {
 	latency := flag.Duration("latency", 0, "artificial per-request latency for -fake, e.g. 150ms")
 	printKeys := flag.Bool("print-keys", false, "print every key binding in force, as settings-file tables to copy and edit, and exit")
 	writeKeys := flag.Bool("write-keys", false, "write the default key bindings into the settings file, replacing its [keys.*] tables (the old file is kept as .bak), and exit")
-	inWorkspace := flag.String("workspace", "", "workspace to start in (default: the one in the settings file)")
+	inWorkspace := flag.String("workspace", "", "workspace to start in (default: the one you were last in)")
 	configPath := flag.String("config", "", "settings file; the workspaces folder is beside it (default: $XDG_CONFIG_HOME/tql/config.toml)")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "%s\n\n", usageHeader(os.Args[0]))
@@ -160,6 +161,21 @@ func main() {
 			fatal(err)
 		}
 	}
+	// The workspace last on screen, unless one was asked for. One that has gone
+	// since means default. Failing to write it down is not worth a complaint.
+	start, remember := *inWorkspace, func(string) {}
+	if statePath := state.DefaultPath(); statePath != "" {
+		last := state.Load(statePath)
+		if start == "" {
+			start = last.Workspace
+		}
+		remember = func(name string) {
+			if name != last.Workspace {
+				last.Workspace = name
+				_ = state.Save(statePath, last)
+			}
+		}
+	}
 	fileConns, err := connections(files, *format, *fakeRows, *fakeCols, *latency)
 	if err != nil {
 		fatal(err)
@@ -172,7 +188,7 @@ func main() {
 	store := spaces.Store(workspace.Default)
 	p := tea.NewProgram(
 		app.New(app.Options{Connections: conns, PageSize: *pageSize, OpenFirst: true, Keymap: km, Format: cfg.Format.Command, Store: store, StorePath: store.Path, Notice: notice,
-			Colour: tint, Protected: def.Protected, Workspaces: spaces, Workspace: *inWorkspace}),
+			Colour: tint, Protected: def.Protected, Workspaces: spaces, Workspace: start, Remember: remember}),
 		tea.WithFilter(throttle.Filter),
 	)
 	throttle.Attach(p)

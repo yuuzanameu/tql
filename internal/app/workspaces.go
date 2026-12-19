@@ -184,9 +184,17 @@ func (m *Model) enter(s *space) tea.Cmd {
 	m.tree.SetFocused(false)
 	m.list.SetFocused(false)
 	m.space, m.workbench = s, s.shown()
+	m.remember()
 	m.candDirty = true
 	m.relayout()
 	return m.bench.Prefetch()
+}
+
+// remember passes on which workspace is on screen.
+func (m Model) remember() {
+	if m.onWorkspace != nil {
+		m.onWorkspace(m.name)
+	}
 }
 
 // spaceOf is the workspace a workbench is in.
@@ -246,6 +254,7 @@ func (m *Model) openSwitcher() tea.Cmd {
 	} else if err := m.load(m.space); err != nil {
 		p.problem = err.Error()
 	}
+	m.remember()
 	for i, s := range m.spaces {
 		if s == m.space {
 			p.move(i, len(m.spaces)+1)

@@ -57,9 +57,10 @@ var (
 type Model struct {
 	*space
 	*workbench
-	spaces     []*space // the default one first
-	workspaces Workspaces
-	switcher   *switcher // the list of workspaces, while it is up
+	spaces      []*space // the default one first
+	workspaces  Workspaces
+	onWorkspace func(string)
+	switcher    *switcher // the list of workspaces, while it is up
 
 	shell     layout.Shell
 	rail      rail.Model
@@ -112,6 +113,8 @@ type Options struct {
 	// Colour ("#rrggbb") and Protected are the default workspace's.
 	Colour    string
 	Protected bool
+	// Remember, if set, is told the name of the workspace on screen, for next time.
+	Remember func(workspace string)
 	// Notice is said once at the start, until the first key or click.
 	Notice string
 	// Workspaces, if set, holds the other workspaces.
@@ -164,6 +167,11 @@ func New(o Options) Model {
 				m.space, m.workbench = s, s.home
 			}
 		}
+	}
+	// Not if the one asked for could not be read: it is still the one to come back to.
+	m.onWorkspace = o.Remember
+	if problem == nil {
+		m.remember()
 	}
 	// Files (among the default's connections) are opened in the workspace started in.
 	var files []connection.Connection

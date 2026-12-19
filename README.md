@@ -25,6 +25,8 @@ Everything you configure is in plain files you can edit by hand:
 
 ## Workspaces
 
+tql starts in the workspace you were last in (kept in `~/.local/state/tql/`).
+
 A workspace is a named set of connections, and it is just a folder. Its name is
 the workspace's name. The current one is named at the bottom of the sidebar; click
 it (or `ctrl+k`) to switch, make one, or delete one with its `×`. Rename the folder
