@@ -363,6 +363,7 @@ func TestAfterAClosedTunnelTheNextDialLogsInAgain(t *testing.T) {
 
 func TestNoUserIsAnError(t *testing.T) {
 	t.Setenv("USER", "")
+	t.Setenv("USERNAME", "") // Windows's name for it
 	if _, err := (Config{Host: "h", ConfigFile: filepath.Join(t.TempDir(), "none")}).resolve(); err == nil {
 		t.Error("a user is needed")
 	}
