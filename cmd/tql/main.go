@@ -100,7 +100,7 @@ func main() {
 	printKeys := flag.Bool("print-keys", false, "print every key binding in force, as settings-file tables to copy and edit, and exit")
 	writeKeys := flag.Bool("write-keys", false, "write the default key bindings into the settings file, replacing its [keys.*] tables (the old file is kept as .bak), and exit")
 	inWorkspace := flag.String("workspace", "", "workspace to start in (default: the one you were last in)")
-	configPath := flag.String("config", "", "settings file; the workspaces folder is beside it (default: $XDG_CONFIG_HOME/tql/config.toml)")
+	configPath := flag.String("config", "", "settings file; the workspaces and queries folders are beside it (default: "+config.DefaultPath()+")")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "%s\n\n", usageHeader(os.Args[0]))
 		fmt.Fprintln(os.Stderr, "A .json file must hold an array of objects; a .csv file needs a header row.")

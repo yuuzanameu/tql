@@ -350,11 +350,7 @@ func trimPath(err error) error {
 }
 
 func agentSigners() ([]ssh.Signer, error) {
-	sock := os.Getenv("SSH_AUTH_SOCK")
-	if sock == "" {
-		return nil, errors.New("no ssh-agent")
-	}
-	conn, err := net.DialTimeout("unix", sock, 2*time.Second)
+	conn, err := dialAgent()
 	if err != nil {
 		return nil, err
 	}

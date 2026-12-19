@@ -60,6 +60,7 @@ import (
 
 	"tql/internal/connection"
 	"tql/internal/keymap"
+	"tql/internal/paths"
 )
 
 // Connection is one [[connection]] table.
@@ -160,17 +161,14 @@ func overrides(raw any) (keymap.Overrides, error) {
 	return out, nil
 }
 
-// DefaultPath is where the file is looked for: $XDG_CONFIG_HOME/tql/config.toml,
-// or ~/.config/tql/config.toml.
+// DefaultPath is where the file is looked for: config.toml in tql's settings
+// folder (see package paths).
 func DefaultPath() string {
-	if dir := os.Getenv("XDG_CONFIG_HOME"); dir != "" {
-		return filepath.Join(dir, "tql", "config.toml")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
+	dir := paths.Config()
+	if dir == "" {
 		return ""
 	}
-	return filepath.Join(home, ".config", "tql", "config.toml")
+	return filepath.Join(dir, "config.toml")
 }
 
 // Load reads and checks the file at path. A file that is not there is an empty

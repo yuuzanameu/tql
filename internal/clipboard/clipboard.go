@@ -1,13 +1,10 @@
-// Package clipboard reads the system clipboard through the desktop's own tool, as
-// Neovim's clipboard providers do. (Writing goes through the terminal, OSC 52, which
-// also works over ssh; reading that way is refused or prompted for by most terminals.)
+// Package clipboard reads and writes the system clipboard: through the desktop's
+// own tool, as Neovim's clipboard providers do, and on Windows by asking the system.
+// (Writing also goes through the terminal, OSC 52, which works over ssh; reading that
+// way is refused or prompted for by most terminals.)
 package clipboard
 
 import (
-	"context"
-	"os"
-	"os/exec"
-	"runtime"
 	"strings"
 	"time"
 )
@@ -20,8 +17,6 @@ func commands(goos string, env func(string) string) [][]string {
 	switch goos {
 	case "darwin":
 		return [][]string{{"pbpaste"}}
-	case "windows":
-		return [][]string{{"powershell.exe", "-NoProfile", "-Command", "Get-Clipboard -Raw"}}
 	}
 	var out [][]string
 	if env("WAYLAND_DISPLAY") != "" {
@@ -33,27 +28,11 @@ func commands(goos string, env func(string) string) [][]string {
 	return out
 }
 
-// Read returns the clipboard's text. ok is false when there is no way to read it (no
-// tool, no display, such as over ssh) or it holds no text.
-func Read() (text string, ok bool) {
-	for _, c := range commands(runtime.GOOS, os.Getenv) {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		out, err := exec.CommandContext(ctx, c[0], c[1:]...).Output()
-		cancel()
-		if err == nil && len(out) > 0 {
-			return string(out), true
-		}
-	}
-	return "", false
-}
-
 // writers are the tools that can set the clipboard here, best first.
 func writers(goos string, env func(string) string) [][]string {
 	switch goos {
 	case "darwin":
 		return [][]string{{"pbcopy"}}
-	case "windows":
-		return [][]string{{"clip.exe"}}
 	}
 	var out [][]string
 	if env("WAYLAND_DISPLAY") != "" {
@@ -65,18 +44,6 @@ func writers(goos string, env func(string) string) [][]string {
 	return out
 }
 
-// Write sets the clipboard with the desktop's tool, so that a following Read gives it
-// back even where the terminal does not pass a program's copy on (tmux by default).
-// It does nothing when there is no tool.
-func Write(text string) {
-	for _, c := range writers(runtime.GOOS, os.Getenv) {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		cmd := exec.CommandContext(ctx, c[0], c[1:]...) // no output pipes: these fork and stay
-		cmd.Stdin = strings.NewReader(text)
-		err := cmd.Run()
-		cancel()
-		if err == nil {
-			return
-		}
-	}
-}
+// Windows ends lines with two characters; inside tql a line ends with one.
+func unixLines(s string) string    { return strings.ReplaceAll(s, "\r\n", "\n") }
+func windowsLines(s string) string { return strings.ReplaceAll(unixLines(s), "\n", "\r\n") }

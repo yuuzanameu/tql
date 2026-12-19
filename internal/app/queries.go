@@ -274,7 +274,7 @@ func (m *Model) enterPrompt() {
 	switch p.stage {
 	case askName:
 		name := strings.TrimSpace(p.input.Value())
-		if err := queries.CheckName(name); err != nil {
+		if err := queries.CheckNew(name); err != nil {
 			p.problem = err.Error()
 			return
 		}
@@ -295,7 +295,12 @@ func (m *Model) enterPrompt() {
 		}
 		m.usePool(p.pools[p.cursor])
 	case askNewPool:
-		m.usePool(strings.TrimSpace(p.input.Value()))
+		pool := strings.TrimSpace(p.input.Value())
+		if err := queries.CheckNew(pool); err != nil {
+			p.problem = err.Error()
+			return
+		}
+		m.usePool(pool)
 	case askRename:
 		m.rename()
 	}

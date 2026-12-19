@@ -25,13 +25,3 @@ func TestSaveAndLoad(t *testing.T) {
 		t.Error("a damaged file is empty")
 	}
 }
-
-func TestDefaultPath(t *testing.T) {
-	t.Setenv("HOME", "/h")
-	for env, want := range map[string]string{"": "/h/.local/state/tql/state.toml", "rel": "/h/.local/state/tql/state.toml", "/s": "/s/tql/state.toml"} {
-		t.Setenv("XDG_STATE_HOME", env)
-		if got := DefaultPath(); got != want {
-			t.Errorf("%q: %s", env, got)
-		}
-	}
-}

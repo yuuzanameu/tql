@@ -21,7 +21,11 @@ Everything you configure is in plain files you can edit by hand:
         └── workspace.toml
 ```
 
-(`$XDG_CONFIG_HOME/tql` if that is set.)
+On Windows the folder is `%AppData%\tql`. `$XDG_CONFIG_HOME/tql` wins everywhere
+if that is set. Where `~/.config/tql` appears below, it means this folder.
+
+On macOS, turn on "Option as Meta" in your terminal for the `alt` keys. Queries
+run with `ctrl+enter`, or `f5` in terminals that cannot tell it from `enter`.
 
 ## Workspaces
 

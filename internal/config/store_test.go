@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -74,7 +75,7 @@ func TestAddingToAMissingFileCreatesItPrivately(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0o600 {
+	if err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("a file with an API key in it is private: %v %v", info, err)
 	}
 	if _, err := os.Stat(path + ".bak"); err == nil {
@@ -107,10 +108,10 @@ func TestAddingLeavesTheRestOfAHandWrittenFileAlone(t *testing.T) {
 	if read(t, path+".bak") != hand {
 		t.Error("the file it replaced is kept as .bak")
 	}
-	if info, _ := os.Stat(path); info.Mode().Perm() != 0o640 {
+	if info, _ := os.Stat(path); runtime.GOOS != "windows" && info.Mode().Perm() != 0o640 {
 		t.Errorf("permissions are kept: %v", info.Mode().Perm())
 	}
-	if info, _ := os.Stat(path + ".bak"); info.Mode().Perm() != 0o640 {
+	if info, _ := os.Stat(path + ".bak"); runtime.GOOS != "windows" && info.Mode().Perm() != 0o640 {
 		t.Errorf("and the backup's match: %v", info.Mode().Perm())
 	}
 	entries, _ := os.ReadDir(filepath.Dir(path))
@@ -323,6 +324,9 @@ func TestAWriteThatFailsLeavesTheOriginal(t *testing.T) {
 	path := filepath.Join(dir, "config.toml")
 	_ = os.WriteFile(path, []byte(hand), 0o600)
 	t.Setenv("STAGING_KEY", "x")
+	if runtime.GOOS == "windows" {
+		t.Skip("a folder cannot be made unwritable this way")
+	}
 	if err := os.Chmod(dir, 0o500); err != nil { // not writable: no temp file, no backup
 		t.Skip("cannot change permissions")
 	}

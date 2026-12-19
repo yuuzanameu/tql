@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"tql/internal/config"
+	"tql/internal/queries"
 )
 
 // Default is the name of the workspace there always is.
@@ -119,6 +120,9 @@ func (d Dir) Check(name string) error {
 		return errors.New("a name cannot start with a dot")
 	case strings.EqualFold(name, Default):
 		return errors.New("that name is taken by the default workspace")
+	}
+	if err := queries.Portable(name); err != nil {
+		return err
 	}
 	all, err := d.List()
 	if err != nil {

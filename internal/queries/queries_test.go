@@ -3,6 +3,7 @@ package queries
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -24,7 +25,7 @@ func TestQueriesAreFiles(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	info, _ := os.Stat(filepath.Join(d.Path, "p", "temp.sql"))
-	if info.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Error("readable by its owner only", info.Mode())
 	}
 	_ = os.WriteFile(filepath.Join(d.Path, "p", "By hand.sql"), []byte("x"), 0o644)

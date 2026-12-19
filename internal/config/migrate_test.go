@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -54,7 +55,7 @@ func TestConnectionsMoveToTheDefaultWorkspace(t *testing.T) {
 			t.Errorf("%q missing from:\n%s", s, moved)
 		}
 	}
-	if info, _ := os.Stat(to); info.Mode().Perm() != 0o600 {
+	if info, _ := os.Stat(to); runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Error("private")
 	}
 	// Once done there is nothing to do.

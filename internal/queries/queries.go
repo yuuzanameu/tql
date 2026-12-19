@@ -176,6 +176,9 @@ func (d Dir) Create(pool, name, text string) (string, error) {
 	if _, err := d.file(pool, name); err != nil {
 		return "", err
 	}
+	if err := Portable(name); err != nil {
+		return "", err
+	}
 	dir, _ := d.pool(pool)
 	// A query may hold passwords, so only its owner reads it.
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -258,8 +261,19 @@ func (d Dir) Rename(pool, old, name string) (string, error) {
 	if name == old {
 		return old, nil
 	}
-	if _, err := os.Lstat(from); err != nil {
+	if err := Portable(name); err != nil {
 		return "", err
+	}
+	had, err := os.Lstat(from)
+	if err != nil {
+		return "", err
+	}
+	// Where case is ignored (Windows, macOS), a change of case alone finds its own
+	// file under the new name: that is not a name taken.
+	if to, _ := d.file(pool, name); strings.EqualFold(old, name) {
+		if found, err := os.Lstat(to); err == nil && os.SameFile(had, found) {
+			return name, os.Rename(from, to)
+		}
 	}
 	// Claim a free name with an empty file, then move the query onto it.
 	got, err := d.Create(pool, name, "")

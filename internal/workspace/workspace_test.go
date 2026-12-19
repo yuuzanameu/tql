@@ -3,6 +3,7 @@ package workspace
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -30,7 +31,7 @@ func TestAWorkspaceIsAFolder(t *testing.T) {
 	if got := strings.Join(names, ","); got != "Acme prod,by hand,staging" {
 		t.Errorf("%q", got)
 	}
-	if info, err := os.Stat(d.Store("staging").Path); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(d.Store("staging").Path); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("its file is private: %v %v", info, err)
 	}
 	if cfg, err := d.Load("by hand"); err != nil || len(cfg.Entries) != 0 {

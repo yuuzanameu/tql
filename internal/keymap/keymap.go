@@ -234,7 +234,7 @@ var registry = []Spec{
 	{ID: ViewerYankKey, Keys: []string{"k"}, Desc: "after the copy key: the key", Scope: yankScope},
 	{ID: ViewerYankBoth, Keys: []string{"b"}, Desc: "after the copy key: key and value", Scope: yankScope},
 
-	{ID: QueryRun, Keys: []string{"ctrl+enter"}, Desc: "run the query"},
+	{ID: QueryRun, Keys: []string{"ctrl+enter", "f5"}, Desc: "run the query (f5 where the terminal cannot tell ctrl+enter from enter)"},
 	{ID: QueryEditor, Keys: []string{"alt+up"}, Desc: "go to the editor"},
 	{ID: QueryResults, Keys: []string{"alt+down"}, Desc: "go to the results"},
 	{ID: QueryFormat, Keys: []string{"ctrl+s"}, Desc: "format and save the query (space f in Normal mode only formats)"},
@@ -544,7 +544,27 @@ func (k Map) With(o Overrides) (Map, error) {
 	if err := out.check(); err != nil {
 		return Map{}, err
 	}
+	out.keepRunKey()
 	return out, nil
+}
+
+// keepRunKey adds f5 to the keys that run a query, whatever the file says: some
+// terminals cannot send ctrl+enter, and a file written before f5 (-write-keys
+// lists every action) would otherwise leave them unable to run anything. It is
+// left alone if the file unbinds running or gives f5 to something else.
+func (k Map) keepRunKey() {
+	const key = "f5"
+	if len(k.keys[QueryRun]) == 0 {
+		return
+	}
+	for _, keys := range k.keys {
+		for _, have := range keys {
+			if first, _, _ := strings.Cut(have, " "); first == key {
+				return
+			}
+		}
+	}
+	k.keys[QueryRun] = append(k.keys[QueryRun], key)
 }
 
 func parseValue(spec Spec, v any) ([]string, error) {

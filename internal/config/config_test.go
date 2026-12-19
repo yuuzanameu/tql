@@ -127,14 +127,11 @@ func TestLoadingFromDisk(t *testing.T) {
 	}
 }
 
-func TestDefaultPathFollowsXDG(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", "/custom/cfg")
-	if got := DefaultPath(); got != "/custom/cfg/tql/config.toml" {
-		t.Errorf("%s", got)
-	}
-	t.Setenv("XDG_CONFIG_HOME", "")
-	t.Setenv("HOME", "/home/someone")
-	if got := DefaultPath(); got != "/home/someone/.config/tql/config.toml" {
+// Where the folder is on each system is tested in package paths.
+func TestDefaultPathIsInTheSettingsFolder(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	if got := DefaultPath(); got != filepath.Join(dir, "tql", "config.toml") {
 		t.Errorf("%s", got)
 	}
 }

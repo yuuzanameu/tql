@@ -51,6 +51,7 @@ func Setup(t *testing.T) *Server {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // Windows's HOME
 	t.Setenv("SSH_AUTH_SOCK", "")
 	dir := filepath.Join(home, ".ssh")
 	if err := os.MkdirAll(dir, 0o700); err != nil {

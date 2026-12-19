@@ -1,7 +1,6 @@
 // Package state keeps what tql remembers from one run to the next. It is written
-// by the program and not meant to be edited, so it lives apart from the settings:
-// $XDG_STATE_HOME/tql/state.toml, or ~/.local/state/tql/state.toml. Losing it
-// loses nothing but convenience.
+// by the program and not meant to be edited, so it lives apart from the settings
+// (see package paths). Losing it loses nothing but convenience.
 package state
 
 import (
@@ -10,6 +9,8 @@ import (
 	"path/filepath"
 
 	"github.com/BurntSushi/toml"
+
+	"tql/internal/paths"
 )
 
 // State is what is remembered.
@@ -19,15 +20,11 @@ type State struct {
 
 // DefaultPath is where the state file goes, "" if there is nowhere for it.
 func DefaultPath() string {
-	dir := os.Getenv("XDG_STATE_HOME")
-	if !filepath.IsAbs(dir) { // unset, or relative, which the XDG rules say to ignore
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return ""
-		}
-		dir = filepath.Join(home, ".local", "state")
+	dir := paths.State()
+	if dir == "" {
+		return ""
 	}
-	return filepath.Join(dir, "tql", "state.toml")
+	return filepath.Join(dir, "state.toml")
 }
 
 // Load reads the state. A file that is missing or damaged is an empty state.
