@@ -127,3 +127,18 @@ func TestALateTimerDoesNotHoldMotionBack(t *testing.T) {
 		t.Errorf("the newest goes through and the older one is dropped: %v %v", got, th.pending)
 	}
 }
+
+func TestAnOvertakenTimerDeliversNothing(t *testing.T) {
+	th, s := newThrottle(time.Hour)
+	now := time.Now()
+	th.now = func() time.Time { return now }
+	th.Filter(nil, motion(1, 1))
+	th.Filter(nil, motion(2, 2)) // held by the first timer
+	now = now.Add(2 * time.Hour)
+	th.Filter(nil, motion(3, 3)) // overtakes it
+	th.Filter(nil, motion(4, 4)) // held by a second
+	th.flush(0)                  // the first had already fired and was waiting its turn
+	if len(s.got()) != 0 || th.pending == nil || th.timer == nil {
+		t.Errorf("delivered early: %v", s.got())
+	}
+}

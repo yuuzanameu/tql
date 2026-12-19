@@ -26,6 +26,7 @@ type MotionThrottle struct {
 	last    time.Time
 	pending *tea.MouseMotionMsg
 	timer   *time.Timer
+	gen     int // which timer still counts: one that has fired cannot be stopped
 	send    func(tea.Msg)
 }
 
@@ -59,6 +60,7 @@ func (t *MotionThrottle) Filter(_ tea.Model, msg tea.Msg) tea.Msg {
 			if t.timer != nil {
 				t.timer.Stop()
 				t.timer = nil
+				t.gen++
 			}
 			return msg
 		}
@@ -66,7 +68,8 @@ func (t *MotionThrottle) Filter(_ tea.Model, msg tea.Msg) tea.Msg {
 		t.pending = &held // newer than whatever was held: it replaces it
 		if t.timer == nil {
 			wait := max(t.interval-now.Sub(t.last), time.Millisecond)
-			t.timer = time.AfterFunc(wait, t.flush)
+			gen := t.gen
+			t.timer = time.AfterFunc(wait, func() { t.flush(gen) })
 		}
 		return nil
 	case tea.MouseClickMsg, tea.MouseReleaseMsg, tea.MouseWheelMsg:
@@ -77,9 +80,14 @@ func (t *MotionThrottle) Filter(_ tea.Model, msg tea.Msg) tea.Msg {
 	return msg
 }
 
-// flush delivers the newest held motion, if any is still wanted.
-func (t *MotionThrottle) flush() {
+// flush delivers the newest held motion, if any is still wanted. It does nothing
+// for a timer that was overtaken: delivering then would be ahead of time.
+func (t *MotionThrottle) flush(gen int) {
 	t.mu.Lock()
+	if gen != t.gen {
+		t.mu.Unlock()
+		return
+	}
 	p := t.pending
 	t.pending, t.timer = nil, nil
 	t.last = t.now()
