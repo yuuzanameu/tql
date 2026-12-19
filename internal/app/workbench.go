@@ -107,7 +107,7 @@ func (m Model) Current() int { return m.cur }
 func (m Model) Workbenches() []string {
 	out := make([]string, len(m.benches))
 	for i, wb := range m.benches {
-		out[i] = wb.conn.Name() // with the database, when it is not the default one
+		out[i] = wb.conn.Name()
 	}
 	return out
 }
@@ -266,11 +266,7 @@ func (m *Model) syncRail() {
 	entries := make([]rail.Entry, len(m.benches))
 	for i, wb := range m.benches {
 		name := wb.root().Name()
-		label := name
-		if d, ok := wb.conn.(connection.Databases); ok && wb.conn != wb.root() {
-			label += " · " + d.Database()
-		}
-		entries[i] = rail.Entry{Short: initials(name, connection.OneOff(wb.root())), Label: label}
+		entries[i] = rail.Entry{Short: initials(name, connection.OneOff(wb.root())), Label: name}
 	}
 	m.rail.Set(m.h, entries, m.cur, m.colour)
 	m.syncList()

@@ -13,11 +13,21 @@ import (
 )
 
 // The sidebar is a column of up to three parts: at the top the database in use
-// (for a server that has several), at the bottom the workspace, and between them
-// the tree, or at home the list of connections.
+// (for a server that has several), at the bottom the workspace with the connection
+// being looked at under it, and between them the tree, or at home the list of
+// connections.
 
-// sideRows is how many lines each of the two takes, the line that sets it apart included.
+// sideRows is how many lines the database takes, the line that sets it apart included.
 const sideRows = 2
+
+// workspaceRows is what the bottom block takes: a rule, the workspace, and the
+// connection where there is one (home has none).
+func (m Model) workspaceRows() int {
+	if m.conn == nil {
+		return 2
+	}
+	return 3
+}
 
 // What the pointer is over in those lines.
 const (
@@ -38,12 +48,12 @@ func (m Model) innerSidebar(r image.Rectangle) image.Rectangle {
 		r.Min.Y += sideRows
 	}
 	if m.hasWorkspaceRow(m.shell.Rects().Sidebar) {
-		r.Max.Y -= sideRows
+		r.Max.Y -= m.workspaceRows()
 	}
 	return r
 }
 
-// sideAt says which of the two fixed lines is at a screen position.
+// sideAt says which of the two fixed parts is at a screen position.
 func (m Model) sideAt(x, y int) int {
 	r := m.shell.Rects()
 	if !r.SidebarVisible || !image.Pt(x, y).In(r.Sidebar) {
@@ -52,7 +62,7 @@ func (m Model) sideAt(x, y int) int {
 	switch {
 	case m.hasDatabaseRow(r.Sidebar) && y == r.Sidebar.Min.Y:
 		return sideDatabase
-	case m.hasWorkspaceRow(r.Sidebar) && y == r.Sidebar.Max.Y-1:
+	case m.hasWorkspaceRow(r.Sidebar) && y > r.Sidebar.Max.Y-m.workspaceRows(): // all of it below the rule
 		return sideWorkspace
 	}
 	return sideNone
@@ -95,7 +105,21 @@ func (m Model) sidebarLines(r image.Rectangle, middle []string) []string {
 		if m.colour != "" {
 			mark = mark.Foreground(lipgloss.Color(m.colour))
 		}
-		out = append(out, ruleLine(w), m.sideLine(w, mark, "●", m.name, m.keys.Short(keymap.Workspaces), m.sideHover == sideWorkspace))
+		hot := m.sideHover == sideWorkspace
+		out = append(out, ruleLine(w), m.sideLine(w, mark, "●", m.name, m.keys.Short(keymap.Workspaces), hot))
+		if m.conn != nil {
+			out = append(out, connectionLine(w, m.conn.Name(), hot))
+		}
 	}
 	return out
+}
+
+// connectionLine names the connection, set in under its workspace.
+func connectionLine(w int, name string, hot bool) string {
+	st := lipgloss.NewStyle().Background(theme.Chrome).Foreground(lipgloss.Color("#2AA198"))
+	if hot {
+		st = st.Background(lipgloss.Color(theme.HexHighlight))
+	}
+	text := ansi.Truncate("     "+name, max(w-1, 0), "…")
+	return st.Render(text + strings.Repeat(" ", max(w-ansi.StringWidth(text), 0)))
 }

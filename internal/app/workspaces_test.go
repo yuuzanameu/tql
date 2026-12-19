@@ -67,8 +67,8 @@ func (h *harness) bottom() (text string, x, y int) {
 
 func TestTheWorkspaceIsNamedAtTheBottomOfTheSidebar(t *testing.T) {
 	h := inSpaces(t, Options{Workspaces: workspace.Dir{Path: t.TempDir()}, Connections: files(t)[:1]})
-	line, x, y := h.bottom()
-	if !strings.Contains(line, "default") {
+	_, x, y := h.bottom() // the connection, under its workspace
+	if line := h.sidebarLine(y - 1); !strings.Contains(line, "default") {
 		t.Fatalf("%q", line)
 	}
 	h.click(x, y)
@@ -144,7 +144,7 @@ func TestMakingAWorkspaceFromTheSwitcher(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(d.Path, "acme q", "workspace.toml")); err != nil {
 		t.Fatal(err, h.text())
 	}
-	if line, _, _ := h.bottom(); h.m.Workspace() != "acme q" || !strings.Contains(line, "acme q") {
+	if line, _, _ := h.bottom(); h.m.Workspace() != "acme q" || !strings.Contains(line, "acme q") { // home: one line
 		t.Errorf("in %q", h.m.Workspace())
 	}
 	h.wantText("no saved connections yet")
@@ -255,4 +255,20 @@ func TestAProtectedWorkspaceAsksBeforeDestroying(t *testing.T) {
 	if len(q.runs) != 1 {
 		t.Fatalf("the second press runs it: %v", q.runs)
 	}
+}
+
+func TestTheConnectionIsNamedUnderItsWorkspace(t *testing.T) {
+	d := spaces(t, map[string]string{"prod": oneServer})
+	h := inSpaces(t, Options{Workspaces: d, Workspace: "prod"})
+	if line, _, _ := h.bottom(); !strings.Contains(line, "prod") {
+		t.Fatalf("home has only the workspace: %q", line)
+	}
+	h.click(10, h.m.List().RowY(0))
+	name := h.m.Workbenches()[0]
+	line, x, y := h.bottom()
+	if !strings.HasPrefix(line, "     "+name) || !strings.Contains(h.sidebarLine(y-1), "prod") {
+		t.Fatalf("%q under %q", line, h.sidebarLine(y-1))
+	}
+	h.click(x, y) // the whole block opens the switcher
+	h.wantText("Workspaces")
 }

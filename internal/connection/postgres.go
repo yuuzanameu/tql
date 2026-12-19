@@ -74,8 +74,9 @@ func Postgres(s PostgresSettings) Connection { return &pgConn{s: s, tunnel: s.SS
 func (c *pgConn) PostgresSettings() PostgresSettings { return c.s }
 
 func (c *pgConn) Name() string {
+	// The name is for the server and the login, whichever database is open.
 	if c.root != nil {
-		return c.root.Name() + "/" + c.s.Database
+		return c.root.Name()
 	}
 	if n := strings.TrimSpace(c.s.Name); n != "" {
 		return n
@@ -182,8 +183,8 @@ func (c *pgConn) Databases(ctx context.Context) ([]string, error) {
 	return cl.Databases(ctx)
 }
 
-// Sibling is a connection to another database of the same server. It is named
-// after the one the family started from, with its database.
+// Sibling is a connection to another database of the same server, under the same
+// name as the one the family started from.
 func (c *pgConn) Sibling(database string) Connection {
 	root := c
 	if c.root != nil {
@@ -192,10 +193,6 @@ func (c *pgConn) Sibling(database string) Connection {
 	s := root.s
 	s.Database = database
 	sib := &pgConn{s: s, tunnel: s.SSH.tunnel()}
-	if database != root.s.Database {
-		sib.root = root
-	} else if strings.TrimSpace(s.Name) == "" {
-		sib.s.Name = root.Name()
-	}
+	sib.root = root
 	return sib
 }

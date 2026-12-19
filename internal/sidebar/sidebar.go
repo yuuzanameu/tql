@@ -335,7 +335,7 @@ func (m Model) rows() []row {
 	var out []row
 	for _, i := range m.order() {
 		e := m.entries[i]
-		nameMatch := q == "" || strings.Contains(strings.ToLower(e.conn.Name()), q)
+		nameMatch := q == "" || strings.Contains(strings.ToLower(heading(e.conn)), q)
 
 		if e.oneOff {
 			if q != "" && !nameMatch {
@@ -941,7 +941,7 @@ func (m Model) renderRow(r row, idx, cw int) string {
 		if e.state != idle && m.shows(e) {
 			chev = "▾"
 		}
-		left, leftStyle = chev+" "+e.conn.Name(), on(connStyle)
+		left, leftStyle = chev+" "+heading(e.conn), on(connStyle)
 		switch e.state {
 		case loading:
 			right = "…"
@@ -952,7 +952,7 @@ func (m Model) renderRow(r row, idx, cw int) string {
 	case rowFlat:
 		// A file: its name where a connection's name would be (past the room a
 		// chevron takes, so the names line up), and its row count.
-		left = e.conn.Name()
+		left = heading(e.conn)
 		if isOpen {
 			leftStyle = on(textStyle).Bold(true).Foreground(lipgloss.Color("#EEE8D5"))
 		} else if isMounted {
@@ -1035,4 +1035,13 @@ func (m Model) renderRow(r row, idx, cw int) string {
 		line += on(bg).Render(spaces(cw - w))
 	}
 	return line
+}
+
+// heading is what a connection's row is called: for a server with several
+// databases, the one that is open, since the connection is named elsewhere.
+func heading(c connection.Connection) string {
+	if d, ok := c.(connection.Databases); ok {
+		return d.Database()
+	}
+	return c.Name()
 }

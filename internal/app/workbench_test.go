@@ -153,6 +153,11 @@ func TestSwitchingDatabaseSwapsTheWholeWorkbench(t *testing.T) {
 	if !strings.Contains(top(), "app") {
 		t.Fatalf("the database is at the top of the sidebar: %q", top())
 	}
+	// The tree is headed by the database, not by the connection's name.
+	heading := func() string { _, y := h.treeRowXY(0); return h.sidebarLine(y) }
+	if got := heading(); !strings.Contains(got, "app") || strings.Contains(got, "pg/") {
+		t.Fatalf("%q", got)
+	}
 	h.clickTreeRow(1)
 	if len(h.m.Bench().Tabs()) != 1 {
 		t.Fatalf("no tab to begin with:\n%s", h.text())
@@ -166,6 +171,9 @@ func TestSwitchingDatabaseSwapsTheWholeWorkbench(t *testing.T) {
 	}
 	if len(h.m.Bench().Tabs()) != 0 || h.m.List().Len() != 1 || !strings.Contains(top(), "scratch") {
 		t.Errorf("another database, nothing of the first: %q", top())
+	}
+	if got := heading(); !strings.Contains(got, "scratch") || strings.Contains(got, "pg/") {
+		t.Errorf("%q", got)
 	}
 	// The selector is clicked open too, and going back finds things as they were.
 	r := h.m.Shell().Rects().Sidebar
