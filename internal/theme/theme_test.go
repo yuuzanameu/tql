@@ -31,7 +31,7 @@ func TestEveryCellGetsABackground(t *testing.T) {
 		"short",
 	}, "\n")
 	const w, h = 24, 7 // taller and wider than the content
-	out := Apply(in, w, h)
+	out, _, _ := Apply(in, w, h)
 
 	lines := strings.Split(out, "\n")
 	if len(lines) != h {
@@ -69,14 +69,16 @@ func TestEveryCellGetsABackground(t *testing.T) {
 }
 
 func TestApplyIsIdempotent(t *testing.T) {
-	once := Apply("abc\ndef", 10, 3)
-	if twice := Apply(once, 10, 3); twice != once {
+	once, _, _ := Apply("abc\ndef", 10, 3)
+	if twice, _, _ := Apply(once, 10, 3); twice != once {
 		t.Errorf("applying twice changed the output:\n%q\n%q", once, twice)
 	}
 }
 
 func TestZeroSizeIsLeftAlone(t *testing.T) {
-	if Apply("x", 0, 5) != "x" || Apply("x", 5, 0) != "x" {
+	a, _, _ := Apply("x", 0, 5)
+	b, _, _ := Apply("x", 5, 0)
+	if a != "x" || b != "x" {
 		t.Error("an empty screen returns its input")
 	}
 }

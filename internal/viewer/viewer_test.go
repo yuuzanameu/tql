@@ -649,7 +649,7 @@ func TestSlashSearchesKeysAndValuesAsYouTypeAndJumpsToTheFirstMatch(t *testing.T
 	if at(m) != "name" {
 		t.Errorf("the cursor jumps to the first match: %s", at(m))
 	}
-	if !strings.Contains(joined(m), "/ lee▏") || !strings.Contains(joined(m), "1/3") {
+	if !strings.Contains(joined(m), "/ lee ") || !strings.Contains(joined(m), "1/3") {
 		t.Errorf("the box and the counter are drawn:\n%s", joined(m))
 	}
 	m = press(m, "enter")

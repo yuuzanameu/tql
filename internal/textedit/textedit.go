@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+
+	"tql/internal/theme"
 )
 
 // Outcome is what a key did.
@@ -43,20 +45,24 @@ func (in *Input) Set(s string) {
 // End puts the cursor after the last character.
 func (in *Input) End() { in.pos = len(in.text) }
 
-// Render draws the text with a bar where the cursor is.
-func (in Input) Render() string {
-	p := in.Pos()
-	return string(in.text[:p]) + "▏" + string(in.text[p:])
-}
+// Render is the text with the cursor's place marked (see theme.Caret): the cursor
+// takes no room of its own.
+func (in Input) Render() string { return marked(in.text, in.Pos()) }
 
 // RenderMasked is Render with every character shown as a dot, for a secret.
 func (in Input) RenderMasked(cursor bool) string {
-	dots := strings.Repeat("•", len(in.text))
+	dots := []rune(strings.Repeat("•", len(in.text)))
 	if !cursor {
-		return dots
+		return string(dots)
 	}
-	p := in.Pos()
-	return dots[:p*len("•")] + "▏" + dots[p*len("•"):]
+	return marked(dots, in.Pos())
+}
+
+func marked(text []rune, p int) string {
+	if p >= len(text) {
+		return string(text) + theme.Caret("")
+	}
+	return string(text[:p]) + theme.Caret(string(text[p])) + string(text[p+1:])
 }
 
 // Insert puts text (a paste) at the cursor. Line breaks are dropped: this is one line.

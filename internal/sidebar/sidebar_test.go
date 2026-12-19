@@ -213,7 +213,7 @@ func TestFilter(t *testing.T) {
 
 	text := func() string { return strings.Join(screen(m), "\n") }
 	m, _ = key(m, "/")
-	if !m.Editing() || !strings.Contains(screen(m)[1], "/ ▏") {
+	if !m.Editing() || !strings.Contains(screen(m)[1], "/  ") {
 		t.Fatalf("editing: %v %q", m.Editing(), screen(m)[1])
 	}
 
@@ -298,7 +298,7 @@ func TestTheFilterBoxKeepsTheEndOfLongText(t *testing.T) {
 	m, _ = click(m, ox+4, oy+filterY)
 	m = typeText(m, "an extremely long filter text")
 	l := screen(m)[filterY]
-	if ansi.StringWidth(l) != 16 || !strings.Contains(l, "text▏") {
+	if ansi.StringWidth(l) != 16 || !strings.Contains(l, "text ") {
 		t.Errorf("%q", l)
 	}
 }

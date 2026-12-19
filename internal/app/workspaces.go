@@ -477,7 +477,7 @@ func (m Model) switcherBox() (box string, x, y int) {
 		return m.frame(m.deleteQuestion(w))
 	}
 	if p.naming {
-		lines = append(lines, line("name: "+p.name+"▏", plain))
+		lines = append(lines, line("name: "+p.name+theme.Caret(""), plain))
 	} else {
 		for i := p.offset; i <= len(m.spaces) && i < p.offset+switcherRows; i++ {
 			bg := lipgloss.NewStyle()

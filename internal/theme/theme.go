@@ -10,6 +10,7 @@
 package theme
 
 import (
+	"image"
 	"image/color"
 
 	"charm.land/lipgloss/v2"
@@ -43,7 +44,24 @@ var (
 // background of its own. Widgets colour what they draw; this guarantees there
 // are no gaps between them (margins, padding, trailing space), and it does not
 // depend on the terminal's own background.
-func Apply(content string, w, h int) string { return Paint(content, w, h, Background) }
+// It also takes out the text cursor's mark (see Caret) and says where it was.
+func Apply(content string, w, h int) (out string, caret image.Point, ok bool) {
+	if w <= 0 || h <= 0 {
+		return content, caret, false
+	}
+	canvas := paint(content, w, h, Background)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			if cell := canvas.CellAt(x, y); cell != nil && isCaret(cell.Style.UnderlineColor) {
+				plain := *cell
+				plain.Style.UnderlineColor = nil
+				canvas.SetCell(x, y, &plain)
+				caret, ok = image.Pt(x, y), true // the last is the one on top
+			}
+		}
+	}
+	return canvas.Render(), caret, ok
+}
 
 // Paint gives bg to every cell of the w×h block that has no background yet.
 // Colours a widget chose itself are kept.
@@ -51,6 +69,10 @@ func Paint(content string, w, h int, bg color.Color) string {
 	if w <= 0 || h <= 0 {
 		return content
 	}
+	return paint(content, w, h, bg).Render()
+}
+
+func paint(content string, w, h int, bg color.Color) *lipgloss.Canvas {
 	canvas := lipgloss.NewCanvas(w, h)
 	canvas.Compose(lipgloss.NewLayer(content))
 	for y := 0; y < h; y++ {
@@ -66,5 +88,5 @@ func Paint(content string, w, h int, bg color.Color) string {
 			}
 		}
 	}
-	return canvas.Render()
+	return canvas
 }

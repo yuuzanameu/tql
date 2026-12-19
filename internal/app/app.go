@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"image"
 	"io"
 	"os"
 
@@ -1036,12 +1037,23 @@ func (m Model) View() tea.View {
 	// Whatever the widgets left unpainted gets the app background, cell by cell.
 	// The terminal's own background is deliberately left alone: redefining it would
 	// make the window translucent in terminals with opacity (see package theme).
-	out = theme.Apply(out, m.w, m.h)
+	out, caret, typing := theme.Apply(out, m.w, m.h)
 	v := tea.NewView(out)
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeAllMotion // hover needs motion events
-	// The query editor's cursor is the terminal's own: a bar while typing, a block
-	// otherwise. Nothing else on screen has a text cursor; a pop-up hides it.
+	// The text cursor is the terminal's own. In a one-line box it is a bar where the
+	// box marked it; in the query editor a bar while typing and a block otherwise,
+	// hidden under a pop-up.
+	switch { // a box left behind a pop-up does not get to show its cursor
+	case m.modal || m.databases != nil || m.switcher != nil && !m.switcher.naming:
+		typing = false
+	case m.formOpen:
+		w, h := m.form.Size()
+		typing = typing && caret.In(image.Rect(m.formX(), m.formY(), m.formX()+w, m.formY()+h))
+	}
+	if typing {
+		v.Cursor = &tea.Cursor{Position: tea.Position{X: caret.X, Y: caret.Y}, Color: lipgloss.Color("#FFB454"), Shape: tea.CursorBar}
+	}
 	if m.focus == FocusBench && !m.modal && !m.formOpen && m.databases == nil && m.switcher == nil {
 		if x, y, bar, ok := m.bench.EditorCursorCell(); ok {
 			shape := tea.CursorBlock

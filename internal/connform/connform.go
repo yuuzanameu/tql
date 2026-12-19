@@ -548,7 +548,8 @@ func (m Model) rowLine(id rowID, cw int) line {
 	case in.Value() == "" && !focused:
 		body = hintSty.Render(m.placeholder(id))
 	case in.Value() == "":
-		body = valueSty.Render("▏") + hintSty.Render(m.placeholder(id))
+		hint := []rune(m.placeholder(id) + " ")
+		body = hintSty.Render(theme.Caret(string(hint[0])) + string(hint[1:]))
 	case focused:
 		body = valueSty.Render(in.Render())
 	default:

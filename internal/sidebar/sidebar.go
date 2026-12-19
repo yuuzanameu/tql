@@ -878,13 +878,16 @@ func (m Model) View() string {
 	return strings.Join(lines, "\n")
 }
 
+// caretEnd stands for the cursor while the text is fitted to the box.
+const caretEnd = "▏"
+
 func (m Model) filterBox(w int) string {
 	inner := max(w-2, 1)
 	var text string
 	var style lipgloss.Style
 	switch {
 	case m.editing:
-		text, style = "/ "+m.filter+"▏", boxOn
+		text, style = "/ "+m.filter+caretEnd, boxOn
 	case m.filter != "":
 		text, style = "/ "+m.filter, boxText
 	default:
@@ -895,6 +898,9 @@ func (m Model) filterBox(w int) string {
 		text = "/ …" + string([]rune(text)[4:])
 	}
 	text = ansi.Truncate(text, inner, "…")
+	if m.editing {
+		text = strings.Replace(text, caretEnd, theme.Caret(""), 1)
+	}
 	return bg.Render(" ") + style.Render(text+spaces(inner-ansi.StringWidth(text))) + bg.Render(spaces(w-1-inner))
 }
 

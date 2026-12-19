@@ -2,6 +2,7 @@ package textedit
 
 import (
 	"testing"
+	"tql/internal/theme"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -58,7 +59,7 @@ func TestTypingAndCursor(t *testing.T) {
 	if in.Value() != "helXYlo" || in.Pos() != 5 {
 		t.Errorf("insert in the middle: %q %d", in.Value(), in.Pos())
 	}
-	if in.Render() != "helXY▏lo" {
+	if in.Render() != "helXY"+theme.Caret("l")+"o" {
 		t.Errorf("render %q", in.Render())
 	}
 	in.Key(key("home"))
@@ -127,7 +128,7 @@ func TestInsertAndMask(t *testing.T) {
 	if in.Value() != "aXYZb" || in.Pos() != 4 {
 		t.Errorf("a paste goes at the cursor, line breaks dropped: %q %d", in.Value(), in.Pos())
 	}
-	if in.RenderMasked(true) != "••••▏•" || in.RenderMasked(false) != "•••••" {
+	if in.RenderMasked(true) != "••••"+theme.Caret("•") || in.RenderMasked(false) != "•••••" {
 		t.Errorf("masked: %q %q", in.RenderMasked(true), in.RenderMasked(false))
 	}
 	in.Insert("")
@@ -136,7 +137,7 @@ func TestInsertAndMask(t *testing.T) {
 		t.Error("an empty paste changes nothing")
 	}
 	var empty Input
-	if empty.RenderMasked(true) != "▏" {
+	if empty.RenderMasked(true) != theme.Caret("") {
 		t.Errorf("%q", empty.RenderMasked(true))
 	}
 }

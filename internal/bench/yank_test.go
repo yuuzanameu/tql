@@ -305,14 +305,14 @@ func TestSlashFiltersALocalFileAsYouType(t *testing.T) {
 	if !m.Editing() {
 		t.Fatal("/ opens the filter box")
 	}
-	if !strings.Contains(footerText(m), "/ ▏") {
+	if !strings.Contains(footerText(m), "/  ") {
 		t.Errorf("the box is in the footer: %q", footerText(m))
 	}
 	m = typeInto(m, "cy")
 	if n, _ := tab.Table().RowCount(); n != 1 {
 		t.Errorf("typing narrows as you go: %d rows", n)
 	}
-	if !strings.Contains(footerText(m), "/ cy▏") {
+	if !strings.Contains(footerText(m), "/ cy ") {
 		t.Errorf("footer %q", footerText(m))
 	}
 	m = special(m, tea.KeyEnter)
