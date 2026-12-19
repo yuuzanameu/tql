@@ -25,6 +25,7 @@ var defaultFormat = []string{"sqlfluff", "format", "--disable-progress-bar", "--
 type formatDone struct {
 	id            int
 	before, after string
+	save          bool // asked for with the key that saves too
 	err           error
 }
 
@@ -61,7 +62,7 @@ func formatArgs(cmd []string, lang string) []string {
 }
 
 // formatQuery starts the formatter on the editor's text.
-func (t *Tab) formatQuery() tea.Cmd {
+func (t *Tab) formatQuery(save bool) tea.Cmd {
 	q := t.query
 	text := q.editor.Value()
 	if strings.TrimSpace(text) == "" {
@@ -89,7 +90,7 @@ func (t *Tab) formatQuery() tea.Cmd {
 		case strings.TrimSpace(out.String()) == "":
 			err = errors.New(args[0] + " returned nothing")
 		}
-		return formatDone{id: id, before: text, after: out.String(), err: err}
+		return formatDone{id: id, before: text, after: out.String(), save: save, err: err}
 	}
 }
 
@@ -104,18 +105,25 @@ func firstLine(s, def string) string {
 }
 
 // gotFormat applies a formatter's answer.
-func (t *Tab) gotFormat(m formatDone) {
+func (t *Tab) gotFormat(m formatDone) tea.Cmd {
 	q := t.query
 	if q == nil || m.id != q.id {
-		return
+		return nil
 	}
 	switch {
 	case m.err != nil:
 		t.status = m.err.Error()
+		if m.save && q.saved.Name != "" {
+			t.status = "saved as typed · " + t.status
+		}
 	case q.editor.Value() != m.before:
 		t.status = "the text changed while formatting: not applied"
 	default:
 		q.editor.Replace(m.after)
 		t.status = "formatted"
+		if m.save { // the file gets the formatted text too
+			return saveRequest(q.id, true)
+		}
 	}
+	return nil
 }

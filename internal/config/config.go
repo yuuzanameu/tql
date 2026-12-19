@@ -116,6 +116,10 @@ type Config struct {
 	Color     string `toml:"color"`
 	Protected bool   `toml:"protected"`
 
+	// Queries names the pool of saved queries a workspace uses (see package
+	// queries); "" until one is chosen.
+	Queries string `toml:"queries"`
+
 	// Format says how the query editor formats SQL: a program that reads the text on
 	// standard input and writes the result on standard output.
 	Format Format `toml:"format"`

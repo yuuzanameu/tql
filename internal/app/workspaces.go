@@ -13,6 +13,7 @@ import (
 	"tql/internal/config"
 	"tql/internal/connection"
 	"tql/internal/keymap"
+	"tql/internal/querylist"
 	"tql/internal/rail"
 	"tql/internal/sidebar"
 	"tql/internal/theme"
@@ -46,7 +47,7 @@ type Workspaces interface {
 }
 
 func (m *Model) newSpace(name string) *space {
-	home := &workbench{tree: sidebar.New(nil), bench: bench.New(nil), focus: FocusSidebar, opened: true}
+	home := &workbench{tree: sidebar.New(nil), queries: querylist.New(), bench: bench.New(nil), focus: FocusSidebar, opened: true}
 	home.tree.SetKeymap(m.keys)
 	home.bench.SetHint("Nothing open. Pick a connection in the sidebar.")
 	return &space{name: name, home: home, cur: rail.Home}
@@ -183,6 +184,8 @@ func (m *Model) enter(s *space) tea.Cmd {
 	m.bench.SetFocused(false)
 	m.tree.SetFocused(false)
 	m.list.SetFocused(false)
+	m.queries.SetFocused(false)
+	m.queriesFocused, m.prompt = false, nil
 	m.space, m.workbench = s, s.shown()
 	m.remember()
 	m.candDirty = true

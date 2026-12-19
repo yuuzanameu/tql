@@ -9,6 +9,7 @@ import (
 
 	"tql/internal/bench"
 	"tql/internal/connection"
+	"tql/internal/querylist"
 	"tql/internal/rail"
 	"tql/internal/sidebar"
 )
@@ -18,13 +19,15 @@ import (
 // once and touches nothing in the others. Home is a workbench without a
 // connection, whose sidebar is the list of saved ones.
 type workbench struct {
-	conn     connection.Connection // nil for home
-	tree     sidebar.Model         // the connection's objects
-	bench    bench.Model
-	focus    Focus
-	lastTabs int  // how many tabs there were at the last sync: closing the last one moves the focus
-	opened   bool // a file's table has been shown, or the user chose something: no auto-open
-	family   *family
+	conn         connection.Connection // nil for home
+	tree         sidebar.Model         // the connection's objects
+	bench        bench.Model
+	focus        Focus
+	lastTabs     int  // how many tabs there were at the last sync: closing the last one moves the focus
+	opened       bool // a file's table has been shown, or the user chose something: no auto-open
+	family       *family
+	queries      querylist.Model // the sidebar's other view
+	wantsQueries bool            // that view is the one showing
 }
 
 // family is the workbenches one connection has made, one for each database that
@@ -82,12 +85,14 @@ func (m *Model) switchDatabase(name string) tea.Cmd {
 // newWorkbench is a workbench for a connection, not yet listed (see open).
 func (m *Model) newWorkbench(c connection.Connection) *workbench {
 	wb := &workbench{
-		conn:  c,
-		tree:  sidebar.New([]connection.Connection{c}),
-		bench: bench.New(nil),
-		focus: FocusSidebar,
+		conn:    c,
+		tree:    sidebar.New([]connection.Connection{c}),
+		queries: querylist.New(),
+		bench:   bench.New(nil),
+		focus:   FocusSidebar,
 	}
 	wb.tree.SetKeymap(m.keys)
+	wb.queries.SetKeymap(m.keys)
 	return wb
 }
 
@@ -164,6 +169,8 @@ func (m *Model) switchTo(i int) tea.Cmd {
 	m.pending, m.heldKey = "", nil
 	m.bench.SetFocused(false)
 	m.tree.SetFocused(false)
+	m.queries.SetFocused(false)
+	m.queriesFocused = false
 	m.cur = i
 	if i == rail.Home {
 		m.workbench = m.home

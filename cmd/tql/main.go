@@ -15,6 +15,7 @@ import (
 	"tql/internal/config"
 	"tql/internal/connection"
 	"tql/internal/keymap"
+	"tql/internal/queries"
 	"tql/internal/source/memory"
 	"tql/internal/state"
 	"tql/internal/workspace"
@@ -188,7 +189,7 @@ func main() {
 	store := spaces.Store(workspace.Default)
 	p := tea.NewProgram(
 		app.New(app.Options{Connections: conns, PageSize: *pageSize, OpenFirst: true, Keymap: km, Format: cfg.Format.Command, Store: store, StorePath: store.Path, Notice: notice,
-			Colour: tint, Protected: def.Protected, Workspaces: spaces, Workspace: start, Remember: remember}),
+			Colour: tint, Protected: def.Protected, Workspaces: spaces, Workspace: start, Remember: remember, Queries: queries.Beside(path)}),
 		tea.WithFilter(throttle.Filter),
 	)
 	throttle.Attach(p)

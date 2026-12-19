@@ -471,3 +471,46 @@ func writeAtomically(path string, data []byte, mode fs.FileMode) error {
 	}
 	return nil
 }
+
+var queriesSetting = regexp.MustCompile(`^\s*queries\s*=`)
+
+// SetQueries writes which pool of saved queries the file's workspace uses.
+func (s Store) SetQueries(pool string) error {
+	return s.edit(func(t *text) error {
+		line := "queries = " + quote(pool)
+		// It is a setting of the file as a whole, so it goes above the first table.
+		first := 0
+		for first < len(t.lines) && !tableHeader.MatchString(t.lines[first]) {
+			if queriesSetting.MatchString(t.lines[first]) {
+				lines := append([]string(nil), t.lines...)
+				lines[first] = line
+				t.reset(lines)
+				return nil
+			}
+			first++
+		}
+		at := first
+		if at < len(t.lines) { // above the comments that describe that table
+			for at > 0 && isComment(t.lines[at-1]) {
+				at--
+			}
+		} else {
+			for at > 0 && strings.TrimSpace(t.lines[at-1]) == "" {
+				at--
+			}
+		}
+		out := append([]string(nil), t.lines[:at]...)
+		if at > 0 && strings.TrimSpace(out[at-1]) != "" {
+			out = append(out, "")
+		}
+		out = append(out, line)
+		switch {
+		case at >= len(t.lines):
+			out = append(out, "")
+		case strings.TrimSpace(t.lines[at]) != "":
+			out = append(out, "")
+		}
+		t.reset(append(out, t.lines[at:]...))
+		return nil
+	})
+}

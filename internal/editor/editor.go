@@ -135,6 +135,13 @@ func (m *Model) SetValue(s string) {
 	m.setWant()
 }
 
+// Open shows a text that is already written, as Vim opens a file: in Normal mode,
+// at its start.
+func (m *Model) Open(s string) {
+	m.SetValue(s)
+	m.mode, m.row, m.col, m.want = Normal, 0, 0, 0
+}
+
 func splitLines(s string) [][]rune {
 	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
 	s = strings.ReplaceAll(s, "\t", strings.Repeat(" ", tabStop))

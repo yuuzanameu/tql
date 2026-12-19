@@ -10,7 +10,7 @@ import (
 // runFormat runs the formatter command of a tab and hands the answer back to it.
 func runFormat(t *testing.T, tab *Tab) {
 	t.Helper()
-	cmd := tab.formatQuery()
+	cmd := tab.formatQuery(false)
 	if cmd == nil {
 		return
 	}
@@ -68,7 +68,7 @@ func TestFormatIsDroppedWhenTheTextChangedMeanwhile(t *testing.T) {
 	tab := queryTab(nil)
 	tab.SetFormatter([]string{"sh", "-c", "tr a-z A-Z"})
 	tab.SetText("select 1")
-	cmd := tab.formatQuery()
+	cmd := tab.formatQuery(false)
 	tab.SetText("select 2") // typed while the formatter ran
 	tab.Update(cmd(), true)
 	if tab.Text() != "select 2" || !strings.Contains(tab.status, "not applied") {
@@ -95,7 +95,15 @@ func TestSpaceFAndAltFRunTheFormatter(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("ctrl+s starts the formatter from the editor in any mode")
 	}
-	tab.Update(cmd(), true)
+	// It asks for the tab to be saved as well as formatting it.
+	batch, ok := cmd().(tea.BatchMsg)
+	if !ok || len(batch) != 2 {
+		t.Fatalf("%#v", cmd())
+	}
+	if m, ok := batch[0]().(SaveMsg); !ok || m.Quiet {
+		t.Error("a save", m)
+	}
+	tab.Update(batch[1](), true)
 	if tab.Text() != "SELECT 2" {
 		t.Errorf("ctrl+s: %q", tab.Text())
 	}

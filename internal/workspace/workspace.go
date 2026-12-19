@@ -101,6 +101,7 @@ const template = `# A tql workspace. The folder's name is the workspace's name.
 #
 # colour = "red"      # red, orange, yellow, green, cyan, blue, violet, magenta or "#rrggbb"
 # protected = true    # ask before a query that changes or removes data
+# queries = "default" # the pool of saved queries; workspaces that name the same one share it
 #
 # [[connection]] tables go below.
 `

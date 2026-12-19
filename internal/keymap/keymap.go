@@ -42,10 +42,11 @@ const (
 	Query       Context = "query"       // a query tab has the keyboard
 	Sidebar     Context = "sidebar"     // the Tables tree has it
 	Connections Context = "connections" // the Connections list has it
+	Saved       Context = "saved"       // the list of saved queries has it
 )
 
 // Contexts lists them in the order they are documented.
-var Contexts = []Context{Shell, Table, Viewer, Schema, Query, Sidebar, Connections}
+var Contexts = []Context{Shell, Table, Viewer, Schema, Query, Sidebar, Connections, Saved}
 
 // Spec describes one action.
 type Spec struct {
@@ -69,6 +70,8 @@ func (s Spec) scope() string {
 // The actions.
 const (
 	Quit           = "shell.quit"
+	SavedRename    = "saved.rename"
+	SavedDelete    = "saved.delete"
 	Help           = "shell.help"
 	FocusSidebar   = "shell.focus_sidebar"
 	FocusBench     = "shell.focus_bench"
@@ -88,6 +91,7 @@ const (
 	CloseWorkbench = "shell.close_workbench"
 	Databases      = "shell.databases"
 	Workspaces     = "shell.workspaces"
+	Queries        = "shell.queries"
 	NextTab        = "shell.next_tab"
 	PrevTab        = "shell.prev_tab"
 
@@ -181,6 +185,7 @@ var registry = []Spec{
 	{ID: JumpWorkbench, Keys: []string{"alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7", "alt+8", "alt+9"}, Desc: "go to a workbench: the first key is the first one, and so on"},
 	{ID: CloseWorkbench, Keys: []string{"ctrl+q"}, Desc: "close the current workbench, with its tabs"},
 	{ID: Workspaces, Keys: []string{"ctrl+k"}, Desc: "switch to another workspace, or make one"},
+	{ID: Queries, Keys: []string{"ctrl+l"}, Desc: "go to the saved queries, and back to the tables"},
 	{ID: Databases, Keys: []string{"ctrl+d"}, Desc: "switch to another database of the same server"},
 	{ID: ToggleSchema, Keys: []string{"ctrl+e"}, Desc: "show the structure of the object (its columns), or go back to the data"},
 	{ID: NewQuery, Keys: []string{"ctrl+t"}, Desc: "open a query editor for the connection (the active tab's, or the one under the sidebar cursor)"},
@@ -232,7 +237,7 @@ var registry = []Spec{
 	{ID: QueryRun, Keys: []string{"ctrl+enter"}, Desc: "run the query"},
 	{ID: QueryEditor, Keys: []string{"alt+up"}, Desc: "go to the editor"},
 	{ID: QueryResults, Keys: []string{"alt+down"}, Desc: "go to the results"},
-	{ID: QueryFormat, Keys: []string{"ctrl+s"}, Desc: "format the query with the configured formatter (also space f in Normal mode)"},
+	{ID: QueryFormat, Keys: []string{"ctrl+s"}, Desc: "format and save the query (space f in Normal mode only formats)"},
 	{ID: QueryMaximize, Keys: []string{"alt+m"}, Desc: "make the focused pane (editor or results) take most of the tab, or give it back"},
 
 	{ID: SchemaNext, Keys: []string{"n", "tab"}, Desc: "next section (Columns, Relations, ...), wrapping"},
@@ -256,6 +261,9 @@ var registry = []Spec{
 	{ID: ConnectionsBottom, Keys: []string{"G", "end"}, Desc: "last connection"},
 	{ID: ConnectionsOpen, Keys: []string{"enter", "space"}, Desc: "open the connection's workbench"},
 	{ID: ConnectionsChange, Keys: []string{"e"}, Desc: "edit the connection"},
+
+	{ID: SavedRename, Keys: []string{"r"}, Desc: "rename the saved query"},
+	{ID: SavedDelete, Keys: []string{"d"}, Desc: "delete the saved query (press it twice)"},
 }
 
 var byID = func() map[string]Spec {

@@ -50,6 +50,8 @@ type queryState struct {
 	format    []string // the formatter command (nil: the default)
 	lang      string   // the dialect's lexer name
 	id        int
+	saved     Saved  // what it is saved as
+	clean     string // the editor's text when it was
 
 	editor      editor.Model
 	editorFocus bool // the editor has the keyboard (the results do otherwise)
@@ -412,7 +414,8 @@ func (t *Tab) queryKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	case t.keys.Is(keymap.QueryRun, msg):
 		return t.runQuery(), true
 	case t.keys.Is(keymap.QueryFormat, msg):
-		return t.formatQuery(), true
+		// Saved as it is at once, so that nothing waits on the formatter.
+		return tea.Batch(saveRequest(q.id, false), t.formatQuery(true)), true
 	case t.keys.Is(keymap.QueryEditor, msg):
 		q.setFocus(true)
 		return nil, true
@@ -430,7 +433,7 @@ func (t *Tab) queryKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	case q.editorFocus:
 		cmd := q.editor.Update(msg)
 		if q.editor.TakeFormat() {
-			cmd = tea.Batch(cmd, t.formatQuery())
+			cmd = tea.Batch(cmd, t.formatQuery(false))
 		}
 		return cmd, true
 	}

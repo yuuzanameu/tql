@@ -38,6 +38,24 @@ colour = "red"      # marks the workspace on screen
 protected = true    # ask before a query that changes or removes data
 ```
 
+## Saved queries
+
+In a query editor `ctrl+s` formats and saves. Queries are plain `.sql` files in a
+pool, and each workspace uses one pool, chosen on its first save:
+
+```
+~/.config/tql/queries/
+└── default/
+    ├── daily signups.sql
+    └── temp.sql
+```
+
+`queries = "default"` in a `workspace.toml` names the pool; workspaces that name
+the same one share it. Find them under `Queries` at the top of the sidebar, or
+with `ctrl+l`; in the list `r` renames and `dd` deletes. Closing a tab drops unsaved changes without asking (the tab shows
+`●` while it has some). Saved queries can contain whatever you typed, passwords
+included, so look before you publish your config.
+
 Press `?` in the app for the keys and the mouse.
 
 ## Credit

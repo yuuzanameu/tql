@@ -66,6 +66,9 @@ func (m Model) labels() []string {
 		if count[t.title] > 1 && t.origin != "" {
 			out[i] = t.title + " · " + t.origin
 		}
+		if t.Unsaved() {
+			out[i] = "● " + out[i]
+		}
 	}
 	return out
 }

@@ -34,6 +34,15 @@ const (
 	sideNone = iota
 	sideDatabase
 	sideWorkspace
+	sideTables // the switch between the tree and the saved queries
+	sideQueries
+)
+
+// The switch's two labels, and where the second starts.
+const (
+	tablesLabel  = " Tables "
+	queriesLabel = " Queries "
+	queriesX     = len(tablesLabel) + 1 // past the bar between them
 )
 
 func (m Model) hasDatabaseRow(r image.Rectangle) bool { return m.hasDatabases() && r.Dy() > 4*sideRows }
@@ -58,6 +67,14 @@ func (m Model) sideAt(x, y int) int {
 	r := m.shell.Rects()
 	if !r.SidebarVisible || !image.Pt(x, y).In(r.Sidebar) {
 		return sideNone
+	}
+	if inner := m.innerSidebar(r.Sidebar); m.hasSwitch() && y == inner.Min.Y {
+		switch at := x - inner.Min.X; {
+		case at < len(tablesLabel):
+			return sideTables
+		case at >= queriesX && at < queriesX+len(queriesLabel):
+			return sideQueries
+		}
 	}
 	switch {
 	case m.hasDatabaseRow(r.Sidebar) && y == r.Sidebar.Min.Y:
@@ -99,6 +116,9 @@ func (m Model) sidebarLines(r image.Rectangle, middle []string) []string {
 		accent := lipgloss.NewStyle().Foreground(lipgloss.Color("#FFB454"))
 		out = append(out, m.sideLine(w, accent, "▾", from.Database(), m.keys.Short(keymap.Databases), m.sideHover == sideDatabase), ruleLine(w))
 	}
+	if m.hasSwitch() && len(middle) > 0 {
+		middle = append([]string{m.switchLine(w)}, middle[1:]...) // over the tree's title
+	}
 	out = append(out, middle...)
 	if m.hasWorkspaceRow(r) {
 		mark := lipgloss.NewStyle().Foreground(lipgloss.Color("#93A1A1"))
@@ -122,4 +142,27 @@ func connectionLine(w int, name string, hot bool) string {
 	}
 	text := ansi.Truncate("     "+name, max(w-1, 0), "…")
 	return st.Render(text + strings.Repeat(" ", max(w-ansi.StringWidth(text), 0)))
+}
+
+// switchLine is "Tables │ Queries", the one showing lit.
+func (m Model) switchLine(w int) string {
+	bg := lipgloss.NewStyle().Background(theme.Chrome)
+	off := bg.Foreground(lipgloss.Color("#657B83"))
+	on := bg.Bold(true).Foreground(lipgloss.Color("#93A1A1")).Underline(true)
+	if m.focus == FocusSidebar {
+		on = on.Foreground(lipgloss.Color("#FFD479"))
+	}
+	label := func(s string, shown bool, part int) string {
+		st := off
+		if shown {
+			st = on
+		}
+		if m.sideHover == part && !shown {
+			st = st.Foreground(lipgloss.Color("#B5C0C0"))
+		}
+		return bg.Render(" ") + st.Render(strings.TrimSpace(s)) + bg.Render(" ")
+	}
+	line := label(tablesLabel, !m.showQueries(), sideTables) + off.Render("│") + label(queriesLabel, m.showQueries(), sideQueries)
+	line += bg.Render(strings.Repeat(" ", max(w-ansi.StringWidth(line), 0)))
+	return ansi.Truncate(line, w, "")
 }

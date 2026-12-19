@@ -31,6 +31,7 @@ func (m Model) helpGroups() [][]key.Binding {
 		bench.Hint("alt+1 … 9  "+k.Short(keymap.Home), "jump to a workbench / home"),
 		bench.Hint(k.Short(keymap.CloseWorkbench)+", middle-click", "close a workbench"),
 		bench.Hint(k.Short(keymap.Databases), "another database"),
+		bench.Hint(k.Short(keymap.Queries), "saved queries ("+k.Short(keymap.SavedRename)+", "+k.Short(keymap.SavedDelete)+k.Short(keymap.SavedDelete)+")"),
 		bench.Hint(k.Short(keymap.Workspaces), "workspaces: switch, new, ×"),
 		bench.Hint(k.Display(keymap.ToggleSidebar), "collapse sidebar"),
 		bench.Hint(k.Short(keymap.CloseTab)+"  "+k.Short(keymap.NewConnection), "close tab / new connection"),
