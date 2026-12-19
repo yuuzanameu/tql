@@ -181,7 +181,7 @@ var registry = []Spec{
 	{ID: JumpWorkbench, Keys: []string{"alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7", "alt+8", "alt+9"}, Desc: "go to a workbench: the first key is the first one, and so on"},
 	{ID: CloseWorkbench, Keys: []string{"ctrl+q"}, Desc: "close the current workbench, with its tabs"},
 	{ID: Workspaces, Keys: []string{"ctrl+k"}, Desc: "switch to another workspace, or make one"},
-	{ID: Databases, Keys: []string{"alt+d"}, Desc: "open another database of the same server in its own workbench"},
+	{ID: Databases, Keys: []string{"ctrl+d"}, Desc: "switch to another database of the same server"},
 	{ID: ToggleSchema, Keys: []string{"ctrl+e"}, Desc: "show the structure of the object (its columns), or go back to the data"},
 	{ID: NewQuery, Keys: []string{"ctrl+t"}, Desc: "open a query editor for the connection (the active tab's, or the one under the sidebar cursor)"},
 	{ID: ToggleViewer, Keys: []string{"ctrl+o"}, Desc: "open the JSON viewer and enter it, or close it"},
@@ -613,7 +613,7 @@ func (k Map) check() error {
 			for j := i + 1; j < len(owners); j++ {
 				a, b := owners[i], owners[j]
 				// An action never conflicts with itself (a chord twice, say).
-				if a.id == b.id {
+				if a.id == b.id || yields(a.id, b.id) || yields(b.id, a.id) {
 					continue
 				}
 				switch {
@@ -626,6 +626,13 @@ func (k Map) check() error {
 		}
 	}
 	return nil
+}
+
+// yields reports a shell key that may share with an action: the database list
+// stands aside where its key scrolls half a page, in the JSON viewer (and in the
+// query editor, whose keys are not listed here).
+func yields(shell, other string) bool {
+	return shell == Databases && (other == ViewerPageDown || other == ViewerPageUp)
 }
 
 func validContext(c string) bool {

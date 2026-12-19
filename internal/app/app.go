@@ -775,6 +775,22 @@ func (m *Model) shellKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	return m.shellKeyAlone(msg)
 }
 
+// scrollsWith reports a key that scrolls half a page where the keyboard is, which
+// the database list leaves alone: in the JSON viewer, and in the query editor
+// outside Insert mode.
+func (m Model) scrollsWith(msg tea.KeyPressMsg) bool {
+	switch {
+	case m.focus != FocusBench:
+		return false
+	case m.bench.ViewerFocused():
+		return m.keys.Is(keymap.ViewerPageDown, msg) || m.keys.Is(keymap.ViewerPageUp, msg)
+	case m.bench.EditorFocused() && !m.bench.EditorInsert():
+		k := msg.String()
+		return k == "ctrl+d" || k == "ctrl+u"
+	}
+	return false
+}
+
 func (m *Model) shellKeyAlone(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	switch {
 	case m.keys.Is(keymap.FocusSidebar, msg):
@@ -836,7 +852,7 @@ func (m *Model) shellKeyAlone(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		return m.closeWorkbench(m.cur), true
 	case m.keys.Is(keymap.Workspaces, msg):
 		return m.openSwitcher(), true
-	case m.keys.Is(keymap.Databases, msg):
+	case m.keys.Is(keymap.Databases, msg) && !m.scrollsWith(msg):
 		return m.openDatabases(), true
 	case m.keys.Is(keymap.CloseTab, msg):
 		m.bench.CloseTab()

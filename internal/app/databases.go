@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,12 +54,58 @@ func (m *Model) openDatabases() tea.Cmd {
 		return nil
 	}
 	m.databases = &databasePicker{from: from, loading: true}
+	askers, known := m.databaseAskers(from)
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		names, err := from.Databases(ctx)
+		names, err := askDatabases(from, askers, known)
 		return databasesMsg{from: from, names: names, err: err}
 	}
+}
+
+// databaseAskers is who can be asked for the server's databases, the one on
+// screen first, and the databases already looked at. The one on screen may be a
+// database that lets nobody in, and there must still be a way out of it.
+func (m Model) databaseAskers(from connection.Databases) (askers []connection.Databases, known []string) {
+	askers = []connection.Databases{from}
+	f := m.family
+	if f == nil {
+		return askers, []string{from.Database()}
+	}
+	for name := range f.members {
+		known = append(known, name)
+	}
+	slices.Sort(known)
+	root, _ := f.root.(connection.Databases)
+	if root != nil && root != from {
+		askers = append(askers, root)
+	}
+	for _, name := range known {
+		if x, ok := f.members[name].conn.(connection.Databases); ok && x != from && x != root {
+			askers = append(askers, x)
+		}
+	}
+	return askers, known
+}
+
+// askDatabases asks each in turn until one answers. If none does, the databases
+// already looked at come back with the first one's complaint.
+func askDatabases(current connection.Databases, askers []connection.Databases, known []string) ([]string, error) {
+	var first error
+	for _, a := range askers {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		names, err := a.Databases(ctx)
+		cancel()
+		// Asking connected to a database that is not on screen: let go of it again.
+		if r, ok := a.(connection.Resting); ok && a != current {
+			r.Rest()
+		}
+		if err == nil {
+			return names, nil
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	return known, first
 }
 
 func (m *Model) gotDatabases(msg databasesMsg) {
@@ -110,9 +157,12 @@ func (m *Model) databaseMouse(msg tea.MouseMsg) tea.Cmd {
 	in := func(mx, my int) bool {
 		return mx >= x && mx < x+lipgloss.Width(box) && my >= y && my < y+lipgloss.Height(box)
 	}
-	// Rows start under the border, the title and a blank line.
+	// Rows start under the border, the title, a blank line and any note.
 	row := func(my int) int {
 		n := my - y - 3
+		if p.err != nil {
+			n--
+		}
 		if n < 0 || n >= pickerRows || p.offset+n >= len(p.names) {
 			return -1
 		}
@@ -154,7 +204,7 @@ func (m Model) databaseBox() (box string, x, y int) {
 	case p.loading:
 		lines = append(lines, line("loading…", dim))
 	case p.err != nil:
-		lines = append(lines, line(p.err.Error(), lipgloss.NewStyle().Foreground(lipgloss.Color("#E5786D"))))
+		lines = append(lines, line("no list: only those opened before", lipgloss.NewStyle().Foreground(lipgloss.Color("#E5786D"))))
 	}
 	for i := p.offset; i < len(p.names) && i < p.offset+pickerRows; i++ {
 		style, mark := plain, "  "

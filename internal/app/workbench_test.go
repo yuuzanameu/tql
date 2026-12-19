@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -162,7 +163,7 @@ func TestSwitchingDatabaseSwapsTheWholeWorkbench(t *testing.T) {
 	if len(h.m.Bench().Tabs()) != 1 {
 		t.Fatalf("no tab to begin with:\n%s", h.text())
 	}
-	h.press('d', tea.ModAlt)
+	h.press('d', tea.ModCtrl)
 	h.wantText("scratch")
 	h.key("down")
 	h.press(tea.KeyEnter, 0)
@@ -184,7 +185,7 @@ func TestSwitchingDatabaseSwapsTheWholeWorkbench(t *testing.T) {
 		t.Fatal(got, len(h.m.Bench().Tabs()))
 	}
 	// Home opens the same workbench, whichever database it is on.
-	h.press('d', tea.ModAlt)
+	h.press('d', tea.ModCtrl)
 	h.key("down")
 	h.press(tea.KeyEnter, 0)
 	h.toConnections()
@@ -200,7 +201,93 @@ func TestSwitchingDatabaseSwapsTheWholeWorkbench(t *testing.T) {
 
 func TestAWorkbenchWithOneDatabaseHasNoSuchButton(t *testing.T) {
 	h := three(t)
-	h.wantNoSidebarText("alt+d")
-	h.press('d', tea.ModAlt)
+	h.wantNoSidebarText("ctrl+d")
+	h.press('d', tea.ModCtrl)
 	h.wantText("no other databases")
+}
+
+// ctrl+d opens the database list, except where it scrolls half a page.
+func TestCtrlDScrollsInTheViewerAndTheEditor(t *testing.T) {
+	base := &cluster{openable: openable{listing: &listing{objs: []connection.Object{{Name: "users"}}}, src: fakeSource(t)}, db: "app"}
+	h := multi(t, 140, 40, base)
+	opens := func() bool {
+		h.press('d', tea.ModCtrl)
+		open := strings.Contains(h.text(), "scratch")
+		if open {
+			h.press(tea.KeyEscape, 0)
+		}
+		return open
+	}
+	if !opens() {
+		t.Fatal("from the sidebar")
+	}
+	h.clickTreeRow(1)
+	h.press('o', tea.ModCtrl)
+	if !h.m.Bench().ViewerFocused() || opens() {
+		t.Error("the viewer scrolls with it")
+	}
+	h.press('o', tea.ModCtrl)
+	if !opens() {
+		t.Error("from the table")
+	}
+}
+
+// manyQueryable is a server with several databases and a query editor.
+type manyQueryable struct{ *queryConn }
+
+func (manyQueryable) Database() string { return "app" }
+func (manyQueryable) Databases(context.Context) ([]string, error) {
+	return []string{"app", "scratch"}, nil
+}
+func (m manyQueryable) Sibling(string) connection.Connection { return m }
+
+func TestCtrlDInTheQueryEditor(t *testing.T) {
+	h := multi(t, 140, 36, manyQueryable{newQueryConn("prod")})
+	openQuery(t, h)
+	open := func() bool {
+		h.press('d', tea.ModCtrl)
+		return strings.Contains(h.text(), "scratch")
+	}
+	h.press(tea.KeyEscape, 0) // Normal mode: half a page down
+	if open() {
+		t.Fatal("it scrolls in Normal mode")
+	}
+	h.key("i")
+	if !open() {
+		t.Error("nothing to scroll with it while typing")
+	}
+}
+
+// lockedOut is a server with a database that refuses everyone, as RDS's rdsadmin does.
+type lockedOut struct {
+	*cluster
+	deaf bool // no database can list
+}
+
+func (c lockedOut) Databases(ctx context.Context) ([]string, error) {
+	if c.deaf && c.db != "app" || c.db == "rdsadmin" {
+		return nil, errors.New("permission denied")
+	}
+	return []string{"app", "rdsadmin"}, nil
+}
+func (c lockedOut) Sibling(db string) connection.Connection {
+	return &lockedOut{cluster: &cluster{openable: c.openable, db: db}, deaf: c.deaf}
+}
+
+func TestThereIsAWayOutOfADatabaseThatRefusesUs(t *testing.T) {
+	c := &cluster{openable: openable{listing: &listing{}, src: fakeSource(t)}, db: "app"}
+	h := multi(t, 140, 40, &lockedOut{cluster: c})
+	pick := func(key string) {
+		h.press('d', tea.ModCtrl)
+		h.key(key)
+		h.press(tea.KeyEnter, 0)
+	}
+	pick("down")
+	if got := h.m.Workbenches()[0]; got != "pg/rdsadmin" {
+		t.Fatal(got)
+	}
+	pick("up") // the list comes from the database that does answer
+	if got := h.m.Workbenches()[0]; got != "pg/app" {
+		t.Fatalf("stuck on %q:\n%s", got, h.text())
+	}
 }
