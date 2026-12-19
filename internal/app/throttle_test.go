@@ -115,3 +115,15 @@ func TestTheRateIsBoundedWhateverTheInput(t *testing.T) {
 		t.Errorf("only %d: it must keep up with the pointer", total)
 	}
 }
+
+func TestALateTimerDoesNotHoldMotionBack(t *testing.T) {
+	th, _ := newThrottle(time.Hour)
+	now := time.Now()
+	th.now = func() time.Time { return now }
+	th.Filter(nil, motion(1, 1))
+	th.Filter(nil, motion(2, 2)) // held, its timer an hour away
+	now = now.Add(2 * time.Hour)
+	if got := th.Filter(nil, motion(3, 3)); got != motion(3, 3) || th.pending != nil {
+		t.Errorf("the newest goes through and the older one is dropped: %v %v", got, th.pending)
+	}
+}

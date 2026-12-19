@@ -74,6 +74,9 @@ func (d Dir) List() ([]Entry, error) {
 		if err != nil || !info.IsDir() {
 			continue
 		}
+		// Windows reads a folder's identity only when first compared, by its path,
+		// which fails once it has been renamed: compare now, so that it is kept.
+		os.SameFile(info, info)
 		out = append(out, Entry{Name: name, Info: info})
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })

@@ -52,8 +52,14 @@ func (t *MotionThrottle) Filter(_ tea.Model, msg tea.Msg) tea.Msg {
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		now := t.now()
-		if since := now.Sub(t.last); since >= t.interval && t.pending == nil {
-			t.last = now
+		if since := now.Sub(t.last); since >= t.interval {
+			// Its turn, whether or not the timer has got to what was held (Windows's
+			// timers are coarse): this one is newer.
+			t.pending, t.last = nil, now
+			if t.timer != nil {
+				t.timer.Stop()
+				t.timer = nil
+			}
 			return msg
 		}
 		held := ev
