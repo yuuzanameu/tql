@@ -13,7 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/connection"
 )
 
 // fakeTypesense serves a "books" collection of 230 documents and an empty "authors",

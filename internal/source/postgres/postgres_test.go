@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source"
 )
 
 // These tests need a real server with the fixtures of testdata/postgres.sql loaded

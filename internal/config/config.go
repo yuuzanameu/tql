@@ -58,9 +58,9 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"tql/internal/connection"
-	"tql/internal/keymap"
-	"tql/internal/paths"
+	"github.com/yuuzanameu/tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/keymap"
+	"github.com/yuuzanameu/tql/internal/paths"
 )
 
 // Connection is one [[connection]] table.

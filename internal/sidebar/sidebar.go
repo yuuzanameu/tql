@@ -20,9 +20,9 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/connection"
-	"tql/internal/keymap"
-	"tql/internal/theme"
+	"github.com/yuuzanameu/tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/keymap"
+	"github.com/yuuzanameu/tql/internal/theme"
 )
 
 // Screen lines of the sidebar: the title, the filter box, a spacer, then the tree.

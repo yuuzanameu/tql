@@ -15,10 +15,10 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/keymap"
-	"tql/internal/source"
-	"tql/internal/table"
-	"tql/internal/theme"
+	"github.com/yuuzanameu/tql/internal/keymap"
+	"github.com/yuuzanameu/tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/table"
+	"github.com/yuuzanameu/tql/internal/theme"
 )
 
 // State says whether there is anything to show yet.

@@ -14,8 +14,8 @@ import (
 	"net"
 	"strings"
 
-	"tql/internal/source"
-	"tql/internal/sshtunnel"
+	"github.com/yuuzanameu/tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/sshtunnel"
 )
 
 // Object is one thing a connection offers to open: a file's table, a

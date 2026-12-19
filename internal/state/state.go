@@ -10,7 +10,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"tql/internal/paths"
+	"github.com/yuuzanameu/tql/internal/paths"
 )
 
 // State is what is remembered.

@@ -18,8 +18,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"tql/internal/source"
-	"tql/internal/table"
+	"github.com/yuuzanameu/tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/table"
 )
 
 const (

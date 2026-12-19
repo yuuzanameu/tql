@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source"
 )
 
 const (

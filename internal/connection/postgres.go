@@ -8,9 +8,9 @@ import (
 	"strings"
 	"sync"
 
-	"tql/internal/source"
-	"tql/internal/source/postgres"
-	"tql/internal/sshtunnel"
+	"github.com/yuuzanameu/tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source/postgres"
+	"github.com/yuuzanameu/tql/internal/sshtunnel"
 )
 
 // KindPostgres is a PostgreSQL server (one database).

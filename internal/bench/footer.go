@@ -7,7 +7,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/schemaview"
+	"github.com/yuuzanameu/tql/internal/schemaview"
 )
 
 var (

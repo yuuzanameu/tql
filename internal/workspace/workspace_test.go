@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/connection"
 )
 
 func TestAWorkspaceIsAFolder(t *testing.T) {

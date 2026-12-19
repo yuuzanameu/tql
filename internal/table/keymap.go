@@ -5,7 +5,7 @@ import (
 
 	"charm.land/bubbles/v2/key"
 
-	"tql/internal/keymap"
+	"github.com/yuuzanameu/tql/internal/keymap"
 )
 
 // KeyMap defines the table's keybindings. It satisfies help.KeyMap, so the

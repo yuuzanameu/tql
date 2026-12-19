@@ -18,10 +18,10 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/jsontree"
-	"tql/internal/keymap"
-	"tql/internal/textedit"
-	"tql/internal/theme"
+	"github.com/yuuzanameu/tql/internal/jsontree"
+	"github.com/yuuzanameu/tql/internal/keymap"
+	"github.com/yuuzanameu/tql/internal/textedit"
+	"github.com/yuuzanameu/tql/internal/theme"
 )
 
 // CloseMsg is sent when the × in the viewer's header is clicked.

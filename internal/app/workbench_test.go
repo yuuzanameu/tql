@@ -8,8 +8,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"tql/internal/connection"
-	"tql/internal/rail"
+	"github.com/yuuzanameu/tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/rail"
 )
 
 func (h *harness) wantBench(i int) {

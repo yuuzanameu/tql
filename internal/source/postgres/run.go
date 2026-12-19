@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source"
 )
 
 // writerPool is the pool the user's own queries run on.

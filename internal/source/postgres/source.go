@@ -11,7 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source"
 )
 
 const (

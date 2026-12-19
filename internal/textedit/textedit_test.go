@@ -1,8 +1,8 @@
 package textedit
 
 import (
+	"github.com/yuuzanameu/tql/internal/theme"
 	"testing"
-	"tql/internal/theme"
 
 	tea "charm.land/bubbletea/v2"
 )

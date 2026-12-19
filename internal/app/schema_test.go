@@ -8,8 +8,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"tql/internal/source"
-	"tql/internal/source/fake"
+	"github.com/yuuzanameu/tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source/fake"
 )
 
 func TestCtrlEShowsTheStructureInPlaceAndBringsTheDataBack(t *testing.T) {

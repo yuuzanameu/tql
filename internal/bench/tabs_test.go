@@ -9,7 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/source/fake"
+	"github.com/yuuzanameu/tql/internal/source/fake"
 )
 
 // pump runs commands to completion, feeding every result back to the bench.

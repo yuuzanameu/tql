@@ -9,10 +9,10 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/editor"
-	"tql/internal/table"
-	"tql/internal/theme"
-	"tql/internal/viewer"
+	"github.com/yuuzanameu/tql/internal/editor"
+	"github.com/yuuzanameu/tql/internal/table"
+	"github.com/yuuzanameu/tql/internal/theme"
+	"github.com/yuuzanameu/tql/internal/viewer"
 )
 
 // OpenHelpMsg is sent when the footer's "? help" button is clicked; the shell

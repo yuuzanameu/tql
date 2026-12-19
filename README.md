@@ -67,3 +67,7 @@ Press `?` in the app for the keys and the mouse.
 The way tql is organised, one open connection per workbench, stacked in a rail
 and switched between, is inspired by [TablePlus](https://tableplus.com). tql is
 not a copy of it and is not affiliated with it.
+
+## Licence
+
+[MIT](LICENSE)

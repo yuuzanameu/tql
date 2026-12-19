@@ -6,7 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"tql/internal/source/fake"
+	"github.com/yuuzanameu/tql/internal/source/fake"
 )
 
 func TestOneQAsksAndTwoQuit(t *testing.T) {

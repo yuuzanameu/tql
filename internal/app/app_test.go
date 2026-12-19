@@ -9,11 +9,11 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/bench"
-	"tql/internal/connection"
-	"tql/internal/source"
-	"tql/internal/source/fake"
-	"tql/internal/source/memory"
+	"github.com/yuuzanameu/tql/internal/bench"
+	"github.com/yuuzanameu/tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source/fake"
+	"github.com/yuuzanameu/tql/internal/source/memory"
 )
 
 // harness drives the model like Bubble Tea would: deliver a message, run the

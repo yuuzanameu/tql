@@ -9,9 +9,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"tql/internal/source"
-	"tql/internal/source/fake"
-	"tql/internal/source/memory"
+	"github.com/yuuzanameu/tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source/fake"
+	"github.com/yuuzanameu/tql/internal/source/memory"
 )
 
 func init() { debounce = time.Millisecond }

@@ -12,11 +12,11 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/source/fake"
+	"github.com/yuuzanameu/tql/internal/source/fake"
 
-	"tql/internal/connection"
-	"tql/internal/sidebar"
-	"tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/sidebar"
+	"github.com/yuuzanameu/tql/internal/source"
 )
 
 const (

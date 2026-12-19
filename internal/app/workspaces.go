@@ -9,15 +9,15 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/bench"
-	"tql/internal/config"
-	"tql/internal/connection"
-	"tql/internal/keymap"
-	"tql/internal/querylist"
-	"tql/internal/rail"
-	"tql/internal/sidebar"
-	"tql/internal/theme"
-	"tql/internal/workspace"
+	"github.com/yuuzanameu/tql/internal/bench"
+	"github.com/yuuzanameu/tql/internal/config"
+	"github.com/yuuzanameu/tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/keymap"
+	"github.com/yuuzanameu/tql/internal/querylist"
+	"github.com/yuuzanameu/tql/internal/rail"
+	"github.com/yuuzanameu/tql/internal/sidebar"
+	"github.com/yuuzanameu/tql/internal/theme"
+	"github.com/yuuzanameu/tql/internal/workspace"
 )
 
 // space is one workspace while the program runs: its saved connections and the

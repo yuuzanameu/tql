@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source"
 )
 
 func loadJSON(t *testing.T, doc string) *Source {

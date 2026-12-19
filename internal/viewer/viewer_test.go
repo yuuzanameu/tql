@@ -11,7 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/jsontree"
+	"github.com/yuuzanameu/tql/internal/jsontree"
 )
 
 const row = `{"id":1,"name":"ann","tags":["a","b"],"meta":{"k":null,"n":[true,{"q":2.5}]},"empty":{}}`

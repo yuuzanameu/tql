@@ -10,9 +10,9 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/connection"
-	"tql/internal/keymap"
-	"tql/internal/theme"
+	"github.com/yuuzanameu/tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/keymap"
+	"github.com/yuuzanameu/tql/internal/theme"
 )
 
 // The databases pop-up lists what else is on the workbench's server. Picking one

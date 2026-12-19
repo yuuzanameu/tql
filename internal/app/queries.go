@@ -10,12 +10,12 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/bench"
-	"tql/internal/connection"
-	"tql/internal/keymap"
-	"tql/internal/queries"
-	"tql/internal/textedit"
-	"tql/internal/theme"
+	"github.com/yuuzanameu/tql/internal/bench"
+	"github.com/yuuzanameu/tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/keymap"
+	"github.com/yuuzanameu/tql/internal/queries"
+	"github.com/yuuzanameu/tql/internal/textedit"
+	"github.com/yuuzanameu/tql/internal/theme"
 )
 
 // Saved queries: the sidebar's second view, saving a query tab, and the pop-up

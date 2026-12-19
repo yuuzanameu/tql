@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"tql/internal/sshtunnel/sshtest"
+	"github.com/yuuzanameu/tql/internal/sshtunnel/sshtest"
 )
 
 func contains(list []string, want string) bool {

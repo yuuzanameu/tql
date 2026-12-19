@@ -10,7 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/connection"
 )
 
 func csvFile(t *testing.T) string {

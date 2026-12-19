@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source"
 )
 
 // MaxSortKeys is how many columns a query may sort by.

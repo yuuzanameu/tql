@@ -8,8 +8,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"tql/internal/rail"
-	"tql/internal/workspace"
+	"github.com/yuuzanameu/tql/internal/rail"
+	"github.com/yuuzanameu/tql/internal/workspace"
 )
 
 // spaces is a folder of workspaces, each with the given file.

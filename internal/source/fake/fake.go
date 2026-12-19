@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source"
 )
 
 // MaxLimit mimics a remote source with a page cap (Typesense serves at most 250).

@@ -7,7 +7,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/theme"
+	"github.com/yuuzanameu/tql/internal/theme"
 )
 
 // The tab strip: the first line of the bench.

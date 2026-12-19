@@ -10,8 +10,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/source/fake"
-	"tql/internal/viewer"
+	"github.com/yuuzanameu/tql/internal/source/fake"
+	"github.com/yuuzanameu/tql/internal/viewer"
 )
 
 // withViewer is jsonTab with the viewer open.

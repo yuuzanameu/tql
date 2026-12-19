@@ -8,7 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/source/fake"
+	"github.com/yuuzanameu/tql/internal/source/fake"
 )
 
 // load builds a bench with a loaded tab.

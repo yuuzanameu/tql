@@ -8,7 +8,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"tql/internal/theme"
+	"github.com/yuuzanameu/tql/internal/theme"
 )
 
 var (

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source"
 )
 
 func TestSortByID(t *testing.T) {

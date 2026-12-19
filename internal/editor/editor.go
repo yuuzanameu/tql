@@ -19,7 +19,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/theme"
+	"github.com/yuuzanameu/tql/internal/theme"
 )
 
 // Mode is what the keys mean.

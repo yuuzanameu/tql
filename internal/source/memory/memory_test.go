@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source"
 )
 
 func load(t *testing.T, csv string) *Source {

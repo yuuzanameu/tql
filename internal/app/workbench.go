@@ -7,11 +7,11 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"tql/internal/bench"
-	"tql/internal/connection"
-	"tql/internal/querylist"
-	"tql/internal/rail"
-	"tql/internal/sidebar"
+	"github.com/yuuzanameu/tql/internal/bench"
+	"github.com/yuuzanameu/tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/querylist"
+	"github.com/yuuzanameu/tql/internal/rail"
+	"github.com/yuuzanameu/tql/internal/sidebar"
 )
 
 // workbench is one open connection: its own tree, tabs and query editors, and

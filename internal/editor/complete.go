@@ -9,7 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/theme"
+	"github.com/yuuzanameu/tql/internal/theme"
 )
 
 // Completion: a popup of words that continue what is being typed, in the manner of

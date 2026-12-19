@@ -7,7 +7,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/source/memory"
+	"github.com/yuuzanameu/tql/internal/source/memory"
 )
 
 func writeFile(t *testing.T, name, content string) string {

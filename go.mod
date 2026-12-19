@@ -1,4 +1,4 @@
-module tql
+module github.com/yuuzanameu/tql
 
 go 1.26.0
 

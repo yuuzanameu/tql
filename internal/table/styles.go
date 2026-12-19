@@ -6,7 +6,7 @@ import (
 	"charm.land/bubbles/v2/help"
 	"charm.land/lipgloss/v2"
 
-	"tql/internal/theme"
+	"github.com/yuuzanameu/tql/internal/theme"
 )
 
 // Styles holds every look the table can have. Each cell style is a complete

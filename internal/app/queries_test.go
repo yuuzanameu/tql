@@ -8,9 +8,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"tql/internal/connection"
-	"tql/internal/queries"
-	"tql/internal/workspace"
+	"github.com/yuuzanameu/tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/queries"
+	"github.com/yuuzanameu/tql/internal/workspace"
 )
 
 type saving struct {

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"tql/internal/config"
-	"tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/config"
+	"github.com/yuuzanameu/tql/internal/connection"
 )
 
 func TestNoFileOpensEmptyInsteadOfPrintingUsage(t *testing.T) {

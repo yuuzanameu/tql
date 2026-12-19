@@ -14,12 +14,12 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/clipboard"
-	"tql/internal/editor"
-	"tql/internal/keymap"
-	"tql/internal/source"
-	"tql/internal/source/memory"
-	"tql/internal/theme"
+	"github.com/yuuzanameu/tql/internal/clipboard"
+	"github.com/yuuzanameu/tql/internal/editor"
+	"github.com/yuuzanameu/tql/internal/keymap"
+	"github.com/yuuzanameu/tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source/memory"
+	"github.com/yuuzanameu/tql/internal/theme"
 )
 
 // A query tab is a tab like the others (it is laid out, closed and moved between the

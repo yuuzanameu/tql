@@ -8,8 +8,8 @@ import (
 	"sync"
 	"testing"
 
-	"tql/internal/source"
-	"tql/internal/source/fake"
+	"github.com/yuuzanameu/tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source/fake"
 )
 
 func write(t *testing.T, name, content string) string {

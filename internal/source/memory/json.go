@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 
-	"tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source"
 )
 
 // FromJSON reads a JSON file shaped as an array of objects, the way an API or

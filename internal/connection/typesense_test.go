@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"tql/internal/source/typesense"
+	"github.com/yuuzanameu/tql/internal/source/typesense"
 )
 
 func tsServer(t *testing.T, h http.HandlerFunc) TypesenseSettings {

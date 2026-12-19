@@ -10,15 +10,15 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"tql/internal/app"
-	"tql/internal/bench"
-	"tql/internal/config"
-	"tql/internal/connection"
-	"tql/internal/keymap"
-	"tql/internal/queries"
-	"tql/internal/source/memory"
-	"tql/internal/state"
-	"tql/internal/workspace"
+	"github.com/yuuzanameu/tql/internal/app"
+	"github.com/yuuzanameu/tql/internal/bench"
+	"github.com/yuuzanameu/tql/internal/config"
+	"github.com/yuuzanameu/tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/keymap"
+	"github.com/yuuzanameu/tql/internal/queries"
+	"github.com/yuuzanameu/tql/internal/source/memory"
+	"github.com/yuuzanameu/tql/internal/state"
+	"github.com/yuuzanameu/tql/internal/workspace"
 )
 
 // loadConfig reads the settings file. A file at the default place is optional; one
@@ -101,6 +101,7 @@ func main() {
 	writeKeys := flag.Bool("write-keys", false, "write the default key bindings into the settings file, replacing its [keys.*] tables (the old file is kept as .bak), and exit")
 	inWorkspace := flag.String("workspace", "", "workspace to start in (default: the one you were last in)")
 	configPath := flag.String("config", "", "settings file; the workspaces and queries folders are beside it (default: "+config.DefaultPath()+")")
+	version := flag.Bool("version", false, "print the version and exit")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "%s\n\n", usageHeader(os.Args[0]))
 		fmt.Fprintln(os.Stderr, "A .json file must hold an array of objects; a .csv file needs a header row.")
@@ -110,6 +111,11 @@ func main() {
 		flag.PrintDefaults()
 	}
 	flag.Parse()
+	// Before anything is read: a broken settings file must not hide the version.
+	if *version {
+		fmt.Println(versionLine())
+		return
+	}
 
 	// With no file the app simply opens, empty; the usage text is only for -h and
 	// -help (the flag package prints it and exits).

@@ -9,9 +9,9 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"tql/internal/connection"
-	"tql/internal/source/fake"
-	"tql/internal/source/memory"
+	"github.com/yuuzanameu/tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/source/fake"
+	"github.com/yuuzanameu/tql/internal/source/memory"
 )
 
 type previewCell struct {

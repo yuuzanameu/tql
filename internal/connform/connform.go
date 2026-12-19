@@ -16,10 +16,10 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/connection"
-	"tql/internal/source/memory"
-	"tql/internal/textedit"
-	"tql/internal/theme"
+	"github.com/yuuzanameu/tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/source/memory"
+	"github.com/yuuzanameu/tql/internal/textedit"
+	"github.com/yuuzanameu/tql/internal/theme"
 )
 
 // SaveMsg asks the shell to add a connection (Index -1) or replace one.

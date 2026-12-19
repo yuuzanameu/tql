@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 
-	"tql/internal/source"
-	"tql/internal/source/typesense"
-	"tql/internal/sshtunnel"
+	"github.com/yuuzanameu/tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source/typesense"
+	"github.com/yuuzanameu/tql/internal/sshtunnel"
 )
 
 // KindTypesense is a Typesense server.

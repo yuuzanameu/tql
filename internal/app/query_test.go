@@ -9,9 +9,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"tql/internal/connection"
-	"tql/internal/source"
-	"tql/internal/source/fake"
+	"github.com/yuuzanameu/tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source/fake"
 )
 
 // queryConn is a saved connection that can run text, with the answers a test sets.

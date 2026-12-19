@@ -7,8 +7,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"tql/internal/connection"
-	"tql/internal/connform"
+	"github.com/yuuzanameu/tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/connform"
 )
 
 func setName(s connection.Settings) string {

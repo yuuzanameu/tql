@@ -23,8 +23,8 @@ import (
 	"sort"
 	"strings"
 
-	"tql/internal/config"
-	"tql/internal/queries"
+	"github.com/yuuzanameu/tql/internal/config"
+	"github.com/yuuzanameu/tql/internal/queries"
 )
 
 // Default is the name of the workspace there always is.

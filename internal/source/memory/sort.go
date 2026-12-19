@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source"
 )
 
 // numericColumns decides which columns sort by number. A column does when the

@@ -14,9 +14,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/source/fake"
-	"tql/internal/source/memory"
-	"tql/internal/table"
+	"github.com/yuuzanameu/tql/internal/source/fake"
+	"github.com/yuuzanameu/tql/internal/source/memory"
+	"github.com/yuuzanameu/tql/internal/table"
 )
 
 const yankJSON = `[

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source"
 )
 
 // col returns column j of the rows of a sorted fetch, as text ("NULL" for nulls).

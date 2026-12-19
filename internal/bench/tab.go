@@ -10,15 +10,15 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
-	"tql/internal/jsontree"
-	"tql/internal/keymap"
-	"tql/internal/pager"
-	"tql/internal/schemaview"
-	"tql/internal/source"
-	"tql/internal/source/window"
-	"tql/internal/table"
-	"tql/internal/textedit"
-	"tql/internal/viewer"
+	"github.com/yuuzanameu/tql/internal/jsontree"
+	"github.com/yuuzanameu/tql/internal/keymap"
+	"github.com/yuuzanameu/tql/internal/pager"
+	"github.com/yuuzanameu/tql/internal/schemaview"
+	"github.com/yuuzanameu/tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source/window"
+	"github.com/yuuzanameu/tql/internal/table"
+	"github.com/yuuzanameu/tql/internal/textedit"
+	"github.com/yuuzanameu/tql/internal/viewer"
 )
 
 const (

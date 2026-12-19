@@ -8,8 +8,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"tql/internal/source"
-	"tql/internal/table"
+	"github.com/yuuzanameu/tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/table"
 )
 
 // absRow turns one of the table's row indexes into a row of the data window: on a

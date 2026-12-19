@@ -15,7 +15,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/connection"
 )
 
 // Store writes saved connections back to the settings file.

@@ -9,9 +9,9 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/jsontree"
-	"tql/internal/theme"
-	"tql/internal/viewer"
+	"github.com/yuuzanameu/tql/internal/jsontree"
+	"github.com/yuuzanameu/tql/internal/theme"
+	"github.com/yuuzanameu/tql/internal/viewer"
 )
 
 // The JSON viewer is a pane to the right of the table, in the same tab:

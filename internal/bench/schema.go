@@ -7,10 +7,10 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"tql/internal/keymap"
-	"tql/internal/schemaview"
-	"tql/internal/source"
-	"tql/internal/table"
+	"github.com/yuuzanameu/tql/internal/keymap"
+	"github.com/yuuzanameu/tql/internal/schemaview"
+	"github.com/yuuzanameu/tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/table"
 )
 
 // The structure view replaces the data in the same tab (it is a way of looking at

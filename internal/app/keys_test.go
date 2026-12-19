@@ -2,17 +2,17 @@ package app
 
 import (
 	"context"
+	"github.com/yuuzanameu/tql/internal/source"
 	"path/filepath"
 	"strings"
 	"testing"
-	"tql/internal/source"
 
 	tea "charm.land/bubbletea/v2"
 
-	"tql/internal/connection"
-	"tql/internal/keymap"
-	"tql/internal/source/fake"
-	"tql/internal/table"
+	"github.com/yuuzanameu/tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/keymap"
+	"github.com/yuuzanameu/tql/internal/source/fake"
+	"github.com/yuuzanameu/tql/internal/table"
 )
 
 func (h *harness) press(code rune, mod tea.KeyMod) {

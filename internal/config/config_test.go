@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"tql/internal/connection"
-	"tql/internal/keymap"
+	"github.com/yuuzanameu/tql/internal/connection"
+	"github.com/yuuzanameu/tql/internal/keymap"
 )
 
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }

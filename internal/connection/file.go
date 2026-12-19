@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"tql/internal/source"
-	"tql/internal/source/fake"
-	"tql/internal/source/memory"
+	"github.com/yuuzanameu/tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source/fake"
+	"github.com/yuuzanameu/tql/internal/source/memory"
 )
 
 // file is a CSV or JSON file. It is read the first time its objects are listed

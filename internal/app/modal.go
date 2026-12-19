@@ -5,10 +5,10 @@ import (
 	"charm.land/bubbles/v2/key"
 	"charm.land/lipgloss/v2"
 
-	"tql/internal/bench"
-	"tql/internal/keymap"
-	"tql/internal/table"
-	"tql/internal/theme"
+	"github.com/yuuzanameu/tql/internal/bench"
+	"github.com/yuuzanameu/tql/internal/keymap"
+	"github.com/yuuzanameu/tql/internal/table"
+	"github.com/yuuzanameu/tql/internal/theme"
 )
 
 // helpGroups is everything the box lists: the bench's keys and gestures first,

@@ -11,11 +11,11 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"tql/internal/bench"
-	"tql/internal/rail"
-	"tql/internal/source/fake"
-	"tql/internal/source/memory"
-	"tql/internal/theme"
+	"github.com/yuuzanameu/tql/internal/bench"
+	"github.com/yuuzanameu/tql/internal/rail"
+	"github.com/yuuzanameu/tql/internal/source/fake"
+	"github.com/yuuzanameu/tql/internal/source/memory"
+	"github.com/yuuzanameu/tql/internal/theme"
 )
 
 func fakeHarness(t *testing.T, w, h int) *harness { return start(t, fake.New(1000), w, h) }

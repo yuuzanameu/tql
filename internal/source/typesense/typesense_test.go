@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"tql/internal/source"
+	"github.com/yuuzanameu/tql/internal/source"
 )
 
 // server is a stand-in Typesense: it records requests and answers from a script.
