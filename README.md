@@ -6,9 +6,14 @@ query editor.
 ```
 tql                      # home: your saved connections
 tql data.json more.csv   # each file in a workbench of its own
-tql -h
+tql -h or tql -help      # for help
 ```
+
 https://github.com/user-attachments/assets/b55ab65e-75d3-4d4c-80e9-7f80a534bd78
+
+- **Query editor:** SQL syntax highlighting, formatting and basic Vim motions.
+- **JSON viewer:** explore any row as a foldable tree, inspired by the tool fx.
+- **Saved queries:** kept as plain `.sql` files.
 
 ## Install
 
@@ -130,6 +135,11 @@ with `ctrl+l`; in the list `r` renames and `dd` deletes. Closing a tab drops uns
 included, so look before you publish your config.
 
 Press `?` in the app for the keys and the mouse.
+
+## Why?
+
+Need tool for quick browsing + querying db, tool exist but some feature pay and also tool heavy (Electron/Tauri both ram-hogging)
+so make lightweight terminal tool sitting next to my neovim in a diff tab. Result = tql.
 
 ## Licence
 
