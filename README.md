@@ -9,6 +9,50 @@ tql data.json more.csv   # each file in a workbench of its own
 tql -h
 ```
 
+## Download
+
+Get the archive for your system from the
+[latest release](https://github.com/yuuzanameu/tql/releases/latest):
+
+| System | File ends in |
+|---|---|
+| Windows (most PCs) | `windows_amd64.zip` |
+| Windows on ARM | `windows_arm64.zip` |
+| Mac with Apple silicon | `darwin_arm64.tar.gz` |
+| Mac with an Intel chip | `darwin_amd64.tar.gz` |
+| Linux (most PCs) | `linux_amd64.tar.gz` |
+| Linux on ARM | `linux_arm64.tar.gz` |
+
+Unpack it and run `tql` (`tql.exe` on Windows) from a terminal. Move it into a
+folder on your `PATH` to run it from anywhere.
+
+The programs are not code-signed, so your system may warn you the first time:
+
+- **Windows:** if "Windows protected your PC" appears, choose "More info", then
+  "Run anyway".
+- **macOS:** remove the download mark in the folder you unpacked it in:
+  `xattr -d com.apple.quarantine tql`
+
+### Checking a download
+
+With `checksums.txt` from the same release beside the archive, this says whether
+the file arrived intact:
+
+```
+sha256sum -c --ignore-missing checksums.txt       # Linux
+shasum -a 256 -c --ignore-missing checksums.txt   # macOS
+```
+
+On Windows, compare the result of `Get-FileHash .\<file>` with its line in
+`checksums.txt`.
+
+To check that a file was built by this repository's release workflow, use the
+[GitHub CLI](https://cli.github.com):
+
+```
+gh attestation verify <file> --repo yuuzanameu/tql
+```
+
 ## Build from source
 
 You need [Git](https://git-scm.com) and [Go](https://go.dev/dl/) 1.26 or newer.
