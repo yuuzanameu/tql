@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -213,4 +214,19 @@ func noSuchFile(path string) string {
 		return "(the path exists)"
 	}
 	return pe.Err.Error()
+}
+
+func TestHelpLeavesOutTheDevelopmentFlags(t *testing.T) {
+	fs := flag.NewFlagSet("tql", flag.ContinueOnError)
+	var out strings.Builder
+	fs.SetOutput(&out)
+	for name := range devFlags {
+		fs.Int(name, 0, "for development")
+	}
+	size := fs.Int("page-size", 100, "rows per page")
+	*size = 50 // given before -h: the default shown is still 100
+	printFlags(fs)
+	if got := out.String(); !strings.Contains(got, "-page-size") || !strings.Contains(got, "default 100") || strings.Contains(got, "for development") {
+		t.Errorf("%s", got)
+	}
 }

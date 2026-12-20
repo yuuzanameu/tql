@@ -85,6 +85,24 @@ func usageHeader(arg0 string) string {
 	return fmt.Sprintf("usage: %s [flags] [file.json | file.csv]...", filepath.Base(arg0))
 }
 
+// devFlags work but are left out of the help: they generate rows to develop and
+// test with.
+var devFlags = map[string]bool{"fake": true, "cols": true, "latency": true}
+
+// printFlags is flag.PrintDefaults without the development flags.
+func printFlags(all *flag.FlagSet) {
+	shown := flag.NewFlagSet("", flag.ContinueOnError)
+	shown.SetOutput(all.Output())
+	all.VisitAll(func(f *flag.Flag) {
+		if !devFlags[f.Name] {
+			shown.Var(f.Value, f.Name, f.Usage)
+			// Var takes the value as it is now for the default.
+			shown.Lookup(f.Name).DefValue = f.DefValue
+		}
+	})
+	shown.PrintDefaults()
+}
+
 // fatal reports an error the way command-line tools do: one line, no timestamp.
 func fatal(err error) {
 	fmt.Fprintf(os.Stderr, "tql: %v\n", err)
@@ -108,7 +126,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "Each file opens in a workbench of its own. With no file, tql starts at home.")
 		fmt.Fprintln(os.Stderr, "Saved connections (Typesense, Postgres) are listed at home; they are kept in the workspaces folder beside the settings file.")
 		fmt.Fprintln(os.Stderr)
-		flag.PrintDefaults()
+		printFlags(flag.CommandLine)
 	}
 	flag.Parse()
 	// Before anything is read: a broken settings file must not hide the version.
