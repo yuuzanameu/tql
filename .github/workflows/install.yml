@@ -1,0 +1,31 @@
+# Runs the install scripts for real, against the latest release, on each system.
+name: install
+on:
+  push:
+    branches: ['**']
+    paths: [install.sh, install.ps1, .github/workflows/install.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: sh ./install.sh
+      - run: sh ./install.sh # again, as an update
+      - run: ~/.local/bin/tql -version
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      # "powershell" is the one that comes with Windows (5.1), not the newer pwsh.
+      - shell: powershell
+        run: |
+          Get-Content -Raw install.ps1 | Invoke-Expression
+          Get-Content -Raw install.ps1 | Invoke-Expression
+          tql -version
