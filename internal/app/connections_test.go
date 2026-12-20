@@ -274,7 +274,7 @@ func TestRemovingASavedConnectionClosesItsWorkbenchOnly(t *testing.T) {
 	h.editListRow(0)
 	h.formButton("Remove")
 	h.wantText("no saved connections yet")
-	h.wantText("Nothing open")
+	h.wantText("All keys and mouse gestures")
 	if len(h.m.Workbenches()) != 0 {
 		t.Errorf("%v", h.m.Workbenches())
 	}
@@ -319,7 +319,7 @@ func sidebarObjects(uid, conn int, name string) tea.Msg {
 
 func TestTheAppOpensEmptyWithNoFiles(t *testing.T) {
 	h := multi(t, 120, 40)
-	h.wantText("Nothing open")
+	h.wantText("All keys and mouse gestures")
 	h.toConnections() // already home
 	h.wantText("no saved connections yet")
 	h.key("q")

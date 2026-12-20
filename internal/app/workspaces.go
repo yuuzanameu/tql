@@ -49,7 +49,7 @@ type Workspaces interface {
 func (m *Model) newSpace(name string) *space {
 	home := &workbench{tree: sidebar.New(nil), queries: querylist.New(), bench: bench.New(nil), focus: FocusSidebar, opened: true}
 	home.tree.SetKeymap(m.keys)
-	home.bench.SetHint("Nothing open. Pick a connection in the sidebar.")
+	home.bench.SetShortcuts(m.emptyShortcuts(nil))
 	return &space{name: name, home: home, cur: rail.Home}
 }
 

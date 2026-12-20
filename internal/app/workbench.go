@@ -92,6 +92,7 @@ func (m *Model) newWorkbench(c connection.Connection) *workbench {
 		focus:   FocusSidebar,
 	}
 	wb.tree.SetKeymap(m.keys)
+	wb.bench.SetShortcuts(m.emptyShortcuts(c))
 	wb.queries.SetKeymap(m.keys)
 	return wb
 }

@@ -404,7 +404,7 @@ func TestEmptyBench(t *testing.T) {
 	h := &harness{t: t, m: New(Options{})}
 	h.deliver(tea.WindowSizeMsg{Width: 100, Height: 30})
 	h.run(h.m.Init())
-	for _, want := range []string{"Nothing open", "? help", "⌂"} {
+	for _, want := range []string{"All keys and mouse gestures", "? help", "⌂"} {
 		h.wantText(want)
 	}
 	// The tab bar and the footer are still there, so the help button works.
@@ -413,7 +413,7 @@ func TestEmptyBench(t *testing.T) {
 	h.key("esc")
 	// The sidebar still collapses and the rest still reflows.
 	h.collapseSidebar()
-	h.wantText("Nothing open")
+	h.wantText("All keys and mouse gestures")
 	h.key("q")
 	h.key("q") // the first only asks; the second quits
 	if !h.quit {
@@ -521,7 +521,7 @@ func TestClosingTheTabFromItsButton(t *testing.T) {
 	if h.m.Bench().Tab() != nil {
 		t.Fatal("clicking × unmounts the tab")
 	}
-	for _, want := range []string{"Nothing open", "? help", "⌂"} {
+	for _, want := range []string{"All keys and mouse gestures", "? help", "⌂"} {
 		h.wantText(want)
 	}
 	h.wantNoText("rows 1–100")
@@ -535,7 +535,7 @@ func TestClosingTheTabFromItsButton(t *testing.T) {
 	h.key("esc")
 	// Late messages from the closed tab's requests are ignored.
 	h.deliver(tea.WindowSizeMsg{Width: 100, Height: 30})
-	h.wantText("Nothing open")
+	h.wantText("All keys and mouse gestures")
 }
 
 func TestOpeningTheTabTitleIsTheFileName(t *testing.T) {

@@ -38,8 +38,8 @@ type Model struct {
 	active     int // index into tabs; -1 when nothing is open
 	scroll     int // the first tab shown in the strip when the tabs do not all fit
 	rect       image.Rectangle
-	notice     string // shown in the footer over its usual text (see SetNotice)
-	hint       string // what the empty bench says ("" : pick a table)
+	notice     string     // shown in the footer over its usual text (see SetNotice)
+	shortcuts  []Shortcut // what the empty bench lists
 	focused    bool
 	hoverClose int // the tab whose close button the pointer is over, or -1
 	hoverTab   int // the tab the pointer is over, or -1
@@ -61,8 +61,8 @@ func (m Model) SetProtected(on bool) {
 	}
 }
 
-// SetHint changes what the bench says while nothing is open.
-func (m *Model) SetHint(s string) { m.hint = s }
+// SetShortcuts gives the keys the bench lists while nothing is open.
+func (m *Model) SetShortcuts(s []Shortcut) { m.shortcuts = s }
 
 // Init starts loading every open tab's data.
 func (m Model) Init() tea.Cmd {
@@ -412,12 +412,10 @@ func (m Model) content(w, h int) []string {
 		lines[row] = padTo(strings.Repeat(" ", pad)+style.Render(msg), w)
 	}
 	switch {
+	case m.Tab() == nil && len(m.shortcuts) > 0:
+		lines = shortcutList(m.shortcuts, w, h)
 	case m.Tab() == nil:
-		hint := m.hint
-		if hint == "" {
-			hint = "Nothing open. Pick a table in the sidebar."
-		}
-		centre(hint, dim)
+		centre("Nothing open.", dim)
 	case m.Tab().query != nil:
 		lines = m.Tab().contentLines(w, h) // the editor is there before anything has loaded
 	case !m.Tab().Ready():

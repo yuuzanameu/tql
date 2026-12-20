@@ -148,7 +148,7 @@ func TestCtrlWClosesTheActiveTab(t *testing.T) {
 	}
 	h.press('w', tea.ModCtrl)
 	h.press('w', tea.ModCtrl)
-	h.wantText("Nothing open")
+	h.wantText("All keys and mouse gestures")
 	h.press('w', tea.ModCtrl) // nothing left: harmless
 }
 

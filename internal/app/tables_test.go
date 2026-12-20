@@ -171,7 +171,7 @@ func TestAServerAloneOpensNothing(t *testing.T) {
 	if only.m.Bench().Tab() != nil {
 		t.Errorf("a server alone must not open anything, got %q", only.openTitle())
 	}
-	only.wantText("Nothing open")
+	only.wantText("All keys and mouse gestures")
 	only.wantSidebar("▾ typesense prod")
 }
 
@@ -233,7 +233,7 @@ func TestReopeningAfterClosingTheTab(t *testing.T) {
 	if h.m.Bench().Tab() != nil {
 		t.Fatal("the tab should close")
 	}
-	h.wantText("Nothing open")
+	h.wantText("All keys and mouse gestures")
 	if strings.HasPrefix(h.sidebarLine(3), "▎") {
 		t.Error("nothing is open, so nothing is marked")
 	}
@@ -242,7 +242,7 @@ func TestReopeningAfterClosingTheTab(t *testing.T) {
 		t.Fatalf("reopened %q", h.openTitle())
 	}
 	h.wantText("ann")
-	h.wantNoText("Nothing open")
+	h.wantNoText("All keys and mouse gestures")
 }
 
 func TestClickingTheOpenFileOnlyFocusesTheBench(t *testing.T) {
@@ -456,7 +456,7 @@ func TestWithoutOpenFirstNothingOpensByItself(t *testing.T) {
 	if h.m.Bench().Tab() != nil {
 		t.Error("nothing should open without OpenFirst")
 	}
-	h.wantText("Nothing open")
+	h.wantText("All keys and mouse gestures")
 	h.wantSidebar("people.csv")
 }
 
