@@ -29,7 +29,11 @@ jobs:
           version: v2.20.6
           args: release --clean
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # made by GitHub for each run
+          # The maintainer's own token, so that the release is by them and not by
+          # "github-actions". A fine-grained one for this repository alone, with
+          # Contents read and write, kept in the secret RELEASE_TOKEN. It expires:
+          # a release that fails with "401 Bad credentials" needs a new one.
+          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN }}
       # Records that these files were built here. A free account can only do it
       # for a public repository.
       - if: github.event.repository.visibility == 'public'
