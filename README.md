@@ -138,8 +138,8 @@ Press `?` in the app for the keys and the mouse.
 
 ## Why?
 
-Need tool for quick browsing + querying db, tool exist but some feature pay and also tool heavy (Electron/Tauri both ram-hogging)
-so make lightweight terminal tool sitting next to my neovim in a diff tab. Result = tql.
+Need tool for quick browsing + querying db, tool exist but some feature pay and also tool heavy (Electron/Tauri both ram-hogging). 
+Existing terminal tool exist but look ugly so make lightweight nice-looking terminal tool sitting next to my neovim in a diff tab. Result = tql.
 
 ## Licence
 
