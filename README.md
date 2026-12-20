@@ -8,6 +8,7 @@ tql                      # home: your saved connections
 tql data.json more.csv   # each file in a workbench of its own
 tql -h
 ```
+https://github.com/user-attachments/assets/b55ab65e-75d3-4d4c-80e9-7f80a534bd78
 
 ## Install
 
