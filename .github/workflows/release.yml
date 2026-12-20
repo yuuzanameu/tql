@@ -1,0 +1,38 @@
+# Pushing a version tag (git tag v0.1.0 && git push origin v0.1.0) publishes a
+# GitHub release, once the tests pass on every system.
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release
+      id-token: write # sign the attestation
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # all commits and tags, for the version and the changelog
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true # security fixes of Go itself
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          version: v2.20.6
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # made by GitHub for each run
+      # Records that these files were built here. A free account can only do it
+      # for a public repository.
+      - if: github.event.repository.visibility == 'public'
+        uses: actions/attest@v4
+        with:
+          subject-checksums: dist/checksums.txt

@@ -1,7 +1,9 @@
 name: test
 on:
   push:
+    branches: ['**'] # every branch; a version tag is tested by release.yml
   pull_request:
+  workflow_call:
 permissions:
   contents: read
 jobs:

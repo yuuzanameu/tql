@@ -1,0 +1,42 @@
+# What a release is made of. .github/workflows/release.yml runs this for a
+# version tag. To try it here without publishing anything:
+#   goreleaser release --snapshot --clean      (the results are in dist/)
+version: 2
+project_name: tql
+
+before:
+  hooks:
+    - ./tools/licenses.sh
+
+builds:
+  - main: ./cmd/tql
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w # smaller; the version comes from the tag (cmd/tql/version.go)
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - LICENSE
+      - README.md
+      - THIRD_PARTY_LICENSES
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: git
+  sort: asc
+
+release:
+  prerelease: auto # v0.2.0-rc.1 and the like are marked as not final

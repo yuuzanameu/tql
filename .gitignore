@@ -11,3 +11,7 @@ example.json
 *.prof
 *.out
 coverage.*
+
+# release builds (untracked files would mark the version +dirty)
+/dist/
+/THIRD_PARTY_LICENSES
